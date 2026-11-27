@@ -10,7 +10,7 @@
 
 1. PostgreSQL 是控制面与运行面的唯一事实源；Redis 只用于队列和实时事件加速，不能成为运行结果的唯一存储。
 2. 所有业务主键使用 UUIDv7；事件序号使用运行内单调递增的整数。
-3. 所有业务表保留 `workspace_id`，查询必须先按 workspace 过滤。跨 workspace 的资源统一返回 404，不暴露存在性。
+3. 所有业务表保留 `user_id`，查询必须先按当前用户过滤。跨用户的资源统一返回 404，不暴露存在性。
 4. 所有时间字段使用 `timestamptz`，服务端统一以 UTC 写入和比较；前端按客户端时区展示。
 5. `workflows.draft_definition` 是可编辑草稿；`workflow_versions.definition` 是不可变发布快照。
 6. 正式运行和发布后试运行必须绑定 `workflow_version_id`；草稿预览可以不绑定版本，但必须保存 `definition_snapshot`。
@@ -81,17 +81,17 @@ plugin_install:
 
 ```mermaid
 erDiagram
-  WORKSPACES ||--o{ WORKFLOWS : owns
-  WORKSPACES ||--o{ MODEL_CONNECTIONS : owns
-  WORKSPACES ||--o{ KNOWLEDGE_BASES : owns
-  WORKSPACES ||--o{ CREDENTIALS : stores
-  WORKSPACES ||--o{ MCP_CONNECTIONS : owns
-  WORKSPACES ||--o{ REGISTRY_ENTRIES : sees
-  WORKSPACES ||--o{ PLUGIN_INSTALLS : installs
-  WORKSPACES ||--o{ TEMPLATE_IMPORTS : imports
-  WORKSPACES ||--o{ OPERATION_PLANS : owns
-  WORKSPACES ||--o{ OPERATION_IDEMPOTENCY : records
-  WORKSPACES ||--o{ AGENTS : owns
+  USERS ||--o{ WORKFLOWS : owns
+  USERS ||--o{ MODEL_CONNECTIONS : owns
+  USERS ||--o{ KNOWLEDGE_BASES : owns
+  USERS ||--o{ CREDENTIALS : stores
+  USERS ||--o{ MCP_CONNECTIONS : owns
+  USERS ||--o{ REGISTRY_ENTRIES : sees
+  USERS ||--o{ PLUGIN_INSTALLS : installs
+  USERS ||--o{ TEMPLATE_IMPORTS : imports
+  USERS ||--o{ OPERATION_PLANS : owns
+  USERS ||--o{ OPERATION_IDEMPOTENCY : records
+  USERS ||--o{ AGENTS : owns
 
   WORKFLOWS ||--o{ WORKFLOW_VERSIONS : publishes
   WORKFLOWS ||--o{ RUNS : executes
@@ -146,30 +146,35 @@ erDiagram
 
 ## 4. P0 主链路表
 
-### 4.1 `workspaces`
+### 4.1 `users`
 
-P0 单 demo workspace，但所有查询仍保留隔离接缝。
+系统唯一的账号与数据归属表。`workspaces` 已合并到 `users`，不再保留独立 workspace 表。
 
 | 字段 | 类型 | 约束/说明 |
 | --- | --- | --- |
 | `id` | uuid | PK，UUIDv7 |
-| `slug` | text | 全局唯一，稳定内部标识 |
-| `name` | text | 展示名 |
+| `username` | text | 登录名，忽略大小写唯一 |
+| `user_no` | text | 工号，全局唯一 |
+| `password` | text | scrypt 哈希，不保存明文 |
+| `role` | text | `admin` 或 `member`；最多一个管理员 |
+| `status` | smallint | `1` 启用，`0` 停用 |
 | `settings` | jsonb | 默认运行保留期、并发等非敏感配置 |
 | `created_at` / `updated_at` | timestamptz | UTC |
 | `deleted_at` | timestamptz | 可空；软删除 |
 
 索引：
 
-- `uq_workspaces_slug(slug)`。
+- `uq_users_username_lower(lower(username))`。
+- `uq_users_user_no(user_no)`。
+- `uq_users_single_admin(role) where role = 'admin' and deleted_at is null`。
 
 ### 4.2 `workflows`
 
 | 字段 | 类型 | 约束/说明 |
 | --- | --- | --- |
 | `id` | uuid | PK |
-| `workspace_id` | uuid | FK -> `workspaces(id)` |
-| `name` / `slug` | text | `slug` 在 workspace 内唯一 |
+| `user_id` | uuid | FK -> `users(id)` |
+| `name` / `slug` | text | `slug` 在同一用户内唯一 |
 | `description` | text | 摘要 |
 | `status` | text | `draft/published/reviewing/archived/error` |
 | `tags` | jsonb | `string[]`，P0 可由 API 侧校验 |
@@ -183,15 +188,15 @@ P0 单 demo workspace，但所有查询仍保留隔离接缝。
 
 约束：
 
-- `uq_workflows_workspace_slug(workspace_id, slug)`。
+- `uq_workflows_user_slug(user_id, slug)`。
 - `ck_workflows_status` 限制状态枚举。
 - `ck_workflows_revision` 要求 `revision >= 1`。
 - `published_version_id` 不在数据库层强制 FK，避免 workflow 与 version 的循环插入；发布事务校验其归属并在版本创建后更新。
 
 索引：
 
-- `ix_workflows_workspace_updated(workspace_id, updated_at desc)`。
-- `ix_workflows_workspace_status(workspace_id, status)`。
+- `ix_workflows_user_updated(user_id, updated_at desc)`。
+- `ix_workflows_user_status(user_id, status)`。
 
 ### 4.3 `workflow_versions`
 
@@ -200,7 +205,7 @@ P0 单 demo workspace，但所有查询仍保留隔离接缝。
 | 字段 | 类型 | 约束/说明 |
 | --- | --- | --- |
 | `id` | uuid | PK |
-| `workspace_id` | uuid | FK -> `workspaces(id)` |
+| `user_id` | uuid | FK -> `users(id)` |
 | `workflow_id` | uuid | FK -> `workflows(id)` |
 | `version` | integer | 工作流内单调递增 |
 | `definition` | jsonb | 不可变定义快照 |
@@ -214,7 +219,7 @@ P0 单 demo workspace，但所有查询仍保留隔离接缝。
 约束与索引：
 
 - `uq_workflow_versions_workflow_version(workflow_id, version)`。
-- `ix_workflow_versions_workspace_workflow(workspace_id, workflow_id, version desc)`。
+- `ix_workflow_versions_user_workflow(user_id, workflow_id, version desc)`。
 - 建议在 Repository 层禁止按普通 CRUD 修改 `definition/schema_hash/manifest_snapshot`。
 
 ### 4.4 `runs`
@@ -222,7 +227,7 @@ P0 单 demo workspace，但所有查询仍保留隔离接缝。
 | 字段 | 类型 | 约束/说明 |
 | --- | --- | --- |
 | `id` | uuid | PK |
-| `workspace_id` | uuid | FK -> `workspaces(id)` |
+| `user_id` | uuid | FK -> `users(id)` |
 | `workflow_id` | uuid | FK -> `workflows(id)` |
 | `workflow_version_id` | uuid | 可空；FK -> `workflow_versions(id)` |
 | `definition_snapshot` | jsonb | 每次运行必填 |
@@ -246,14 +251,14 @@ P0 单 demo workspace，但所有查询仍保留隔离接缝。
 
 - `ck_runs_kind`、`ck_runs_trigger`、`ck_runs_status`。
 - `ck_runs_production_version`：`run_kind='production'` 时 `workflow_version_id` 不得为空。
-- `uq_runs_workspace_idempotency(workspace_id, idempotency_key)`，使用 `idempotency_key is not null` 的部分唯一索引。
-- `uq_runs_workspace_id(workspace_id, id)` 便于组合外键扩展。
+- `uq_runs_user_idempotency(user_id, idempotency_key)`，使用 `idempotency_key is not null` 的部分唯一索引。
+- `uq_runs_user_id(user_id, id)` 便于组合外键扩展。
 
 索引：
 
-- `ix_runs_workspace_created(workspace_id, created_at desc)`。
-- `ix_runs_workspace_workflow_created(workspace_id, workflow_id, created_at desc)`。
-- `ix_runs_workspace_version(workspace_id, workflow_version_id)`。
+- `ix_runs_user_created(user_id, created_at desc)`。
+- `ix_runs_user_workflow_created(user_id, workflow_id, created_at desc)`。
+- `ix_runs_user_version(user_id, workflow_version_id)`。
 - `ix_runs_queue(status, created_at)` 部分索引，仅 `queued`。
 - `ix_runs_running_lease(status, lease_expires_at)` 部分索引，仅 `running`。
 
@@ -262,7 +267,7 @@ P0 单 demo workspace，但所有查询仍保留隔离接缝。
 | 字段 | 类型 | 约束/说明 |
 | --- | --- | --- |
 | `id` | uuid | PK |
-| `workspace_id` | uuid | 冗余隔离字段 |
+| `user_id` | uuid | 冗余隔离字段 |
 | `run_id` | uuid | FK -> `runs(id)` |
 | `node_id` | text | 工作流内节点 ID |
 | `node_type` / `title` | text | 运行期快照投影 |
@@ -279,7 +284,7 @@ P0 单 demo workspace，但所有查询仍保留隔离接缝。
 约束与索引：
 
 - `uq_node_runs_run_node_attempt(run_id, node_id, attempt)`。
-- `ix_node_runs_workspace_run(workspace_id, run_id)`。
+- `ix_node_runs_user_run(user_id, run_id)`。
 - `ix_node_runs_run_status(run_id, status)`。
 
 ### 4.6 `run_events`
@@ -289,7 +294,7 @@ Append-only 事件表。生命周期事件先落库，再由 SSE bridge 读取�
 | 字段 | 类型 | 约束/说明 |
 | --- | --- | --- |
 | `id` | bigserial | 物理自增 PK |
-| `workspace_id` | uuid | 冗余隔离字段 |
+| `user_id` | uuid | 冗余隔离字段 |
 | `run_id` | uuid | FK -> `runs(id)` |
 | `seq` | integer | run 内从 1 单调递增 |
 | `type` | text | `run.started/node.started/...` |
@@ -303,14 +308,14 @@ Append-only 事件表。生命周期事件先落库，再由 SSE bridge 读取�
 
 - `uq_run_events_run_seq(run_id, seq)`。
 - `ix_run_events_run_seq(run_id, seq)` 用于 `Last-Event-ID` 补齐。
-- `ix_run_events_workspace_created(workspace_id, created_at)` 用于保留期清理。
+- `ix_run_events_user_created(user_id, created_at)` 用于保留期清理。
 
 ### 4.7 `artifacts`
 
 | 字段 | 类型 | 约束/说明 |
 | --- | --- | --- |
 | `id` | uuid | PK |
-| `workspace_id` | uuid | FK -> `workspaces(id)` |
+| `user_id` | uuid | FK -> `users(id)` |
 | `run_id` | uuid | 可空；FK -> `runs(id)` |
 | `node_run_id` | uuid | 可空；FK -> `node_runs(id)` |
 | `storage_key` | text | 对象存储 key |
@@ -323,7 +328,7 @@ Append-only 事件表。生命周期事件先落库，再由 SSE bridge 读取�
 
 索引：
 
-- `ix_artifacts_workspace_run(workspace_id, run_id)`。
+- `ix_artifacts_user_run(user_id, run_id)`。
 - `ix_artifacts_node_run(node_run_id)`。
 
 ## 5. 密钥、模型与知识库
@@ -333,8 +338,8 @@ Append-only 事件表。生命周期事件先落库，再由 SSE bridge 读取�
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `id` | uuid | PK |
-| `workspace_id` | uuid | FK |
-| `name` | text | workspace 内唯一 |
+| `user_id` | uuid | FK |
+| `name` | text | 同一用户内唯一 |
 | `kind` | text | `api_key/bearer/basic/oauth2/hmac` |
 | `ciphertext` | text | AES-256-GCM 密文 |
 | `iv` / `auth_tag` | text | 加密参数 |
@@ -345,7 +350,7 @@ Append-only 事件表。生命周期事件先落库，再由 SSE bridge 读取�
 
 约束与索引：
 
-- `uq_credentials_workspace_name(workspace_id, name)`。
+- `uq_credentials_user_name(user_id, name)`。
 
 MCP 入站令牌复用 `credentials` 的加密字段，`metadata` 必须遵守以下约定：
 
@@ -368,7 +373,7 @@ MCP 入站令牌复用 `credentials` 的加密字段，`metadata` 必须遵守�
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `id` | uuid | PK |
-| `workspace_id` | uuid | FK |
+| `user_id` | uuid | FK |
 | `name` / `provider` | text | 展示与适配器 |
 | `base_url` | text | 可空 |
 | `default_model` | text | 默认模型 |
@@ -378,22 +383,22 @@ MCP 入站令牌复用 `credentials` 的加密字段，`metadata` 必须遵守�
 | `context_window` | integer | 默认模型上下文窗口；`0` 表示尚未配置 |
 | `status` | text | `healthy/degraded/failed` |
 | `latency_ms` | integer | 最近测试延迟 |
-| `is_default` | boolean | workspace 默认连接 |
+| `is_default` | boolean | user 默认连接 |
 | `enabled` | boolean | 禁用不删除历史 |
 | `created_at` / `updated_at` | timestamptz | UTC |
 
 约束与索引：
 
-- `uq_model_connections_workspace_name(workspace_id, name)`。
-- 每个 workspace 最多一个 `is_default=true`，可用部分唯一索引表达。
-- `ix_model_connections_workspace_status(workspace_id, status)`。
+- `uq_model_connections_user_name(user_id, name)`。
+- 每个 user 最多一个 `is_default=true`，可用部分唯一索引表达。
+- `ix_model_connections_user_status(user_id, status)`。
 
 ### 5.3 `knowledge_bases`
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `id` | uuid | PK |
-| `workspace_id` | uuid | FK |
+| `user_id` | uuid | FK |
 | `name` / `description` | text | 展示 |
 | `embedding_provider` / `embedding_model` | text | P0 部署级模型 |
 | `embedding_dimension` | integer | 部署级固定；当前迁移为 `768` |
@@ -403,7 +408,7 @@ MCP 入站令牌复用 `credentials` 的加密字段，`metadata` 必须遵守�
 
 约束：
 
-- `uq_knowledge_bases_workspace_name(workspace_id, name)`。
+- `uq_knowledge_bases_user_name(user_id, name)`。
 - `ck_knowledge_bases_dimension`：`embedding_dimension > 0`。
 
 ### 5.4 `documents`
@@ -411,7 +416,7 @@ MCP 入站令牌复用 `credentials` 的加密字段，`metadata` 必须遵守�
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `id` | uuid | PK |
-| `workspace_id` | uuid | 冗余隔离字段 |
+| `user_id` | uuid | 冗余隔离字段 |
 | `kb_id` | uuid | FK -> `knowledge_bases(id)` |
 | `name` | text | 原文件名 |
 | `mime` / `extension` | text | 类型 |
@@ -427,14 +432,14 @@ MCP 入站令牌复用 `credentials` 的加密字段，`metadata` 必须遵守�
 约束与索引：
 
 - `uq_documents_kb_sha(kb_id, sha256)`，允许同一 KB 内文件去重。
-- `ix_documents_workspace_kb_status(workspace_id, kb_id, status)`。
+- `ix_documents_user_kb_status(user_id, kb_id, status)`。
 
 ### 5.5 `document_chunks`
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `id` | uuid | PK |
-| `workspace_id` | uuid | 冗余隔离字段 |
+| `user_id` | uuid | 冗余隔离字段 |
 | `document_id` | uuid | FK -> `documents(id)` |
 | `chunk_index` | integer | 文档内序号 |
 | `content` | text | 切片正文 |
@@ -449,7 +454,7 @@ MCP 入站令牌复用 `credentials` 的加密字段，`metadata` 必须遵守�
 约束与索引：
 
 - `uq_document_chunks_document_index(document_id, chunk_index)`。
-- `ix_document_chunks_workspace_document(workspace_id, document_id)`。
+- `ix_document_chunks_user_document(user_id, document_id)`。
 - `ix_document_chunks_embedding_hnsw`：`using hnsw (embedding vector_cosine_ops)`，可空向量不参与检索。
 - `ix_document_chunks_tsv_gin`：P1 全文检索启用。
 
@@ -460,7 +465,7 @@ MCP 入站令牌复用 `credentials` 的加密字段，`metadata` 必须遵守�
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `id` | uuid | PK |
-| `workspace_id` | uuid | FK |
+| `user_id` | uuid | FK |
 | `document_id` | uuid | FK -> `documents(id)` |
 | `kind` | text | `pdf/html/sheet/text` |
 | `storage_key` | text | 转换产物 key |
@@ -481,14 +486,14 @@ MCP 入站令牌复用 `credentials` 的加密字段，`metadata` 必须遵守�
 | --- | --- | --- |
 | `id` | uuid | PK |
 | `public_id` | text | 外部 Agent ID |
-| `workspace_id` | uuid | FK -> `workspaces(id)` |
+| `user_id` | uuid | FK -> `users(id)` |
 | `name` / `description` | text | 展示信息 |
 | `config` | jsonb | 可序列化 `AgentDefinition` |
 | `revision` | integer | 配置修订号；会话创建时复制快照 |
 | `status` | text | `active/archived` |
 | `created_at` / `updated_at` | timestamptz | UTC |
 
-约束：`uq_agents_workspace_public`、`uq_agents_workspace_name`。
+约束：`uq_agents_user_public`、`uq_agents_user_name`。
 
 ### 5.8 `agent_conversations`
 
@@ -496,7 +501,7 @@ MCP 入站令牌复用 `credentials` 的加密字段，`metadata` 必须遵守�
 | --- | --- | --- |
 | `id` | uuid | PK |
 | `public_id` | text | 外部会话 ID |
-| `workspace_id` | uuid | 隔离字段 |
+| `user_id` | uuid | 隔离字段 |
 | `agent_id` | uuid | FK -> `agents(id)` |
 | `agent_revision` | integer | 会话创建时的 Agent 修订 |
 | `agent_snapshot` | jsonb | 固定 definition，避免后续改配置影响历史会话 |
@@ -505,7 +510,7 @@ MCP 入站令牌复用 `credentials` 的加密字段，`metadata` 必须遵守�
 | `metadata` | jsonb | 会话级附加信息 |
 | `last_message_at` | timestamptz | 列表排序 |
 
-约束：`uq_agent_conversations_workspace_public`、`uq_agent_conversations_workspace_thread`。
+约束：`uq_agent_conversations_user_public`、`uq_agent_conversations_user_thread`。
 
 ### 5.9 `agent_messages`
 
@@ -513,7 +518,7 @@ MCP 入站令牌复用 `credentials` 的加密字段，`metadata` 必须遵守�
 | --- | --- | --- |
 | `id` | uuid | PK |
 | `public_id` | text | 外部消息 ID |
-| `workspace_id` | uuid | 隔离字段 |
+| `user_id` | uuid | 隔离字段 |
 | `conversation_id` | uuid | FK -> `agent_conversations(id)` |
 | `invocation_id` | uuid | 可空；产生该消息的 invocation |
 | `seq` | integer | 会话内严格递增 |
@@ -531,7 +536,7 @@ MCP 入站令牌复用 `credentials` 的加密字段，`metadata` 必须遵守�
 | --- | --- | --- |
 | `id` | uuid | PK |
 | `public_id` | text | 外部 invocation ID |
-| `workspace_id` | uuid | 隔离字段 |
+| `user_id` | uuid | 隔离字段 |
 | `agent_id` / `conversation_id` | uuid | 可空；问答和流程节点共用 |
 | `run_id` / `node_id` | uuid/text | 工作流节点调用来源 |
 | `kind` | text | `chat/workflow_node/external` |
@@ -548,7 +553,7 @@ MCP 入站令牌复用 `credentials` 的加密字段，`metadata` 必须遵守�
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `id` | bigserial | 事件游标 |
-| `workspace_id` | uuid | 隔离字段 |
+| `user_id` | uuid | 隔离字段 |
 | `invocation_id` | uuid | FK -> `agent_invocations(id)` |
 | `seq` | integer | invocation 内单调递增 |
 | `type` | text | `message.delta/tool.started/tool.output/invocation.*` 等 |
@@ -561,7 +566,7 @@ MCP 入站令牌复用 `credentials` 的加密字段，`metadata` 必须遵守�
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `id` | uuid | PK |
-| `workspace_id` | uuid | 隔离字段 |
+| `user_id` | uuid | 隔离字段 |
 | `invocation_id` | uuid | FK -> `agent_invocations(id)` |
 | `call_id` / `tool_name` | text | 模型工具调用与注册名 |
 | `idempotency_key` | text | 同一 invocation 内幂等 |
@@ -576,7 +581,7 @@ MCP 入站令牌复用 `credentials` 的加密字段，`metadata` 必须遵守�
 | --- | --- | --- |
 | `id` | uuid | PK |
 | `public_id` | text | 外部作业 ID |
-| `workspace_id` | uuid | 隔离字段 |
+| `user_id` | uuid | 隔离字段 |
 | `document_id` | uuid | FK -> `documents(id)` |
 | `kind` | text | `ingest/retry/reindex` |
 | `status` | text | `queued/running/succeeded/failed/cancelled` |
@@ -593,9 +598,9 @@ MCP 入站令牌复用 `credentials` 的加密字段，`metadata` 必须遵守�
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `id` | uuid | PK |
-| `workspace_id` | uuid | FK |
-| `scope_type` | text | `workspace/project/workflow` |
-| `scope_id` | uuid | 可空；当前 P0 默认 workspace |
+| `user_id` | uuid | FK |
+| `scope_type` | text | `user/project/workflow` |
+| `scope_id` | uuid | 可空；当前 P0 默认 user |
 | `name` / `slug` | text | `slug` 在 scope 内唯一 |
 | `description` | text | 管理页说明；`not null default ''` |
 | `transport` | text | `streamable-http/sse/stdio` |
@@ -612,16 +617,16 @@ MCP 入站令牌复用 `credentials` 的加密字段，`metadata` 必须遵守�
 
 约束与索引：
 
-- `uq_mcp_connections_scope_slug(workspace_id, scope_type, scope_id, slug)`。
+- `uq_mcp_connections_scope_slug(user_id, scope_type, scope_id, slug)`。
 - `ck_mcp_connections_transport`。
-- `ix_mcp_connections_workspace_health(workspace_id, health_status)`。
+- `ix_mcp_connections_user_health(user_id, health_status)`。
 
 ### 6.2 `mcp_tools`
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `id` | uuid | PK |
-| `workspace_id` | uuid | 冗余隔离字段 |
+| `user_id` | uuid | 冗余隔离字段 |
 | `server_id` | uuid | FK -> `mcp_connections(id)` |
 | `name` / `title` | text | 原始工具名与展示名 |
 | `description` | text | `tools/list` 描述 |
@@ -641,10 +646,10 @@ MCP 入站令牌复用 `credentials` 的加密字段，`metadata` 必须遵守�
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `id` | uuid | PK |
-| `workspace_id` | uuid | FK |
+| `user_id` | uuid | FK |
 | `workflow_id` | uuid | FK -> `workflows(id)` |
 | `workflow_version_id` | uuid | FK -> `workflow_versions(id)`，必须为发布版本 |
-| `tool_name` / `title` | text | workspace 内工具名唯一 |
+| `tool_name` / `title` | text | 同一用户内工具名唯一 |
 | `description` / `instructions` | text | 可空 |
 | `input_schema_projection` | jsonb | 发布时锁定 |
 | `output_mode` | text | `text/structured` |
@@ -659,8 +664,8 @@ MCP 入站令牌复用 `credentials` 的加密字段，`metadata` 必须遵守�
 
 约束与索引：
 
-- `uq_workflow_mcp_exposures_workspace_tool(workspace_id, tool_name)`。
-- `ix_workflow_mcp_exposures_workspace_workflow(workspace_id, workflow_id)`。
+- `uq_workflow_mcp_exposures_user_tool(user_id, tool_name)`。
+- `ix_workflow_mcp_exposures_user_workflow(user_id, workflow_id)`。
 - 入站与出站不复用表，防止认证、生命周期和权限语义混用。
 - `access_credential_id` 指向当前活动令牌，且该凭据的 `metadata.type` 必须为 `mcp-inbound`。
 - 新令牌通过 `access_credential_id` 定位活动凭据；轮换后的旧令牌已从该外键解除，只能通过
@@ -673,7 +678,7 @@ MCP 入站令牌复用 `credentials` 的加密字段，`metadata` 必须遵守�
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `id` | uuid | PK |
-| `workspace_id` | uuid | FK |
+| `user_id` | uuid | FK |
 | `direction` | text | `outbound/inbound` |
 | `server_id` / `tool_id` | uuid | 可空 FK -> 上述 MCP 表 |
 | `run_id` / `node_run_id` | uuid | 可空 FK |
@@ -687,7 +692,7 @@ MCP 入站令牌复用 `credentials` 的加密字段，`metadata` 必须遵守�
 
 索引：
 
-- `ix_mcp_call_audit_workspace_created(workspace_id, created_at desc)`。
+- `ix_mcp_call_audit_user_created(user_id, created_at desc)`。
 - `ix_mcp_call_audit_run(run_id)`。
 
 ## 7. 市场与模板
@@ -733,7 +738,7 @@ MCP 入站令牌复用 `credentials` 的加密字段，`metadata` 必须遵守�
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `id` | uuid | PK |
-| `workspace_id` | uuid | FK |
+| `user_id` | uuid | FK |
 | `entry_id` | text | FK -> `registry_entries(id)` |
 | `version` | text | 固定安装版本 |
 | `previous_version` | text | 可空；回滚依据 |
@@ -746,17 +751,17 @@ MCP 入站令牌复用 `credentials` 的加密字段，`metadata` 必须遵守�
 
 约束与索引：
 
-- 旧的全局唯一约束 `uq_plugin_installs_workspace_entry` 已删除。
-- `uq_plugin_installs_workspace_entry_active(workspace_id, entry_id) where uninstalled_at is null`
+- 旧的全局唯一约束 `uq_plugin_installs_user_entry` 已删除。
+- `uq_plugin_installs_user_entry_active(user_id, entry_id) where uninstalled_at is null`
   保证同一 entry 只保留一个活跃安装，同时允许卸载后重新安装并保留历史记录。
-- `ix_plugin_installs_workspace_status(workspace_id, status)`。
+- `ix_plugin_installs_user_status(user_id, status)`。
 
 ### 7.4 `plugin_credentials`
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `id` | uuid | PK |
-| `workspace_id` | uuid | FK |
+| `user_id` | uuid | FK |
 | `install_id` | uuid | FK -> `plugin_installs(id)` |
 | `key` | text | manifest 声明的凭据 key |
 | `auth_type` | text | 认证方式 |
@@ -773,7 +778,7 @@ MCP 入站令牌复用 `credentials` 的加密字段，`metadata` 必须遵守�
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `id` | uuid | PK |
-| `workspace_id` | uuid | FK |
+| `user_id` | uuid | FK |
 | `install_id` | uuid | FK -> `plugin_installs(id)` |
 | `permission` | text | `network/files/secrets/mcp/code` |
 | `value` | jsonb | 权限快照 |
@@ -788,7 +793,7 @@ MCP 入站令牌复用 `credentials` 的加密字段，`metadata` 必须遵守�
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `id` | uuid | PK |
-| `workspace_id` | uuid | FK |
+| `user_id` | uuid | FK |
 | `install_id` | uuid | 可空 FK -> `plugin_installs(id)` |
 | `entry_id` | text | 可空 |
 | `action` | text | `install/configure/enable/disable/upgrade/rollback/uninstall` |
@@ -798,7 +803,7 @@ MCP 入站令牌复用 `credentials` 的加密字段，`metadata` 必须遵守�
 
 索引：
 
-- `ix_plugin_audit_events_workspace_install_created(workspace_id, install_id, created_at desc)`。
+- `ix_plugin_audit_events_user_install_created(user_id, install_id, created_at desc)`。
 
 ### 7.7 `template_catalog`
 
@@ -838,7 +843,7 @@ MCP 入站令牌复用 `credentials` 的加密字段，`metadata` 必须遵守�
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `id` | uuid | PK |
-| `workspace_id` | uuid | FK |
+| `user_id` | uuid | FK |
 | `template_id` | text | FK -> `template_catalog(id)` |
 | `template_version_id` | uuid | FK -> `template_versions(id)` |
 | `workflow_id` | uuid | FK -> `workflows(id)` |
@@ -849,7 +854,7 @@ MCP 入站令牌复用 `credentials` 的加密字段，`metadata` 必须遵守�
 
 索引：
 
-- `ix_template_imports_workspace_workflow(workspace_id, workflow_id)`。
+- `ix_template_imports_user_workflow(user_id, workflow_id)`。
 
 ### 7.10 `operation_plans`
 
@@ -859,8 +864,8 @@ MCP 入站令牌复用 `credentials` 的加密字段，`metadata` 必须遵守�
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `id` | uuid | PK，UUIDv7 |
-| `public_id` | text | 外部计划 ID；在 workspace 内唯一 |
-| `workspace_id` | uuid | FK -> `workspaces(id)` |
+| `public_id` | text | 外部计划 ID；在同一用户内唯一 |
+| `user_id` | uuid | FK -> `users(id)` |
 | `kind` | text | `template_clone/plugin_install/plugin_upgrade/plugin_rollback` |
 | `payload` | jsonb | 计划快照、依赖、权限、阻断项与目标版本；禁止明文密钥 |
 | `expires_at` | timestamptz | 计划有效期，过期后不能消费 |
@@ -869,9 +874,9 @@ MCP 入站令牌复用 `credentials` 的加密字段，`metadata` 必须遵守�
 
 约束与索引：
 
-- `uq_operation_plans_workspace_public(workspace_id, public_id)`。
+- `uq_operation_plans_user_public(user_id, public_id)`。
 - `ck_operation_plans_kind` 限制四种计划类型。
-- `ix_operation_plans_workspace_expiry(workspace_id, expires_at)` 用于过期清理与诊断。
+- `ix_operation_plans_user_expiry(user_id, expires_at)` 用于过期清理与诊断。
 - 消费计划必须在同一数据库事务内完成；业务执行失败时事务回滚，计划不应提前标记为已消费。
 
 ### 7.11 `operation_idempotency`
@@ -881,7 +886,7 @@ MCP 入站令牌复用 `credentials` 的加密字段，`metadata` 必须遵守�
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `id` | uuid | PK，UUIDv7 |
-| `workspace_id` | uuid | FK -> `workspaces(id)` |
+| `user_id` | uuid | FK -> `users(id)` |
 | `operation` | text | 操作类型，例如 `plugin-install/plugin-upgrade/plugin-rollback` |
 | `idempotency_key` | text | 客户端提供的幂等键 |
 | `result` | jsonb | 可供安全重放的结果，例如 `installId`；禁止敏感内容 |
@@ -889,7 +894,7 @@ MCP 入站令牌复用 `credentials` 的加密字段，`metadata` 必须遵守�
 
 约束：
 
-- `uq_operation_idempotency_workspace_key(workspace_id, operation, idempotency_key)`。
+- `uq_operation_idempotency_user_key(user_id, operation, idempotency_key)`。
 - 命中已有结果时必须返回首次成功结果，不重复执行副作用。
 
 ## 8. P1 表
@@ -910,7 +915,7 @@ MCP 入站令牌复用 `credentials` 的加密字段，`metadata` 必须遵守�
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `id` | uuid | PK |
-| `workspace_id` | uuid | FK |
+| `user_id` | uuid | FK |
 | `skill_id` | text | FK -> `skills(id)` |
 | `version` | text | 固定版本 |
 | `previous_version` | text | 可空 |
@@ -920,14 +925,14 @@ MCP 入站令牌复用 `credentials` 的加密字段，`metadata` 必须遵守�
 
 约束：
 
-- `uq_skill_installs_workspace_skill(workspace_id, skill_id)`。
+- `uq_skill_installs_user_skill(user_id, skill_id)`。
 
 ### 8.3 `skill_mounts`
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `id` | uuid | PK |
-| `workspace_id` | uuid | FK |
+| `user_id` | uuid | FK |
 | `skill_install_id` | uuid | FK -> `skill_installs(id)` |
 | `workflow_id` | uuid | FK -> `workflows(id)` |
 | `node_id` | text | 可空；节点级挂载 |
@@ -942,7 +947,7 @@ MCP 入站令牌复用 `credentials` 的加密字段，`metadata` 必须遵守�
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `id` | uuid | PK |
-| `workspace_id` | uuid | FK |
+| `user_id` | uuid | FK |
 | `workflow_id` | uuid | FK -> `workflows(id)` |
 | `workflow_version_id` | uuid | FK -> `workflow_versions(id)` |
 | `name` / `slug` | text | 展示与路由 |
@@ -952,14 +957,14 @@ MCP 入站令牌复用 `credentials` 的加密字段，`metadata` 必须遵守�
 
 约束：
 
-- `uq_apps_workspace_slug(workspace_id, slug)`。
+- `uq_apps_user_slug(user_id, slug)`。
 
 ### 8.5 `app_api_keys`
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `id` | uuid | PK |
-| `workspace_id` | uuid | FK |
+| `user_id` | uuid | FK |
 | `app_id` | uuid | FK -> `apps(id)` |
 | `name` / `key_prefix` | text | 展示与定位 |
 | `key_hash` | text | 哈希，不存明文 |
@@ -969,13 +974,13 @@ MCP 入站令牌复用 `credentials` 的加密字段，`metadata` 必须遵守�
 
 索引：
 
-- `ix_app_api_keys_workspace_app(workspace_id, app_id)`。
+- `ix_app_api_keys_user_app(user_id, app_id)`。
 
 ## 9. 关系矩阵
 
 | 关系 | 基数 | 外键/约束 | 删除行为 |
 | --- | --- | --- | --- |
-| workspace -> workflows | 1:N | `workflows.workspace_id` | 软删除 workflow，不硬删 workspace |
+| user -> workflows | 1:N | `workflows.user_id` | 软删除 workflow，不硬删 user |
 | workflow -> versions | 1:N | `workflow_versions.workflow_id` | 不级联删除版本 |
 | workflow -> runs | 1:N | `runs.workflow_id` | 不级联删除运行 |
 | version -> runs | 1:N | `runs.workflow_version_id` | 不级联删除运行 |
@@ -984,7 +989,7 @@ MCP 入站令牌复用 `credentials` 的加密字段，`metadata` 必须遵守�
 | kb -> documents | 1:N | `documents.kb_id` | 删除文档或 KB 时显式事务清理 chunk/preview |
 | document -> chunks | 1:N | `document_chunks.document_id` | 级联删除未完成索引与向量 |
 | document -> ingest jobs | 1:N | `knowledge_ingest_jobs.document_id` | 删除文档时清理作业；历史失败原因按审计保留策略处理 |
-| workspace -> agents | 1:N | `agents.workspace_id` | 归档 Agent，保留历史会话 |
+| user -> agents | 1:N | `agents.user_id` | 归档 Agent，保留历史会话 |
 | agent -> conversations | 1:N | `agent_conversations.agent_id` | 归档不删除会话 |
 | conversation -> messages | 1:N | `agent_messages.conversation_id` | 删除会话时事务清理消息 |
 | conversation -> invocations | 1:N | `agent_invocations.conversation_id` | 保留终态 invocation 以供重放/审计 |
@@ -995,8 +1000,8 @@ MCP 入站令牌复用 `credentials` 的加密字段，`metadata` 必须遵守�
 | registry entry -> installs | 1:N | `plugin_installs.entry_id` | 卸载保留审计，不删除 entry |
 | plugin install -> credentials | 1:N | `plugin_credentials.install_id` -> `credentials.id` | 卸载保留凭据关系与历史审计 |
 | template -> imports | 1:N | `template_imports.template_id` | 导入记录保留 |
-| workspace -> operation_plans | 1:N | `operation_plans.workspace_id` | 按过期时间清理未消费计划，审计优先 |
-| workspace -> operation_idempotency | 1:N | `operation_idempotency.workspace_id` | 按保留策略清理，禁止跨 workspace 复用幂等键 |
+| user -> operation_plans | 1:N | `operation_plans.user_id` | 按过期时间清理未消费计划，审计优先 |
+| user -> operation_idempotency | 1:N | `operation_idempotency.user_id` | 按保留策略清理，禁止跨 user 复用幂等键 |
 | workflow exposure -> credential | N:1 | `workflow_mcp_exposures.access_credential_id` | 轮换保留旧凭据记录，活动暴露只指向新令牌 |
 | workflow -> skill_mounts | 1:N | `skill_mounts.workflow_id` | 卸载前展示影响 |
 | workflow -> apps | 1:N | `apps.workflow_id` | 应用固定版本，不跟随草稿 |
@@ -1028,7 +1033,7 @@ MCP 入站令牌复用 `credentials` 的加密字段，`metadata` 必须遵守�
 
 1. 当前部署由 `0011_agent_and_knowledge_ingest` 统一切到 768 维，`document_chunks.embedding` 使用 `vector(768)`；切换维度必须先导出并重建索引。
 2. 一个知识库的 `embedding_dimension` 与 `embedding_model` 在索引期间必须一致，禁止混合维度。
-3. 查询先过滤 `workspace_id` 和 `kb_id`，再执行 cosine 距离排序。
+3. 查询先过滤 `user_id` 和 `kb_id`，再执行 cosine 距离排序。
 4. 低分或空向量 chunk 不进入结果；返回 `vectorScore/fulltextScore/rerankScore` 中可用的分数。
 5. HNSW 参数与召回量在迁移后通过 `SET hnsw.ef_search` 或连接配置调整，不在查询中拼接未受控参数。
 6. 删除文档时在同一事务中删除 chunks，避免“文档已消失但向量仍可召回”。
@@ -1066,7 +1071,7 @@ private_key
 
 迁移必须可在一个空 PostgreSQL 数据库上顺序执行：
 
-1. `0001_extensions_and_workspace`：扩展、通用函数、workspace 与 credentials。
+1. `0001_extensions_and_user`：扩展、通用函数、user 与 credentials。
 2. `0002_workflows_and_versions`：workflows、workflow_versions。
 3. `0003_runs_and_events`：runs、node_runs、run_events、artifacts。
 4. `0004_models_and_knowledge`：model_connections、knowledge_bases、documents、document_chunks、document_previews。
@@ -1094,7 +1099,7 @@ P0 seed 至少包含：
 
 | 资源 | 固定标识 | 用途 |
 | --- | --- | --- |
-| workspace | `00000000-0000-7000-8000-000000000001` | demo workspace |
+| user | `00000000-0000-7000-8000-000000000001` | 初始管理员 `admin` / `ADMIN001` |
 | workflow | `wf_support` | 固定版本试运行主线 |
 | workflow | `wf_lead_scoring` | HTTP/结构化节点 |
 | workflow | `wf_weekly_report` | 并行/模板节点 |
@@ -1157,16 +1162,16 @@ from node_runs
 group by run_id, node_id, attempt
 having count(*) > 1;
 
--- 跨 workspace 外键必须一致（由 Repository/后续组合约束保证）
+-- 跨 user 外键必须一致（由 Repository/后续组合约束保证）
 select count(*) from workflow_versions v
 join workflows w on w.id = v.workflow_id
-where v.workspace_id <> w.workspace_id;
+where v.user_id <> w.user_id;
 ```
 
 验收要求：
 
 - 空库迁移成功，重复执行 seed 不产生重复数据。
-- `workspace_id` 隔离查询无漏项。
+- `user_id` 隔离查询无漏项。
 - 正式运行不存在空 `workflow_version_id`。
 - SSE `seq` 断线补齐无重复、无跳号。
 - 发布版本定义不可被普通更新接口修改。
