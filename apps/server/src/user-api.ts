@@ -1,0 +1,171 @@
+import { AppError } from '@ai-reflow/core'
+import type {
+  CreateUserInput,
+  UserDto,
+  UserStatus,
+} from '@ai-reflow/platform'
+import { z } from 'zod'
+
+export const DEFAULT_USER_PASSWORD = '123456'
+
+const createUserSchema = z.object({
+  username: z.string().trim().min(1, '请输入用户名。').max(64, '用户名不能超过 64 个字符。'),
+  userNo: z.string().trim().min(1, '请输入工号。').max(64, '工号不能超过 64 个字符。'),
+  password: z
+    .string()
+    .min(6, '密码至少 6 位。')
+    .max(16, '密码最多 16 位。')
+    .default(DEFAULT_USER_PASSWORD),
+  role: z.enum(['admin', 'member']).optional(),
+  status: z.union([z.literal(0), z.literal(1)]).default(1),
+})
+
+const loginSchema = z.object({
+  username: z.string().trim().min(1, '请输入用户名。'),
+  password: z.string().min(1, '请输入密码。'),
+})
+
+const userStatusSchema = z.object({
+  status: z.union([z.literal(0), z.literal(1)]),
+})
+
+/**
+ * 判断请求是否绕过登录校验。
+ *
+ * `/api` 之外的路径属于 MCP 等独立认证入口；健康检查和登录本身也必须公开。
+ *
+ * @param path 请求路径。
+ * @returns 是否允许匿名访问。
+ */
+export function isPublicApiPath(path: string) {
+  const normalized = (path.split('?')[0] ?? '/').replace(/\/+$/, '') || '/'
+  if (!normalized.startsWith('/api')) return true
+  return normalized === '/api/health' || normalized === '/api/auth/login'
+}
+
+/**
+ * 要求当前用户具有管理员角色。
+ *
+ * @param user 登录用户。
+ */
+export function assertAdmin(user: UserDto | undefined): asserts user is UserDto {
+  if (!user) {
+    throw new AppError({
+      code: 'UNAUTHENTICATED',
+      message: '请先登录。',
+      status: 401,
+    })
+  }
+  if (user.role !== 'admin') {
+    throw new AppError({
+      code: 'FORBIDDEN',
+      message: '仅管理员可以执行该操作。',
+      status: 403,
+    })
+  }
+}
+
+/**
+ * 校验登录请求。
+ *
+ * @param value 请求体。
+ * @returns 规范化后的用户名和原始密码。
+ */
+export function parseLoginBody(value: unknown) {
+  const parsed = loginSchema.safeParse(value)
+  if (!parsed.success) {
+    throw invalidInput('用户名和密码不能为空。', parsed.error)
+  }
+  return parsed.data
+}
+
+/**
+ * 校验新增用户请求，并固定角色为成员。
+ *
+ * @param value 请求体。
+ * @returns 可直接交给用户仓库的创建参数。
+ */
+export function parseCreateUserBody(value: unknown): CreateUserInput & { role: 'member' } {
+  const parsed = createUserSchema.safeParse(value)
+  if (!parsed.success) {
+    throw invalidInput('用户信息未通过校验。', parsed.error)
+  }
+  if (parsed.data.role === 'admin') {
+    throw new AppError({
+      code: 'USER_ROLE_IMMUTABLE',
+      message: '新增用户角色固定为成员。',
+      status: 422,
+    })
+  }
+  return {
+    username: parsed.data.username,
+    userNo: parsed.data.userNo,
+    password: parsed.data.password,
+    role: 'member',
+    status: parsed.data.status,
+  }
+}
+
+/**
+ * 校验用户状态切换请求。
+ *
+ * @param value 请求体。
+ * @returns 0 或 1。
+ */
+export function parseUserStatusBody(value: unknown): UserStatus {
+  const parsed = userStatusSchema.safeParse(value)
+  if (!parsed.success) {
+    throw new AppError({
+      code: 'USER_STATUS_INVALID',
+      message: '用户状态只能为 0 或 1。',
+      status: 422,
+      issues: parsed.error.issues.map((issue) => ({
+        code: 'USER_STATUS_INVALID',
+        message: issue.message,
+        field: issue.path.join('.'),
+      })),
+    })
+  }
+  return parsed.data.status
+}
+
+/**
+ * 阻止管理员停用自己的当前账号。
+ *
+ * @param actor 当前登录管理员。
+ * @param targetId 目标用户 ID。
+ * @param status 目标状态。
+ */
+export function assertCanChangeUserStatus(
+  actor: UserDto,
+  targetId: string,
+  status: UserStatus,
+) {
+  if (status === 0 && actor.id === targetId) {
+    throw new AppError({
+      code: 'USER_SELF_DISABLE',
+      message: '不能停用当前登录账号。',
+      status: 422,
+    })
+  }
+}
+
+/**
+ * 把 Zod 校验错误转换为稳定的业务错误。
+ *
+ * @param message 面向用户的错误说明。
+ * @param error Zod 错误。
+ * @returns 请求参数错误。
+ */
+function invalidInput(message: string, error: z.ZodError) {
+  return new AppError({
+    code: 'USER_INPUT_INVALID',
+    message,
+    status: 422,
+    issues: error.issues.map((issue) => ({
+      code: 'USER_INPUT_INVALID',
+      message: issue.message,
+      field: issue.path.join('.'),
+    })),
+  })
+}

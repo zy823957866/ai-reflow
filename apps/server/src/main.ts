@@ -1,9 +1,11 @@
 import {
   ArgumentsHost,
   Body,
+  CanActivate,
   Catch,
   Controller,
   Delete,
+  ExecutionContext,
   ExceptionFilter,
   Get,
   Headers,
@@ -21,7 +23,7 @@ import {
   UploadedFile,
   UseInterceptors,
 } from '@nestjs/common'
-import { NestFactory } from '@nestjs/core'
+import { NestFactory, REQUEST } from '@nestjs/core'
 import { FileInterceptor } from '@nestjs/platform-express'
 import {
   AppError,
@@ -71,10 +73,13 @@ import {
   RunRepository,
   TemplateRepository,
   WorkflowRepository,
+  UserRepository,
   createDatabase,
   loadEnvironment,
+  verifyPassword,
   type AuthenticatedMcpExposure,
   type DatabaseClient,
+  type UserDto,
 } from '@ai-reflow/platform'
 import { createKnowledgeSearchService } from './knowledge-search'
 import {
@@ -84,6 +89,21 @@ import {
   readAllInvocationEvents,
   sseFrame,
 } from './agent-api'
+import {
+  assertAdmin,
+  assertCanChangeUserStatus,
+  isPublicApiPath,
+  parseCreateUserBody,
+  parseLoginBody,
+  parseUserStatusBody,
+} from './user-api'
+import {
+  clearSessionCookie,
+  readSessionCookie,
+  sessionCookie,
+  signSessionToken,
+  verifySessionToken,
+} from './auth'
 
 interface ApiResponse {
   writableEnded: boolean
@@ -107,6 +127,19 @@ interface MultipartFile {
   size: number
 }
 
+interface AuthenticatedRequest {
+  headers: Record<string, string | string[] | undefined>
+  method: string
+  path?: string
+  url: string
+  secure?: boolean
+  authUser?: UserDto
+}
+
+interface CookieResponse {
+  setHeader(name: string, value: string): void
+}
+
 /**
  * 构造兼容中文文件名的 inline Content-Disposition。
  *
@@ -121,7 +154,7 @@ function inlineContentDisposition(filename: string) {
 }
 
 /**
- * 管理单进程数据库连接和默认 workspace。
+ * 管理单进程数据库连接和 MCP 默认用户。
  */
 @Injectable()
 class DatabaseService {
@@ -134,6 +167,55 @@ class DatabaseService {
    */
   async close() {
     await this.sql.end()
+  }
+}
+
+/**
+ * 校验 `/api` 请求的签名 Cookie，并把当前用户挂到请求上。
+ */
+@Injectable()
+class AuthGuard implements CanActivate {
+  /**
+   * 注入数据库服务。
+   *
+   * @param database 数据库连接。
+   */
+  constructor(@Inject(DatabaseService) private readonly database: DatabaseService) {}
+
+  /**
+   * 放行公开路径和跨域预检，其余请求要求有效且启用的用户。
+   *
+   * @param context NestJS 执行上下文。
+   * @returns 始终允许继续处理。
+   */
+  async canActivate(context: ExecutionContext) {
+    const request = context.switchToHttp().getRequest<AuthenticatedRequest>()
+    if (request.method === 'OPTIONS' || isPublicApiPath(request.path ?? request.url)) {
+      return true
+    }
+
+    const token = readSessionCookie(requestHeader(request, 'cookie'))
+    const claims = token
+      ? verifySessionToken(token, sessionSecret())
+      : null
+    if (!claims) {
+      throw new AppError({
+        code: 'UNAUTHENTICATED',
+        message: '登录状态已失效，请重新登录。',
+        status: 401,
+      })
+    }
+
+    const user = await new UserRepository(this.database.sql).findById(claims.userId)
+    if (!user || user.status !== 1) {
+      throw new AppError({
+        code: 'ACCOUNT_DISABLED',
+        message: '账号不存在或已停用。',
+        status: 401,
+      })
+    }
+    request.authUser = user
+    return true
   }
 }
 
@@ -185,30 +267,217 @@ class ApiExceptionFilter implements ExceptionFilter {
 }
 
 /**
+ * 登录、当前用户和退出接口。
+ */
+@Controller('api/auth')
+class AuthController {
+  /**
+   * 注入数据库与当前请求。
+   *
+   * @param database 数据库服务。
+   * @param request 已由 AuthGuard 认证的请求。
+   */
+  constructor(
+    @Inject(DatabaseService) private readonly database: DatabaseService,
+    @Inject(REQUEST) private readonly request: AuthenticatedRequest,
+  ) {}
+
+  /**
+   * 返回当前登录用户。
+   *
+   * @returns 不含密码的用户信息。
+   */
+  @Get('me')
+  me() {
+    if (!this.request.authUser) {
+      throw new AppError({
+        code: 'UNAUTHENTICATED',
+        message: '请先登录。',
+        status: 401,
+      })
+    }
+    return this.request.authUser
+  }
+
+  /**
+   * 校验用户名和密码并写入 HttpOnly 会话 Cookie。
+   *
+   * @param body 登录凭据。
+   * @param response 用于设置 Cookie 的响应。
+   * @returns 当前用户。
+   */
+  @Post('login')
+  @HttpCode(200)
+  async login(
+    @Body() body: unknown,
+    @Res({ passthrough: true }) response: CookieResponse,
+  ) {
+    const input = parseLoginBody(body)
+    const repository = new UserRepository(this.database.sql)
+    const row = await repository.findByUsername(input.username)
+    if (!row || !verifyPassword(input.password, row.password)) {
+      throw new AppError({
+        code: 'INVALID_CREDENTIALS',
+        message: '用户名或密码错误。',
+        status: 401,
+      })
+    }
+    if (row.status !== 1) {
+      throw new AppError({
+        code: 'ACCOUNT_DISABLED',
+        message: '账号已停用，请联系管理员。',
+        status: 403,
+      })
+    }
+    const user = await repository.findById(row.id)
+    if (!user) {
+      throw new AppError({
+        code: 'ACCOUNT_DISABLED',
+        message: '账号不存在或已停用。',
+        status: 401,
+      })
+    }
+    const token = signSessionToken({
+      userId: user.id,
+      role: user.role,
+      secret: sessionSecret(),
+    })
+    response.setHeader(
+      'Set-Cookie',
+      sessionCookie(token, isSecureRequest(this.request)),
+    )
+    return user
+  }
+
+  /**
+   * 清除会话 Cookie。
+   *
+   * @param response 用于设置 Cookie 的响应。
+   * @returns 退出结果。
+   */
+  @Post('logout')
+  @HttpCode(200)
+  logout(@Res({ passthrough: true }) response: CookieResponse) {
+    response.setHeader(
+      'Set-Cookie',
+      clearSessionCookie(isSecureRequest(this.request)),
+    )
+    return { ok: true }
+  }
+}
+
+/**
+ * 管理员用户管理接口。
+ */
+@Controller('api/users')
+class UsersController {
+  /**
+   * 注入数据库与当前请求。
+   *
+   * @param database 数据库服务。
+   * @param request 已由 AuthGuard 认证的请求。
+   */
+  constructor(
+    @Inject(DatabaseService) private readonly database: DatabaseService,
+    @Inject(REQUEST) private readonly request: AuthenticatedRequest,
+  ) {}
+
+  /**
+   * 查询全部用户。
+   *
+   * @returns 用户列表。
+   */
+  @Get()
+  list() {
+    assertAdmin(this.request.authUser)
+    return this.users().list()
+  }
+
+  /**
+   * 创建成员账号。
+   *
+   * @param body 用户名、工号、密码和状态。
+   * @returns 新用户。
+   */
+  @Post()
+  @HttpCode(201)
+  create(@Body() body: unknown) {
+    assertAdmin(this.request.authUser)
+    return this.users().create(parseCreateUserBody(body))
+  }
+
+  /**
+   * 启用或停用用户。
+   *
+   * @param id 用户 ID。
+   * @param body 目标状态。
+   * @returns 更新后的用户。
+   */
+  @Patch(':id/status')
+  updateStatus(@Param('id') id: string, @Body() body: unknown) {
+    const actor = this.request.authUser
+    assertAdmin(actor)
+    const status = parseUserStatusBody(body)
+    assertCanChangeUserStatus(actor, id, status)
+    return this.users().updateStatus(id, status)
+  }
+
+  /**
+   * 创建用户仓库。
+   *
+   * @returns 用户仓库。
+   */
+  private users() {
+    return new UserRepository(this.database.sql)
+  }
+}
+
+/**
  * Reflow P0 REST 与 SSE 控制面。
  */
 @Controller('api')
 class ApiController {
   /**
-   * 注入数据库和仓库工厂依赖。
+   * 注入数据库和当前请求。
+   *
    * @param database 数据库服务。
+   * @param request 已由 AuthGuard 认证的请求。
    */
-  constructor(@Inject(DatabaseService) private readonly database: DatabaseService) {}
+  constructor(
+    @Inject(DatabaseService) private readonly database: DatabaseService,
+    @Inject(REQUEST) private readonly request: AuthenticatedRequest,
+  ) {}
 
   /**
-   * 创建当前 workspace 的工作流仓库。
-   * @returns 工作流仓库。
+   * 读取当前登录用户 ID。
+   *
+   * @returns 当前用户 ID。
    */
-  private workflows() {
-    return new WorkflowRepository(this.database.sql, this.database.userId)
+  private currentUserId() {
+    if (!this.request.authUser) {
+      throw new AppError({
+        code: 'UNAUTHENTICATED',
+        message: '请先登录。',
+        status: 401,
+      })
+    }
+    return this.request.authUser.id
   }
 
   /**
-   * 创建当前 workspace 的运行仓库。
+   * 创建当前用户的工作流仓库。
+   * @returns 工作流仓库。
+   */
+  private workflows() {
+    return new WorkflowRepository(this.database.sql, this.currentUserId())
+  }
+
+  /**
+   * 创建当前用户的运行仓库。
    * @returns 运行仓库。
    */
   private runs() {
-    return new RunRepository(this.database.sql, this.database.userId)
+    return new RunRepository(this.database.sql, this.currentUserId())
   }
 
   /**
@@ -216,7 +485,7 @@ class ApiController {
    * @returns Agent 仓库。
    */
   private agents() {
-    return new AgentRepository(this.database.sql, this.database.userId)
+    return new AgentRepository(this.database.sql, this.currentUserId())
   }
 
   /**
@@ -226,7 +495,7 @@ class ApiController {
   private conversations() {
     return new AgentConversationRepository(
       this.database.sql,
-      this.database.userId,
+      this.currentUserId(),
     )
   }
 
@@ -237,7 +506,7 @@ class ApiController {
   private invocations() {
     return new AgentInvocationRepository(
       this.database.sql,
-      this.database.userId,
+      this.currentUserId(),
     )
   }
 
@@ -248,13 +517,13 @@ class ApiController {
   private ingestJobs() {
     return new KnowledgeIngestRepository(
       this.database.sql,
-      this.database.userId,
+      this.currentUserId(),
     )
   }
 
   /**
    * 创建 Agent API 业务编排层。
-   * @returns 使用当前 workspace 仓库的 API 服务。
+   * @returns 使用当前用户仓库的 API 服务。
    */
   private agentApi() {
     return new AgentApiOperations({
@@ -267,29 +536,29 @@ class ApiController {
   }
 
   /**
-   * 创建当前 workspace 的目录仓库。
+   * 创建当前用户的目录仓库。
    * @returns 目录仓库。
    */
   private catalog() {
-    return new CatalogRepository(this.database.sql, this.database.userId)
+    return new CatalogRepository(this.database.sql, this.currentUserId())
   }
 
   /**
-   * 创建当前 workspace 的模型连接仓库。
+   * 创建当前用户的模型连接仓库。
    *
    * @returns 模型连接仓库。
    */
   private modelsRepository() {
-    return new ModelRepository(this.database.sql, this.database.userId)
+    return new ModelRepository(this.database.sql, this.currentUserId())
   }
 
   /**
-   * 创建当前 workspace 的知识库仓库。
+   * 创建当前用户的知识库仓库。
    *
    * @returns 知识库仓库。
    */
   private knowledge() {
-    return new KnowledgeRepository(this.database.sql, this.database.userId)
+    return new KnowledgeRepository(this.database.sql, this.currentUserId())
   }
 
   /**
@@ -302,12 +571,12 @@ class ApiController {
   }
 
   /**
-   * 创建当前 workspace 的出站 MCP 仓库。
+   * 创建当前用户的出站 MCP 仓库。
    *
    * @returns MCP 仓库。
    */
   private mcp() {
-    return new McpRepository(this.database.sql, this.database.userId)
+    return new McpRepository(this.database.sql, this.currentUserId())
   }
 
   /**
@@ -316,7 +585,7 @@ class ApiController {
    * @returns 模板仓库。
    */
   private templates() {
-    return new TemplateRepository(this.database.sql, this.database.userId)
+    return new TemplateRepository(this.database.sql, this.currentUserId())
   }
 
   /**
@@ -325,7 +594,7 @@ class ApiController {
    * @returns 插件仓库。
    */
   private plugins() {
-    return new PluginRepository(this.database.sql, this.database.userId)
+    return new PluginRepository(this.database.sql, this.currentUserId())
   }
 
   /**
@@ -334,7 +603,7 @@ class ApiController {
    * @returns 入站暴露仓库。
    */
   private mcpExposures() {
-    return new McpExposureRepository(this.database.sql, this.database.userId)
+    return new McpExposureRepository(this.database.sql, this.currentUserId())
   }
 
   /**
@@ -1641,7 +1910,7 @@ class ApiController {
   }
 
   /**
-   * 查询当前 workspace 的活跃插件安装。
+   * 查询当前用户的活跃插件安装。
    *
    * @returns 安装生命周期 DTO。
    */
@@ -1795,7 +2064,7 @@ class McpGatewayController {
   /**
    * 注入数据库服务。
    *
-   * @param database 数据库与默认 workspace。
+   * @param database 数据库与 MCP 默认用户。
    */
   constructor(@Inject(DatabaseService) private readonly database: DatabaseService) {}
 
@@ -2128,9 +2397,33 @@ function requireRunId(args: Record<string, unknown>) {
  * @param name 小写请求头名。
  * @returns 请求头字符串或 undefined。
  */
-function requestHeader(request: IncomingMessage, name: string) {
+function requestHeader(
+  request: { headers: Record<string, string | string[] | undefined> },
+  name: string,
+) {
   const value = request.headers[name]
   return Array.isArray(value) ? value[0] : value
+}
+
+/**
+ * 读取会话签名密钥，未单独配置时复用加密密钥。
+ *
+ * @returns 会话签名密钥。
+ */
+function sessionSecret() {
+  const config = loadEnvironment()
+  return config.SESSION_SECRET ?? config.ENCRYPTION_KEY
+}
+
+/**
+ * 判断请求是否通过 HTTPS。
+ *
+ * @param request 当前请求。
+ * @returns 是否应写入 Secure Cookie。
+ */
+function isSecureRequest(request: AuthenticatedRequest) {
+  return request.secure === true
+    || requestHeader(request, 'x-forwarded-proto') === 'https'
 }
 
 /**
@@ -2225,7 +2518,12 @@ function parseBody<T>(schema: ZodType<T>, value: unknown): T {
  * server NestJS 模块。
  */
 @Module({
-  controllers: [ApiController, McpGatewayController],
+  controllers: [
+    AuthController,
+    UsersController,
+    ApiController,
+    McpGatewayController,
+  ],
   providers: [DatabaseService],
 })
 class ServerModule {}
@@ -2237,9 +2535,10 @@ async function bootstrap() {
   const config = loadEnvironment()
   const app = await NestFactory.create(ServerModule, { logger: ['error', 'warn', 'log'] })
   app.enableShutdownHooks()
+  app.useGlobalGuards(new AuthGuard(app.get(DatabaseService)))
   app.enableCors({
     origin: [config.WEB_ORIGIN, 'http://127.0.0.1:5174', 'http://localhost:5174'],
-    credentials: false,
+    credentials: true,
     allowedHeaders: [
       'Content-Type',
       'Idempotency-Key',
