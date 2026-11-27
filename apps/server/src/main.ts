@@ -76,6 +76,7 @@ import {
   UserRepository,
   createDatabase,
   loadEnvironment,
+  resolveMcpRequestUserId,
   verifyPassword,
   type AuthenticatedMcpExposure,
   type DatabaseClient,
@@ -2081,7 +2082,9 @@ class McpGatewayController {
     @Res() response: ServerResponse,
     @Body() body: unknown,
   ) {
-    const repository = new McpExposureRepository(
+    const authorization = requestHeader(request, 'authorization')
+    const apiKey = requestHeader(request, 'x-api-key')
+    let repository = new McpExposureRepository(
       this.database.sql,
       this.database.userId,
     )
@@ -2091,9 +2094,17 @@ class McpGatewayController {
       ?? 'mcp-client'
     let exposures: AuthenticatedMcpExposure[]
     try {
+      const ownerId = await resolveMcpRequestUserId(
+        this.database.sql,
+        authorization,
+        apiKey,
+      )
+      if (ownerId) {
+        repository = new McpExposureRepository(this.database.sql, ownerId)
+      }
       exposures = await repository.authenticate(
-        requestHeader(request, 'authorization'),
-        requestHeader(request, 'x-api-key'),
+        authorization,
+        apiKey,
         isLoopbackHost(host),
       )
     } catch (error) {

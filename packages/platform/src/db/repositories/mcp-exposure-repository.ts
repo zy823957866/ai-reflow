@@ -117,6 +117,42 @@ const DEFAULT_MCP_SCOPES = ['workflow:run', 'run:read', 'run:cancel']
 const RESERVED_MCP_TOOL_NAMES = new Set(['get_run', 'cancel_run'])
 
 /**
+ * 根据入站 MCP 令牌解析所属且启用的账号。
+ *
+ * @param sql PostgreSQL 连接。
+ * @param authorization 可选 Authorization 请求头。
+ * @param apiKey 可选 X-API-Key 请求头。
+ * @returns 令牌所属用户 ID；未提供或无效时返回 null。
+ */
+export async function resolveMcpRequestUserId(
+  sql: DatabaseClient,
+  authorization: string | undefined,
+  apiKey: string | undefined,
+): Promise<string | null> {
+  const token = mcpRequestToken(authorization, apiKey)
+  if (!token) return null
+  const tokenHash = createHash('sha256').update(token).digest('hex')
+  const [row] = await sql<Array<{ user_id: string }>>`
+    select e.user_id
+    from workflow_mcp_exposures e
+    join credentials c on c.id = e.access_credential_id
+    join users u on u.id = e.user_id
+    where e.enabled = true
+      and e.auth_mode <> 'none'
+      and c.metadata->>'tokenHash' = ${tokenHash}
+      and c.metadata->>'revokedAt' is null
+      and (
+        c.metadata->>'expiresAt' is null
+        or (c.metadata->>'expiresAt')::timestamptz > now()
+      )
+      and u.status = 1
+      and u.deleted_at is null
+    limit 1
+  `
+  return row?.user_id ?? null
+}
+
+/**
  * 入站 MCP 暴露、访问令牌、外部运行和审计仓库。
  *
  * 出站连接与入站暴露使用独立数据模型和认证路径，避免生命周期互相影响。
@@ -424,7 +460,7 @@ export class McpExposureRepository {
     apiKey: string | undefined,
     allowUnauthenticated: boolean,
   ): Promise<AuthenticatedMcpExposure[]> {
-    const token = bearerToken(authorization) ?? apiKey?.trim()
+    const token = mcpRequestToken(authorization, apiKey)
     if (!token) {
       if (!allowUnauthenticated) {
         throw new AppError({
@@ -1041,6 +1077,20 @@ async function revokeCredential(
 function bearerToken(authorization: string | undefined) {
   const match = authorization?.match(/^Bearer\s+([^\s]+)$/i)
   return match?.[1]
+}
+
+/**
+ * 读取 Bearer 或 API Key 形式的入站 MCP 令牌。
+ *
+ * @param authorization 可选 Authorization 请求头。
+ * @param apiKey 可选 X-API-Key 请求头。
+ * @returns 去空白后的令牌。
+ */
+function mcpRequestToken(
+  authorization: string | undefined,
+  apiKey: string | undefined,
+) {
+  return bearerToken(authorization) ?? apiKey?.trim()
 }
 
 /**

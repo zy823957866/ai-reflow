@@ -80,6 +80,7 @@ export {
 } from './db/repositories/mcp-repository'
 export {
   McpExposureRepository,
+  resolveMcpRequestUserId,
   type AuthenticatedMcpExposure,
   type McpExposureInput,
   type McpExposureTokenInput,
