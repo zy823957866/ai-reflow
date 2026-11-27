@@ -49,6 +49,7 @@ export interface AgentInvocationEventRow {
 export interface ClaimedAgentInvocation {
   id: string
   publicId: string
+  userId: string
   agentId: string | null
   conversationId: string | null
   kind: AgentInvocationRow['kind']
@@ -179,10 +180,28 @@ export async function appendInvocationEventRecord(
  * Agent invocation 队列、租约、事件、取消和工具幂等的数据访问层。
  */
 export class AgentInvocationRepository {
+  /**
+   * 创建调用仓库；传入 null 时仅用于跨用户领取队列。
+   *
+   * @param sql PostgreSQL 连接。
+   * @param userId 当前用户内部 ID。
+   */
   constructor(
     private readonly sql: DatabaseClient,
-    private readonly userId: string,
+    private readonly userId: string | null = null,
   ) {}
+
+  /**
+   * 读取已绑定的用户 ID，防止全局队列实例执行用户数据方法。
+   *
+   * @returns 当前用户 ID。
+   */
+  private get scopeUserId() {
+    if (!this.userId) {
+      throw new Error('USER_SCOPE_REQUIRED: 该操作需要明确的用户作用域。')
+    }
+    return this.userId
+  }
 
   /**
    * 查询调用列表。
@@ -200,7 +219,7 @@ export class AgentInvocationRepository {
       from agent_invocations i
       left join agent_conversations c on c.id = i.conversation_id
       left join agents a on a.id = i.agent_id
-      where i.user_id = ${this.userId}
+      where i.user_id = ${this.scopeUserId}
         ${query.conversationId
           ? this.sql`and c.public_id = ${query.conversationId}`
           : this.sql``}
@@ -230,7 +249,7 @@ export class AgentInvocationRepository {
     const [row] = await this.sql<AgentInvocationRow[]>`
       select *
       from agent_invocations
-      where user_id = ${this.userId}
+      where user_id = ${this.scopeUserId}
         and public_id = ${invocationId}
       limit 1
     `
@@ -251,11 +270,14 @@ export class AgentInvocationRepository {
     return this.sql.begin(async (transaction) => {
       const expired = await transaction<Array<{
         id: string
+        user_id: string
         cancel_requested_at: Date | null
       }>>`
-        select id, cancel_requested_at
+        select id, user_id, cancel_requested_at
         from agent_invocations
-        where user_id = ${this.userId}
+        where ${this.userId
+          ? transaction`user_id = ${this.userId}`
+          : transaction`true`}
           and status = 'running'
           and lease_expires_at is not null
           and lease_expires_at < now()
@@ -280,12 +302,12 @@ export class AgentInvocationRepository {
         if (cancelled) {
           await markAssistantMessagesCancelled(
             transaction,
-            this.userId,
+            row.user_id,
             row.id,
           )
           await appendInvocationEventRecord(
             transaction,
-            this.userId,
+            row.user_id,
             row.id,
             'invocation.cancelled',
             {
@@ -298,10 +320,13 @@ export class AgentInvocationRepository {
       const [candidate] = await transaction<Array<{
         id: string
         status: string
+        user_id: string
       }>>`
-        select id, status
+        select id, status, user_id
         from agent_invocations
-        where user_id = ${this.userId}
+        where ${this.userId
+          ? transaction`user_id = ${this.userId}`
+          : transaction`true`}
           and status in ('queued', 'interrupted')
         order by created_at
         for update skip locked
@@ -322,7 +347,7 @@ export class AgentInvocationRepository {
       `
       await appendInvocationEventRecord(
         transaction,
-        this.userId,
+        row.user_id,
         row.id,
         candidate.status === 'interrupted'
           ? 'invocation.resumed'
@@ -336,6 +361,7 @@ export class AgentInvocationRepository {
       return {
         id: row.id,
         publicId: row.public_id,
+        userId: row.user_id,
         agentId: row.agent_id,
         conversationId: row.conversation_id,
         kind: row.kind,
@@ -367,7 +393,7 @@ export class AgentInvocationRepository {
         lease_expires_at = now() + (${leaseMs} * interval '1 millisecond'),
         updated_at = now()
       where id = ${invocationInternalId}
-        and user_id = ${this.userId}
+        and user_id = ${this.scopeUserId}
         and worker_id = ${workerId}
         ${attempt === undefined
           ? this.sql``
@@ -395,14 +421,14 @@ export class AgentInvocationRepository {
       const [invocation] = await transaction<Array<{ id: string }>>`
         select id
         from agent_invocations
-        where user_id = ${this.userId}
+        where user_id = ${this.scopeUserId}
           and public_id = ${invocationId}
         for update
       `
       if (!invocation) throw notFound('Agent 调用')
       const event = await appendInvocationEventRecord(
         transaction,
-        this.userId,
+        this.scopeUserId,
         invocation.id,
         type,
         payload,
@@ -428,7 +454,7 @@ export class AgentInvocationRepository {
         ${invocationId}::text as invocation_public_id
       from agent_invocation_events e
       join agent_invocations i on i.id = e.invocation_id
-      where e.user_id = ${this.userId}
+      where e.user_id = ${this.scopeUserId}
         and i.public_id = ${invocationId}
         and e.seq > ${afterSeq}
       order by e.seq
@@ -458,7 +484,7 @@ export class AgentInvocationRepository {
       }>>`
         select id, config, status
         from agents
-        where user_id = ${this.userId}
+        where user_id = ${this.scopeUserId}
           and public_id = ${agentId}
         limit 1
       `
@@ -477,7 +503,7 @@ export class AgentInvocationRepository {
           definition_snapshot, request, thread_id
         )
         values (
-          ${invocationPublicId}, ${this.userId}, ${agent.id},
+          ${invocationPublicId}, ${this.scopeUserId}, ${agent.id},
           'external', 'queued', ${jsonb(transaction, agent.config)},
           ${jsonb(transaction, {
             content: input.content,
@@ -490,7 +516,7 @@ export class AgentInvocationRepository {
       `
       await appendInvocationEventRecord(
         transaction,
-        this.userId,
+        this.scopeUserId,
         invocation.id,
         'invocation.queued',
         { status: 'queued', test: true },
@@ -509,7 +535,7 @@ export class AgentInvocationRepository {
       const [row] = await transaction<AgentInvocationRow[]>`
         select *
         from agent_invocations
-        where user_id = ${this.userId}
+        where user_id = ${this.scopeUserId}
           and public_id = ${invocationId}
         for update
       `
@@ -530,12 +556,12 @@ export class AgentInvocationRepository {
       if (cancellableNow) {
         await markAssistantMessagesCancelled(
           transaction,
-          this.userId,
+          this.scopeUserId,
           row.id,
         )
         await appendInvocationEventRecord(
           transaction,
-          this.userId,
+          this.scopeUserId,
           row.id,
           'invocation.cancelled',
           {
@@ -567,7 +593,7 @@ export class AgentInvocationRepository {
       const [row] = await transaction<AgentInvocationRow[]>`
         select *
         from agent_invocations
-        where user_id = ${this.userId}
+        where user_id = ${this.scopeUserId}
           and public_id = ${invocationId}
         for update
       `
@@ -595,7 +621,7 @@ export class AgentInvocationRepository {
       `
       await appendInvocationEventRecord(
         transaction,
-        this.userId,
+        this.scopeUserId,
         row.id,
         terminal.eventType,
         {
@@ -624,7 +650,7 @@ export class AgentInvocationRepository {
       const [row] = await transaction<AgentInvocationRow[]>`
         select *
         from agent_invocations
-        where user_id = ${this.userId}
+        where user_id = ${this.scopeUserId}
           and public_id = ${invocationId}
         for update
       `
@@ -649,7 +675,7 @@ export class AgentInvocationRepository {
       `
       await appendInvocationEventRecord(
         transaction,
-        this.userId,
+        this.scopeUserId,
         row.id,
         'invocation.failed',
         { status: 'failed', error: errorPayload },
@@ -668,7 +694,7 @@ export class AgentInvocationRepository {
       const [row] = await transaction<AgentInvocationRow[]>`
         select *
         from agent_invocations
-        where user_id = ${this.userId}
+        where user_id = ${this.scopeUserId}
           and public_id = ${invocationId}
         for update
       `
@@ -693,7 +719,7 @@ export class AgentInvocationRepository {
       `
       await appendInvocationEventRecord(
         transaction,
-        this.userId,
+        this.scopeUserId,
         row.id,
         'invocation.resumed',
         { status: 'queued' },
@@ -720,7 +746,7 @@ export class AgentInvocationRepository {
         t.call_id, t.tool_name, t.result_summary, t.error, t.finished_at
       from agent_tool_calls t
       join agent_invocations i on i.id = t.invocation_id
-      where t.user_id = ${this.userId}
+      where t.user_id = ${this.scopeUserId}
         and i.public_id = ${invocationId}
         and t.idempotency_key = ${idempotencyKey}
         and t.status in ('succeeded', 'failed')
@@ -747,7 +773,7 @@ export class AgentInvocationRepository {
       select t.id
       from agent_tool_calls t
       join agent_invocations i on i.id = t.invocation_id
-      where t.user_id = ${this.userId}
+      where t.user_id = ${this.scopeUserId}
         and i.public_id = ${invocationId}
         and t.idempotency_key = ${idempotencyKey}
         and t.status = 'started'
@@ -772,7 +798,7 @@ export class AgentInvocationRepository {
         status, arguments_summary, started_at
       )
       values (
-        ${this.userId}, ${invocation.id}, ${call.id}, ${call.name},
+        ${this.scopeUserId}, ${invocation.id}, ${call.id}, ${call.name},
         ${call.idempotencyKey}, 'started',
         ${jsonb(this.sql, redact(compactJsonValue(call.arguments)))}, now()
       )
@@ -797,7 +823,7 @@ export class AgentInvocationRepository {
           : jsonb(this.sql, redact(compactJsonValue(call.result)))},
         error = ${call.error ? jsonb(this.sql, redact(compactJsonValue(call.error))) : null},
         finished_at = now()
-      where user_id = ${this.userId}
+      where user_id = ${this.scopeUserId}
         and invocation_id = ${invocation.id}
         and idempotency_key = ${call.idempotencyKey}
     `

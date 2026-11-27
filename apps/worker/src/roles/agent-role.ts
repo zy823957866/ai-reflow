@@ -9,6 +9,7 @@ import type {
   AgentInvocationRepository,
   ClaimedAgentInvocation,
 } from '@ai-reflow/platform'
+import { executionForTask } from '../execution-scope'
 import { runRolePool } from './role-pool'
 
 type AgentInvocationPort = Pick<
@@ -221,9 +222,11 @@ export async function executeAgentInvocation(input: {
  */
 export async function runAgentRole(input: {
   invocations: AgentInvocationRepository
-  conversations: AgentConversationRepository
-  runtime: AgentRuntimePort
-  userId: string
+  executionFor: (userId: string) => {
+    invocations: AgentInvocationPort
+    conversations: AgentConversationPort
+    runtime: AgentRuntimePort
+  }
   workerId: string
   concurrency: number
   pollIntervalMs: number
@@ -240,12 +243,13 @@ export async function runAgentRole(input: {
       return input.invocations.claimNext(input.workerId)
     },
     async execute(invocation) {
+      const execution = executionForTask(input.executionFor, invocation)
       await executeAgentInvocation({
-        userId: input.userId,
+        userId: invocation.userId,
         invocation,
-        runtime: input.runtime,
-        invocations: input.invocations,
-        conversations: input.conversations,
+        runtime: execution.runtime,
+        invocations: execution.invocations,
+        conversations: execution.conversations,
         workerId: input.workerId,
         signal: input.signal,
       })

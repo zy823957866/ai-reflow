@@ -11,6 +11,7 @@ import {
   type KnowledgeIngestRepository,
   type ObjectStorage,
 } from '@ai-reflow/platform'
+import { executionForTask } from '../execution-scope'
 import { runRolePool } from './role-pool'
 
 type IngestJobPort = Pick<
@@ -237,13 +238,16 @@ export async function executeClaimedIngest(input: {
  */
 export async function runIngestRole(input: {
   jobs: KnowledgeIngestRepository
+  executionFor: (userId: string) => {
+    jobs: IngestJobPort
+    process: (
+      context: IngestProcessContext,
+    ) => Promise<IngestProcessResult | void>
+  }
   workerId: string
   concurrency: number
   pollIntervalMs: number
   signal: AbortSignal
-  process: (
-    context: IngestProcessContext,
-  ) => Promise<IngestProcessResult | void>
 }) {
   console.log(
     `Ingest role 已启动：concurrency=${input.concurrency}`,
@@ -256,12 +260,13 @@ export async function runIngestRole(input: {
       return input.jobs.claimNext(input.workerId)
     },
     async execute(job) {
+      const execution = executionForTask(input.executionFor, job)
       await executeClaimedIngest({
         job,
-        jobs: input.jobs,
+        jobs: execution.jobs,
         workerId: input.workerId,
         signal: input.signal,
-        process: input.process,
+        process: execution.process,
       })
     },
     onError(error, phase) {

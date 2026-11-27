@@ -49,14 +49,27 @@ export interface ClaimedRun {
  */
 export class RunRepository {
   /**
-   * 创建使用当前 workspace 的运行仓库。
+   * 创建运行仓库；传入 null 时仅用于跨用户领取队列。
+   *
    * @param sql PostgreSQL 连接。
-   * @param userId 当前 workspace 内部 ID。
+   * @param userId 当前用户内部 ID。
    */
   constructor(
     private readonly sql: DatabaseClient,
-    private readonly userId: string,
+    private readonly userId: string | null = null,
   ) {}
+
+  /**
+   * 读取已绑定的用户 ID，防止全局队列实例执行用户数据方法。
+   *
+   * @returns 当前用户 ID。
+   */
+  private get scopeUserId() {
+    if (!this.userId) {
+      throw new Error('USER_SCOPE_REQUIRED: 该操作需要明确的用户作用域。')
+    }
+    return this.userId
+  }
 
   /**
    * 查询运行列表。
@@ -71,7 +84,7 @@ export class RunRepository {
       from runs r
       join workflows w on w.id = r.workflow_id
       left join workflow_versions v on v.id = r.workflow_version_id
-      where r.user_id = ${this.userId}
+      where r.user_id = ${this.scopeUserId}
       order by r.created_at desc
       limit ${Math.min(500, Math.max(1, query.limit ?? 200))}
     `
@@ -105,7 +118,7 @@ export class RunRepository {
     const row = await this.requireRunRow(runId)
     const nodeRows = await this.sql<NodeRunRow[]>`
       select * from node_runs
-      where user_id = ${this.userId} and run_id = ${row.id}
+      where user_id = ${this.scopeUserId} and run_id = ${row.id}
       order by created_at, node_id, attempt
     `
     return toRunRecord(row, nodeRows)
@@ -120,7 +133,7 @@ export class RunRepository {
     const run = await this.requireRunRow(runId)
     const rows = await this.sql<NodeRunRow[]>`
       select * from node_runs
-      where user_id = ${this.userId} and run_id = ${run.id}
+      where user_id = ${this.scopeUserId} and run_id = ${run.id}
       order by created_at, node_id, attempt
     `
     return toNodeRuns(rows)
@@ -140,7 +153,7 @@ export class RunRepository {
         e.seq, e.type, e.node_id, e.attempt, e.status, e.payload, e.created_at,
         ${runId}::text as run_public_id
       from run_events e
-      where e.user_id = ${this.userId}
+      where e.user_id = ${this.scopeUserId}
         and e.run_id = ${run.id}
         and e.seq > ${afterSeq}
       order by e.seq
@@ -163,7 +176,7 @@ export class RunRepository {
         from runs r
         join workflows w on w.id = r.workflow_id
         left join workflow_versions v on v.id = r.workflow_version_id
-        where r.user_id = ${this.userId}
+        where r.user_id = ${this.scopeUserId}
           and r.public_id = ${runId}
         for update of r
       `
@@ -215,7 +228,7 @@ export class RunRepository {
         definition_snapshot, run_kind, trigger, status, input, metadata
       )
       values (
-        ${publicId('run')}, ${this.userId}, ${original.workflow_id},
+        ${publicId('run')}, ${this.scopeUserId}, ${original.workflow_id},
         ${original.workflow_version_id}, ${jsonb(this.sql, original.definition_snapshot)},
         ${original.run_kind}, 'replay', 'queued', ${jsonb(this.sql, original.input)},
         ${jsonb(this.sql, {
@@ -250,7 +263,9 @@ export class RunRepository {
       const [locked] = await transaction<Array<{ id: string }>>`
         select id
         from runs
-        where user_id = ${this.userId}
+        where ${this.userId
+          ? transaction`user_id = ${this.userId}`
+          : transaction`true`}
           and status = 'queued'
         order by created_at
         for update skip locked
@@ -264,8 +279,10 @@ export class RunRepository {
         from runs r
         join workflows w on w.id = r.workflow_id
         left join workflow_versions v on v.id = r.workflow_version_id
-        where r.user_id = ${this.userId}
-          and r.id = ${locked.id}
+        where r.id = ${locked.id}
+          ${this.userId
+            ? transaction`and r.user_id = ${this.userId}`
+            : transaction``}
         limit 1
       `
       if (!run) return null
@@ -282,7 +299,7 @@ export class RunRepository {
       return {
         id: run.id,
         publicId: run.public_id,
-        userId: this.userId,
+        userId: run.user_id,
         workflowPublicId: run.workflow_public_id,
         workflowVersionId: run.version_public_id,
         definition: run.definition_snapshot,
@@ -306,7 +323,7 @@ export class RunRepository {
           user_id, run_id, node_id, node_type, title, attempt, status
         )
         values (
-          ${this.userId}, ${run.id}, ${node.id}, ${node.type},
+          ${this.scopeUserId}, ${run.id}, ${node.id}, ${node.type},
           ${node.title}, ${1}, 'pending'
         )
         on conflict (run_id, node_id, attempt) do nothing
@@ -353,7 +370,7 @@ export class RunRepository {
       const [run] = await transaction<Array<{ id: string; user_id: string }>>`
         select id, user_id
         from runs
-        where user_id = ${this.userId} and public_id = ${runPublicId}
+        where user_id = ${this.scopeUserId} and public_id = ${runPublicId}
         for update
       `
       if (!run) throw notFound('运行')
@@ -394,7 +411,7 @@ export class RunRepository {
         user_id, run_id, seq, type, node_id, attempt, status, payload
       )
       values (
-        ${this.userId}, ${runInternalId}, ${seq}, ${event.type},
+        ${this.scopeUserId}, ${runInternalId}, ${seq}, ${event.type},
         ${event.nodeId ?? null}, ${event.attempt ?? null},
         ${event.status ?? null}, ${jsonb(transaction, payload)}
       )
@@ -434,7 +451,7 @@ export class RunRepository {
           started_at, updated_at
         )
         values (
-          ${this.userId}, ${runId}, ${nodeId}, ${String(payload.type ?? 'unknown')},
+          ${this.scopeUserId}, ${runId}, ${nodeId}, ${String(payload.type ?? 'unknown')},
           ${String(payload.title ?? nodeId)}, ${attempt}, 'running', now(), now()
         )
         on conflict (run_id, node_id, attempt) do update
@@ -522,7 +539,7 @@ export class RunRepository {
   private async nodeRowsForRuns(runIds: string[]) {
     return this.sql<NodeRunRow[]>`
       select * from node_runs
-      where user_id = ${this.userId}
+      where user_id = ${this.scopeUserId}
         and run_id = any(${runIds}::uuid[])
       order by created_at, node_id, attempt
     `
@@ -541,7 +558,7 @@ export class RunRepository {
       from runs r
       join workflows w on w.id = r.workflow_id
       left join workflow_versions v on v.id = r.workflow_version_id
-      where r.user_id = ${this.userId}
+      where r.user_id = ${this.scopeUserId}
         and r.public_id = ${publicId}
       limit 1
     `

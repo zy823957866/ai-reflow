@@ -10,6 +10,7 @@ import type {
 } from '@ai-reflow/core'
 import {
   AgentConversationRepository,
+  AgentInvocationRepository,
   KnowledgeIngestRepository,
   KnowledgeRepository,
   RunRepository,
@@ -24,6 +25,7 @@ import {
   createPostgresAgentCheckpointer,
 } from './agent-runtime-factory'
 import { createRuntimeServices } from './runtime-services'
+import { executionForTask } from './execution-scope'
 import { runAgentRole } from './roles/agent-role'
 import {
   createKnowledgeIngestProcessor,
@@ -34,21 +36,30 @@ import { runRolePool } from './roles/role-pool'
 const workerId = `worker_${randomUUID().slice(0, 8)}`
 const config = loadEnvironment()
 const database = createDatabase(config.DATABASE_URL)
-const runs = new RunRepository(
-  database.sql,
-  config.DEFAULT_USER_ID,
-)
+const runQueue = new RunRepository(database.sql)
 const executors = createCapabilityRegistry()
 const stopping = new AbortController()
+
+interface UserExecution {
+  services: NodeRuntimeServices
+  runs: RunRepository
+  agent?: {
+    invocations: AgentInvocationRepository
+    conversations: AgentConversationRepository
+    runtime: NonNullable<NodeRuntimeServices['agent']>
+  }
+}
 
 /**
  * 执行一个已领取的运行，并把所有生命周期事件写入 PostgreSQL。
  * @param run 已领取运行。
- * @param services 当前 worker 的共享运行时服务。
+ * @param services 运行所属用户的运行时服务。
+ * @param runs 运行所属用户的仓库。
  */
 async function executeClaimedRun(
   run: ClaimedRun,
   services: NodeRuntimeServices,
+  runs: RunRepository,
 ) {
   const planResult = compileWorkflow(run.definition)
   if (!planResult.plan) {
@@ -84,7 +95,7 @@ async function executeClaimedRun(
   await runs.startClaimedRun(run)
   const context: NodeExecutionContext = {
     runId: run.publicId,
-    userId: config.DEFAULT_USER_ID,
+    userId: run.userId,
     workflowId: run.workflowPublicId,
     workflowVersionId: run.workflowVersionId ?? undefined,
     runKind: run.runKind,
@@ -144,9 +155,11 @@ async function executeClaimedRun(
 
 /**
  * 启动 workflow 队列消费角色。
- * @param services 共享运行时服务。
+ * @param executionFor 按任务用户选择运行时服务和仓库。
  */
-async function runWorkflowRole(services: NodeRuntimeServices) {
+async function runWorkflowRole(
+  executionFor: (userId: string) => UserExecution,
+) {
   console.log(
     `Workflow role 已启动：concurrency=${config.WORKER_WORKFLOW_CONCURRENCY}`,
   )
@@ -155,10 +168,15 @@ async function runWorkflowRole(services: NodeRuntimeServices) {
     pollIntervalMs: config.WORKER_POLL_INTERVAL_MS,
     signal: stopping.signal,
     async claim() {
-      return runs.claimNext(workerId)
+      return runQueue.claimNext(workerId)
     },
     async execute(run) {
-      await executeClaimedRun(run, services)
+      const execution = executionForTask(executionFor, run)
+      await executeClaimedRun(
+        run,
+        execution.services,
+        execution.runs,
+      )
     },
     onError(error, phase) {
       console.error(`Workflow role ${phase} failed`, error)
@@ -169,14 +187,6 @@ async function runWorkflowRole(services: NodeRuntimeServices) {
 
 async function bootstrap() {
   let checkpointer: PostgresSaver | undefined
-  let services = createRuntimeServices(
-    database.sql,
-    config.DEFAULT_USER_ID,
-  )
-  let runtimeFactory:
-    | ReturnType<typeof createAgentRuntimeFactory>
-    | undefined
-
   const needsAgentRuntime =
     config.WORKER_ROLES.includes('workflow') ||
     config.WORKER_ROLES.includes('agent')
@@ -184,33 +194,63 @@ async function bootstrap() {
     checkpointer = await createPostgresAgentCheckpointer(
       config.DATABASE_URL,
     )
-    runtimeFactory = createAgentRuntimeFactory({
-      sql: database.sql,
-      userId: config.DEFAULT_USER_ID,
+  }
+
+  const executionCache = new Map<string, UserExecution>()
+  const userExecutionFor = (userId: string): UserExecution => {
+    const cached = executionCache.get(userId)
+    if (cached) return cached
+
+    let services = createRuntimeServices(database.sql, userId)
+    let agent: UserExecution['agent']
+    if (needsAgentRuntime) {
+      if (!checkpointer) {
+        throw new Error('AGENT_CHECKPOINTER_MISSING: Agent 运行时未初始化。')
+      }
+      const runtimeFactory = createAgentRuntimeFactory({
+        sql: database.sql,
+        userId,
+        services,
+        checkpointer,
+      })
+      services = createRuntimeServices(
+        database.sql,
+        userId,
+        runtimeFactory.runtime,
+      )
+      agent = {
+        invocations: runtimeFactory.invocations,
+        conversations: new AgentConversationRepository(
+          database.sql,
+          userId,
+        ),
+        runtime: runtimeFactory.runtime,
+      }
+    }
+    const execution = {
       services,
-      checkpointer,
-    })
-    services = createRuntimeServices(
-      database.sql,
-      config.DEFAULT_USER_ID,
-      runtimeFactory.runtime,
-    )
+      runs: new RunRepository(database.sql, userId),
+      agent,
+    }
+    executionCache.set(userId, execution)
+    return execution
   }
 
   const tasks: Array<Promise<void>> = []
   if (config.WORKER_ROLES.includes('workflow')) {
-    tasks.push(runWorkflowRole(services))
+    tasks.push(runWorkflowRole(userExecutionFor))
   }
-  if (config.WORKER_ROLES.includes('agent') && runtimeFactory) {
+  if (config.WORKER_ROLES.includes('agent')) {
     tasks.push(
       runAgentRole({
-        invocations: runtimeFactory.invocations,
-        conversations: new AgentConversationRepository(
-          database.sql,
-          config.DEFAULT_USER_ID,
-        ),
-        runtime: runtimeFactory.runtime,
-        userId: config.DEFAULT_USER_ID,
+        invocations: new AgentInvocationRepository(database.sql),
+        executionFor(userId) {
+          const execution = userExecutionFor(userId)
+          if (!execution.agent) {
+            throw new Error('AGENT_RUNTIME_MISSING: Agent 运行时未初始化。')
+          }
+          return execution.agent
+        },
         workerId,
         concurrency: config.WORKER_AGENT_CONCURRENCY,
         pollIntervalMs: config.WORKER_POLL_INTERVAL_MS,
@@ -219,36 +259,47 @@ async function bootstrap() {
     )
   }
   if (config.WORKER_ROLES.includes('ingest')) {
-    const ingestProcessor = createKnowledgeIngestProcessor({
-      storage: createObjectStorage(),
-      chunks: new KnowledgeRepository(
-        database.sql,
-        config.DEFAULT_USER_ID,
-      ),
-      embeddings(job) {
-        return createEmbeddingProvider({
-          provider: job.embeddingProvider,
-          model: job.embeddingModel,
-          dimensions: job.embeddingDimension,
-          baseUrl:
-            process.env.EMBEDDING_BASE_URL ??
-            process.env.OLLAMA_BASE_URL ??
-            'http://127.0.0.1:11434',
-          apiKey: process.env.EMBEDDING_API_KEY,
-        })
-      },
-    })
+    const storage = createObjectStorage()
+    const ingestCache = new Map<
+      string,
+      {
+        jobs: KnowledgeIngestRepository
+        process: ReturnType<typeof createKnowledgeIngestProcessor>
+      }
+    >()
+    const ingestExecutionFor = (userId: string) => {
+      const cached = ingestCache.get(userId)
+      if (cached) return cached
+      const execution = {
+        jobs: new KnowledgeIngestRepository(database.sql, userId),
+        process: createKnowledgeIngestProcessor({
+          storage,
+          chunks: new KnowledgeRepository(database.sql, userId),
+          embeddings(job) {
+            return createEmbeddingProvider({
+              provider: job.embeddingProvider,
+              model: job.embeddingModel,
+              dimensions: job.embeddingDimension,
+              baseUrl:
+                process.env.EMBEDDING_BASE_URL ??
+                process.env.OLLAMA_BASE_URL ??
+                'http://127.0.0.1:11434',
+              apiKey: process.env.EMBEDDING_API_KEY,
+            })
+          },
+        }),
+      }
+      ingestCache.set(userId, execution)
+      return execution
+    }
     tasks.push(
       runIngestRole({
-        jobs: new KnowledgeIngestRepository(
-          database.sql,
-          config.DEFAULT_USER_ID,
-        ),
+        jobs: new KnowledgeIngestRepository(database.sql),
+        executionFor: ingestExecutionFor,
         workerId,
         concurrency: config.WORKER_INGEST_CONCURRENCY,
         pollIntervalMs: config.WORKER_POLL_INTERVAL_MS,
         signal: stopping.signal,
-        process: ingestProcessor,
       }),
     )
   }

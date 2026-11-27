@@ -30,6 +30,7 @@ export interface KnowledgeIngestJobRow {
 export interface ClaimedIngestJob {
   id: string
   publicId: string
+  userId: string
   kind: KnowledgeIngestJobRow['kind']
   stage: KnowledgeIngestJobRow['stage']
   attempt: number
@@ -110,10 +111,28 @@ export function toKnowledgeIngestJobDto(row: KnowledgeIngestJobRow) {
  * 文档 ingest 作业队列与阶段状态的数据访问层。
  */
 export class KnowledgeIngestRepository {
+  /**
+   * 创建入库仓库；传入 null 时仅用于跨用户领取队列。
+   *
+   * @param sql PostgreSQL 连接。
+   * @param userId 当前用户内部 ID。
+   */
   constructor(
     private readonly sql: DatabaseClient,
-    private readonly userId: string,
+    private readonly userId: string | null = null,
   ) {}
+
+  /**
+   * 读取已绑定的用户 ID，防止全局队列实例执行用户数据方法。
+   *
+   * @returns 当前用户 ID。
+   */
+  private get scopeUserId() {
+    if (!this.userId) {
+      throw new Error('USER_SCOPE_REQUIRED: 该操作需要明确的用户作用域。')
+    }
+    return this.userId
+  }
 
   /**
    * 为文档创建 ingest、重试或重建作业。
@@ -132,13 +151,13 @@ export class KnowledgeIngestRepository {
       await transaction`
         select id
         from documents
-        where user_id = ${this.userId} and id = ${document.id}
+        where user_id = ${this.scopeUserId} and id = ${document.id}
         for update
       `
       const [active] = await transaction<Array<{ public_id: string }>>`
         select public_id
         from knowledge_ingest_jobs
-        where user_id = ${this.userId}
+        where user_id = ${this.scopeUserId}
           and document_id = ${document.id}
           and status in ('queued', 'running')
         limit 1
@@ -157,7 +176,7 @@ export class KnowledgeIngestRepository {
           attempt, max_attempts
         )
         values (
-          ${jobPublicId}, ${this.userId}, ${document.id}, ${kind},
+          ${jobPublicId}, ${this.scopeUserId}, ${document.id}, ${kind},
           'queued', ${stage}, 0, 3
         )
       `
@@ -174,7 +193,7 @@ export class KnowledgeIngestRepository {
           preview_status = 'none',
           stage_error = null,
           updated_at = now()
-        where user_id = ${this.userId} and id = ${document.id}
+        where user_id = ${this.scopeUserId} and id = ${document.id}
       `
     })
     return this.getJob(jobPublicId)
@@ -192,7 +211,7 @@ export class KnowledgeIngestRepository {
         d.status as document_status
       from knowledge_ingest_jobs j
       join documents d on d.id = j.document_id
-      where j.user_id = ${this.userId}
+      where j.user_id = ${this.scopeUserId}
         and j.public_id = ${jobId}
       limit 1
     `
@@ -213,7 +232,7 @@ export class KnowledgeIngestRepository {
         d.status as document_status
       from knowledge_ingest_jobs j
       join documents d on d.id = j.document_id
-      where j.user_id = ${this.userId}
+      where j.user_id = ${this.scopeUserId}
         and j.document_id = ${document.id}
       order by j.created_at desc
       limit 20
@@ -239,15 +258,22 @@ export class KnowledgeIngestRepository {
           worker_id = null,
           lease_expires_at = null,
           updated_at = now()
-        where user_id = ${this.userId}
+        where ${this.userId
+          ? transaction`user_id = ${this.userId}`
+          : transaction`true`}
           and status = 'running'
           and lease_expires_at is not null
           and lease_expires_at < now()
       `
-      const [candidate] = await transaction<Array<{ id: string }>>`
-        select id
+      const [candidate] = await transaction<Array<{
+        id: string
+        user_id: string
+      }>>`
+        select id, user_id
         from knowledge_ingest_jobs
-        where user_id = ${this.userId}
+        where ${this.userId
+          ? transaction`user_id = ${this.userId}`
+          : transaction`true`}
           and status = 'queued'
           and (next_retry_at is null or next_retry_at <= now())
         order by created_at
@@ -300,6 +326,7 @@ export class KnowledgeIngestRepository {
       return {
         id: row.id,
         publicId: row.public_id,
+        userId: row.user_id,
         kind: row.kind,
         stage: row.stage,
         attempt: row.attempt,
@@ -341,7 +368,7 @@ export class KnowledgeIngestRepository {
       update knowledge_ingest_jobs
       set lease_expires_at = now() + (${leaseMs} * interval '1 millisecond')
       where id = ${jobInternalId}
-        and user_id = ${this.userId}
+        and user_id = ${this.scopeUserId}
         and worker_id = ${workerId}
         ${attempt === undefined
           ? this.sql``
@@ -374,7 +401,7 @@ export class KnowledgeIngestRepository {
         update knowledge_ingest_jobs
         set stage = ${stage}, updated_at = now()
         where id = ${jobInternalId}
-          and user_id = ${this.userId}
+          and user_id = ${this.scopeUserId}
           and status = 'running'
           ${claim
             ? transaction`and worker_id = ${claim.workerId} and attempt = ${claim.attempt}`
@@ -386,7 +413,7 @@ export class KnowledgeIngestRepository {
         update documents
         set status = ${documentStatus}, stage_error = null, updated_at = now()
         where id = ${job.document_id}
-          and user_id = ${this.userId}
+          and user_id = ${this.scopeUserId}
       `
     })
   }
@@ -412,7 +439,7 @@ export class KnowledgeIngestRepository {
           lease_expires_at = null,
           updated_at = now()
         where id = ${jobInternalId}
-          and user_id = ${this.userId}
+          and user_id = ${this.scopeUserId}
           and worker_id = ${claim.workerId}
           and attempt = ${claim.attempt}
           and status = 'running'
@@ -428,7 +455,7 @@ export class KnowledgeIngestRepository {
           metadata = metadata || ${jsonb(transaction, metadata)},
           updated_at = now()
         where id = ${job.document_id}
-          and user_id = ${this.userId}
+          and user_id = ${this.scopeUserId}
       `
       return true
     })
@@ -455,7 +482,7 @@ export class KnowledgeIngestRepository {
         select *
         from knowledge_ingest_jobs
         where id = ${jobInternalId}
-          and user_id = ${this.userId}
+          and user_id = ${this.scopeUserId}
         for update
       `
       if (!job) throw notFound('知识库入库作业')
@@ -504,7 +531,7 @@ export class KnowledgeIngestRepository {
           })},
           updated_at = now()
         where id = ${job.document_id}
-          and user_id = ${this.userId}
+          and user_id = ${this.scopeUserId}
       `
       return {
         jobId: job.public_id,
@@ -528,7 +555,7 @@ export class KnowledgeIngestRepository {
         worker_id = null,
         lease_expires_at = null,
         updated_at = now()
-      where user_id = ${this.userId}
+      where user_id = ${this.scopeUserId}
         and public_id = ${jobId}
         and status in ('queued', 'running')
       returning *
@@ -546,7 +573,7 @@ export class KnowledgeIngestRepository {
     }>>`
       select id, name, extension
       from documents
-      where user_id = ${this.userId}
+      where user_id = ${this.scopeUserId}
         and public_id = ${documentId}
       limit 1
     `
