@@ -10,6 +10,7 @@ export {
   type ObjectStorage,
 } from './storage/object-storage'
 export { normalizeFilenameEncoding } from './storage/filename'
+export { hashPassword, verifyPassword } from './security/password'
 export { createDatabase } from './db/client'
 export type { DatabaseClient } from './db/client'
 export { schema } from './db/schema'
