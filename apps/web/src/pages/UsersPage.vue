@@ -128,7 +128,7 @@
   </main>
 
   <Dialog v-model:open="createOpen">
-    <DialogContent data-testid="create-user-dialog" class="w-[min(440px,calc(100vw-28px))]">
+    <DialogContent class="w-[min(440px,calc(100vw-28px))]">
       <DialogTitle class="m-0 text-[17px] font-700">新增用户</DialogTitle>
       <DialogDescription class="mb-4 mt-1.5 text-[12px] leading-[1.6] text-subtle">
         新账号固定为成员角色，默认密码为 123456。
@@ -227,6 +227,7 @@ import {
   UsersRound,
   X,
 } from 'lucide-vue-next'
+import PageHeaderActions from '@/components/PageHeaderActions.vue'
 import {
   createUser,
   listUsers,

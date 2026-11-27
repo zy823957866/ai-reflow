@@ -43,6 +43,13 @@ test('users table exposes every required column', () => {
   }
 })
 
+test('user management binds the header actions component', () => {
+  assert.match(
+    usersSource,
+    /import PageHeaderActions from '@\/components\/PageHeaderActions\.vue'/,
+  )
+})
+
 test('the create dialog fixes the role to member and uses the default password', () => {
   assert.match(usersSource, /data-testid="create-user-role"[\s\S]*?disabled/)
   assert.match(usersSource, /<Switch/)
