@@ -55,6 +55,45 @@ export function logoutUser() {
   return apiPost<{ ok: true }>('/api/auth/logout')
 }
 
+/**
+ * 查询全部用户。
+ *
+ * @returns 用户列表。
+ */
+export function listUsers() {
+  return apiGet<AuthUser[]>('/api/users')
+}
+
+/**
+ * 创建成员账号。
+ *
+ * @param input 用户名、工号、密码和状态。
+ * @returns 新用户。
+ */
+export function createUser(input: {
+  username: string
+  userNo: string
+  password: string
+  role: 'member'
+  status: 0 | 1
+}) {
+  return apiPost<AuthUser>('/api/users', input)
+}
+
+/**
+ * 启用或停用用户。
+ *
+ * @param id 用户 ID。
+ * @param status 0 或 1。
+ * @returns 更新后的用户。
+ */
+export function updateUserStatus(id: string, status: 0 | 1) {
+  return apiPatch<AuthUser>(
+    `/api/users/${encodeURIComponent(id)}/status`,
+    { status },
+  )
+}
+
 export interface ApiIssue {
   /** 错误码，用于程序化识别问题类别 */
   code: string

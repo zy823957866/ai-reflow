@@ -12,6 +12,7 @@ import ModelsPage from '@/pages/ModelsPage.vue'
 import TemplatesPage from '@/pages/TemplatesPage.vue'
 import PluginsPage from '@/pages/PluginsPage.vue'
 import LoginPage from '@/pages/LoginPage.vue'
+import UsersPage from '@/pages/UsersPage.vue'
 import { useAuthStore } from '@/stores'
 import { resolveAuthNavigation } from './auth-guard'
 
@@ -32,6 +33,7 @@ export const router = createRouter({
     { path: '/models', name: 'models', component: ModelsPage, meta: { title: '模型与密钥', layout: 'standard' } },
     { path: '/templates', name: 'templates', component: TemplatesPage, meta: { title: '模板市场', layout: 'standard' } },
     { path: '/plugins', name: 'plugins', component: PluginsPage, meta: { title: '插件市场', layout: 'standard' } },
+    { path: '/users', name: 'users', component: UsersPage, meta: { title: '用户管理', layout: 'standard', adminOnly: true } },
   ],
   scrollBehavior: () => ({ top: 0 }),
 })

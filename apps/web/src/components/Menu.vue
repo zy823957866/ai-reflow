@@ -65,12 +65,35 @@
         <span>{{ item.label }}</span>
       </RouterLink>
     </nav>
+    <footer class="border-t border-line px-3 py-3">
+      <div class="flex items-center gap-2.5 rounded-[7px] px-2 py-2">
+        <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] bg-primary-soft text-[12px] font-650 text-primary">
+          {{ (auth.user?.username ?? '?').slice(0, 1).toUpperCase() }}
+        </span>
+        <div class="min-w-0 flex-1">
+          <div class="truncate text-[12px] font-600 text-ink">{{ auth.user?.username ?? '未登录' }}</div>
+          <div class="mt-0.5 truncate text-[11px] text-subtle">
+            {{ auth.user?.userNo ?? '—' }} · {{ auth.isAdmin ? '管理员' : '成员' }}
+          </div>
+        </div>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          title="退出登录"
+          aria-label="退出登录"
+          data-testid="logout-button"
+          @click="signOut"
+        >
+          <LogOut :size="16" />
+        </Button>
+      </div>
+    </footer>
   </aside>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { RouterLink, useRoute } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { Button } from '@ai-reflow/ui'
 import {
   Activity,
@@ -79,16 +102,21 @@ import {
   Boxes,
   KeyRound,
   LayoutGrid,
+  LogOut,
   Menu as MenuIcon,
   PackageOpen,
   Plug,
+  UsersRound,
 } from 'lucide-vue-next'
 import { listMcpServers } from '@/services/reflowApi'
+import { useAuthStore } from '@/stores'
 import BrandMark from './BrandMark.vue'
 
 const menuOpen = ref(false)
 const mcpIssueCount = ref<number | null>(null)
 const route = useRoute()
+const router = useRouter()
+const auth = useAuthStore()
 
 const primaryNav = computed(() => [
   { to: '/', label: '工作流', icon: LayoutGrid },
@@ -110,9 +138,12 @@ const primaryNav = computed(() => [
   { to: '/plugins', label: '插件市场', icon: PackageOpen },
 ])
 
-const adminNav = [
+const adminNav = computed(() => [
+  ...(auth.isAdmin
+    ? [{ to: '/users', label: '用户管理', icon: UsersRound }]
+    : []),
   { to: '/models', label: '模型与密钥', icon: KeyRound },
-]
+])
 
 async function loadMcpIssueCount() {
   try {
@@ -127,6 +158,12 @@ async function loadMcpIssueCount() {
 
 function isNavActive(item: { to: string }) {
   return item.to === '/' ? route.path === '/' : route.path.startsWith(item.to)
+}
+
+async function signOut() {
+  await auth.logout()
+  menuOpen.value = false
+  await router.push('/login')
 }
 
 onMounted(loadMcpIssueCount)
