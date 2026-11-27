@@ -21,8 +21,11 @@ const createUserSchema = z.object({
 })
 
 const loginSchema = z.object({
-  username: z.string().trim().min(1, '请输入用户名。'),
-  password: z.string().min(1, '请输入密码。'),
+  username: z.string().trim().min(1, '请输入用户名。').max(64, '用户名不能超过 64 个字符。'),
+  password: z
+    .string()
+    .min(6, '密码至少 6 位。')
+    .max(16, '密码最多 16 位。'),
 })
 
 const userStatusSchema = z.object({
@@ -74,7 +77,7 @@ export function assertAdmin(user: UserDto | undefined): asserts user is UserDto 
 export function parseLoginBody(value: unknown) {
   const parsed = loginSchema.safeParse(value)
   if (!parsed.success) {
-    throw invalidInput('用户名和密码不能为空。', parsed.error)
+    throw invalidInput('用户名或密码未通过校验。', parsed.error)
   }
   return parsed.data
 }

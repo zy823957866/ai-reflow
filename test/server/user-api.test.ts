@@ -6,6 +6,7 @@ import {
   assertCanChangeUserStatus,
   isPublicApiPath,
   parseCreateUserBody,
+  parseLoginBody,
   parseUserStatusBody,
 } from '../../apps/server/src/user-api'
 
@@ -110,6 +111,19 @@ test('new user passwords must contain 6 to 16 characters', () => {
     }).password,
     '1234567890123456',
   )
+})
+
+test('login passwords must contain 6 to 16 characters', () => {
+  assert.deepEqual(
+    parseLoginBody({ username: ' admin ', password: '123456' }),
+    { username: 'admin', password: '123456' },
+  )
+  for (const password of ['12345', '12345678901234567']) {
+    assert.throws(
+      () => parseLoginBody({ username: 'admin', password }),
+      isAppError('USER_INPUT_INVALID', 422),
+    )
+  }
 })
 
 test('new users cannot be created with the admin role', () => {
