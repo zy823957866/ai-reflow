@@ -83,7 +83,7 @@ test('workflow agent node invokes the shared runtime in-process', async () => {
   }
   const context: NodeExecutionContext = {
     runId: 'run_1',
-    workspaceId: 'workspace_1',
+    userId: 'workspace_1',
     workflowId: 'workflow_1',
     runKind: 'preview',
     trigger: 'manual_preview',

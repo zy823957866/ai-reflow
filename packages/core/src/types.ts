@@ -214,7 +214,7 @@ export interface NodeExecutionContext {
   currentNodeId?: string
   runId: string
   attempt?: number
-  workspaceId: string
+  userId: string
   workflowId: string
   workflowVersionId?: string
   runKind: RunKind

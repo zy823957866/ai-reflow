@@ -59,7 +59,7 @@ export class AgentExecutor extends BaseNodeExecutor<NodeConfig> {
     try {
       const result = await context.services.agent.invoke({
         invocationId: `workflow:${context.runId}:${nodeId}`,
-        workspaceId: context.workspaceId,
+        userId: context.userId,
         runId: context.runId,
         nodeId,
         kind: 'workflow_node',

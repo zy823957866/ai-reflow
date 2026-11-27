@@ -36,7 +36,7 @@ const config = loadEnvironment()
 const database = createDatabase(config.DATABASE_URL)
 const runs = new RunRepository(
   database.sql,
-  config.DEFAULT_WORKSPACE_ID,
+  config.DEFAULT_USER_ID,
 )
 const executors = createCapabilityRegistry()
 const stopping = new AbortController()
@@ -84,7 +84,7 @@ async function executeClaimedRun(
   await runs.startClaimedRun(run)
   const context: NodeExecutionContext = {
     runId: run.publicId,
-    workspaceId: config.DEFAULT_WORKSPACE_ID,
+    userId: config.DEFAULT_USER_ID,
     workflowId: run.workflowPublicId,
     workflowVersionId: run.workflowVersionId ?? undefined,
     runKind: run.runKind,
@@ -171,7 +171,7 @@ async function bootstrap() {
   let checkpointer: PostgresSaver | undefined
   let services = createRuntimeServices(
     database.sql,
-    config.DEFAULT_WORKSPACE_ID,
+    config.DEFAULT_USER_ID,
   )
   let runtimeFactory:
     | ReturnType<typeof createAgentRuntimeFactory>
@@ -186,13 +186,13 @@ async function bootstrap() {
     )
     runtimeFactory = createAgentRuntimeFactory({
       sql: database.sql,
-      workspaceId: config.DEFAULT_WORKSPACE_ID,
+      userId: config.DEFAULT_USER_ID,
       services,
       checkpointer,
     })
     services = createRuntimeServices(
       database.sql,
-      config.DEFAULT_WORKSPACE_ID,
+      config.DEFAULT_USER_ID,
       runtimeFactory.runtime,
     )
   }
@@ -207,10 +207,10 @@ async function bootstrap() {
         invocations: runtimeFactory.invocations,
         conversations: new AgentConversationRepository(
           database.sql,
-          config.DEFAULT_WORKSPACE_ID,
+          config.DEFAULT_USER_ID,
         ),
         runtime: runtimeFactory.runtime,
-        workspaceId: config.DEFAULT_WORKSPACE_ID,
+        userId: config.DEFAULT_USER_ID,
         workerId,
         concurrency: config.WORKER_AGENT_CONCURRENCY,
         pollIntervalMs: config.WORKER_POLL_INTERVAL_MS,
@@ -223,7 +223,7 @@ async function bootstrap() {
       storage: createObjectStorage(),
       chunks: new KnowledgeRepository(
         database.sql,
-        config.DEFAULT_WORKSPACE_ID,
+        config.DEFAULT_USER_ID,
       ),
       embeddings(job) {
         return createEmbeddingProvider({
@@ -242,7 +242,7 @@ async function bootstrap() {
       runIngestRole({
         jobs: new KnowledgeIngestRepository(
           database.sql,
-          config.DEFAULT_WORKSPACE_ID,
+          config.DEFAULT_USER_ID,
         ),
         workerId,
         concurrency: config.WORKER_INGEST_CONCURRENCY,

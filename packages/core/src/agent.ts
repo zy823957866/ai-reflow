@@ -103,7 +103,7 @@ export interface AgentRuntimeEvent {
 
 export interface AgentInvokeInput {
   invocationId: string
-  workspaceId: string
+  userId: string
   runId?: string
   nodeId?: string
   conversationId?: string

@@ -13,7 +13,7 @@ import type {
 export interface WorkflowRow {
   id: string
   public_id: string
-  workspace_id: string
+  user_id: string
   name: string
   slug: string
   description: string
@@ -32,7 +32,7 @@ export interface WorkflowRow {
 export interface VersionRow {
   id: string
   public_id: string
-  workspace_id: string
+  user_id: string
   workflow_id: string
   workflow_public_id?: string
   version: number
@@ -48,7 +48,7 @@ export interface VersionRow {
 export interface RunRow {
   id: string
   public_id: string
-  workspace_id: string
+  user_id: string
   workflow_id: string
   workflow_public_id: string
   workflow_name: string

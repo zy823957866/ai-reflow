@@ -52,7 +52,7 @@ test('keyword search SQL scopes workspace and requested knowledge bases', async 
   assert.ok(
     queries.some(
       (query) =>
-        query.includes('c.workspace_id =') &&
+        query.includes('c.user_id =') &&
         query.includes('d.kb_id = any'),
     ),
   )

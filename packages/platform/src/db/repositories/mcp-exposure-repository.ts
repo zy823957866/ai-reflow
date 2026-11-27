@@ -126,11 +126,11 @@ export class McpExposureRepository {
    * 创建当前 workspace 的入站 MCP 仓库。
    *
    * @param sql PostgreSQL 连接。
-   * @param workspaceId 当前 workspace 内部 ID。
+   * @param userId 当前 workspace 内部 ID。
    */
   constructor(
     private readonly sql: DatabaseClient,
-    private readonly workspaceId: string,
+    private readonly userId: string,
   ) {}
 
   /**
@@ -186,7 +186,7 @@ export class McpExposureRepository {
         select w.public_id as workflow_public_id
         from workflow_mcp_exposures e
         join workflows w on w.id = e.workflow_id
-        where e.workspace_id = ${this.workspaceId}
+        where e.user_id = ${this.userId}
           and e.tool_name = ${input.toolName}
           and e.workflow_id <> ${workflow.id}
         limit 1
@@ -213,7 +213,7 @@ export class McpExposureRepository {
       if (input.authMode === 'none' && existing?.access_credential_id) {
         await revokeCredential(
           transaction,
-          this.workspaceId,
+          this.userId,
           existing.access_credential_id,
         )
       }
@@ -221,13 +221,13 @@ export class McpExposureRepository {
         if (existing?.access_credential_id) {
           await revokeCredential(
             transaction,
-            this.workspaceId,
+            this.userId,
             existing.access_credential_id,
           )
         }
         const stored = await storeInboundMcpToken(
           transaction,
-          this.workspaceId,
+          this.userId,
           {
             exposurePublicId,
             token: input.accessToken,
@@ -257,19 +257,19 @@ export class McpExposureRepository {
             max_concurrency = ${input.maxConcurrency},
             enabled = ${input.enabled},
             updated_at = now()
-          where workspace_id = ${this.workspaceId}
+          where user_id = ${this.userId}
             and id = ${existing.id}
         `
       } else {
         await transaction`
           insert into workflow_mcp_exposures (
-            public_id, workspace_id, workflow_id, workflow_version_id,
+            public_id, user_id, workflow_id, workflow_version_id,
             tool_name, title, description, instructions,
             input_schema_projection, output_mode, visibility, auth_mode,
             access_credential_id, timeout_ms, max_concurrency, enabled
           )
           values (
-            ${exposurePublicId}, ${this.workspaceId}, ${workflow.id},
+            ${exposurePublicId}, ${this.userId}, ${workflow.id},
             ${version.id}, ${input.toolName}, ${input.title},
             ${input.description}, ${input.instructions ?? null},
             ${jsonb(transaction, inputSchema)}, ${input.outputMode},
@@ -307,7 +307,7 @@ export class McpExposureRepository {
       if (exposure.access_credential_id) {
         await revokeCredential(
           transaction,
-          this.workspaceId,
+          this.userId,
           exposure.access_credential_id,
         )
       }
@@ -344,7 +344,7 @@ export class McpExposureRepository {
       if (exposure.access_credential_id) {
         await revokeCredential(
           transaction,
-          this.workspaceId,
+          this.userId,
           exposure.access_credential_id,
         )
       }
@@ -374,10 +374,10 @@ export class McpExposureRepository {
         c.created_at, c.updated_at
       from credentials c
       left join workflow_mcp_exposures e
-        on e.workspace_id = c.workspace_id
+        on e.user_id = c.user_id
         and e.public_id = c.metadata->>'exposurePublicId'
       left join workflows w on w.id = e.workflow_id
-      where c.workspace_id = ${this.workspaceId}
+      where c.user_id = ${this.userId}
         and c.metadata->>'type' = 'mcp-inbound'
       order by c.created_at desc
     `
@@ -483,7 +483,7 @@ export class McpExposureRepository {
     const [active] = await this.sql<Array<{ count: number }>>`
       select count(*)::int as count
       from runs
-      where workspace_id = ${this.workspaceId}
+      where user_id = ${this.userId}
         and status in ('queued', 'pending', 'running', 'waiting')
         and metadata->'mcp'->>'exposureId' = ${exposure.publicId}
     `
@@ -497,7 +497,7 @@ export class McpExposureRepository {
     const auditId = await this.startInboundCall(exposure, exposure.toolName, clientId)
     const startedAt = performance.now()
     try {
-      const workflow = new WorkflowRepository(this.sql, this.workspaceId)
+      const workflow = new WorkflowRepository(this.sql, this.userId)
       const result = await workflow.createProductionRun(exposure.workflowPublicId, {
         workflowVersionId: exposure.workflowVersionPublicId,
         trigger: 'mcp',
@@ -557,7 +557,7 @@ export class McpExposureRepository {
         status: 403,
       })
     }
-    const run = await scopedRun(this.sql, this.workspaceId, runId, exposures)
+    const run = await scopedRun(this.sql, this.userId, runId, exposures)
     const auditId = await this.startInboundCall(exposures[0], 'get_run', clientId)
     await this.finishInboundCall(auditId, {
       status: 'succeeded',
@@ -588,18 +588,18 @@ export class McpExposureRepository {
         status: 403,
       })
     }
-    await scopedRun(this.sql, this.workspaceId, runId, exposures)
+    await scopedRun(this.sql, this.userId, runId, exposures)
     const auditId = await this.startInboundCall(exposures[0], 'cancel_run', clientId)
     const startedAt = performance.now()
     try {
-      const result = await new RunRepository(this.sql, this.workspaceId).cancel(runId)
+      const result = await new RunRepository(this.sql, this.userId).cancel(runId)
       await this.finishInboundCall(auditId, {
         status: 'succeeded',
         durationMs: Math.round(performance.now() - startedAt),
         runId,
         metadata: { exposureIds: exposures.map((item) => item.publicId) },
       })
-      const latest = await scopedRun(this.sql, this.workspaceId, result.runId, exposures)
+      const latest = await scopedRun(this.sql, this.userId, result.runId, exposures)
       return toMcpRunResult(latest)
     } catch (error) {
       await this.finishInboundCall(auditId, {
@@ -627,10 +627,10 @@ export class McpExposureRepository {
   ) {
     const [audit] = await this.sql<Array<{ id: string }>>`
       insert into mcp_call_audit (
-        workspace_id, direction, client_id, tool_name, status, metadata
+        user_id, direction, client_id, tool_name, status, metadata
       )
       values (
-        ${this.workspaceId}, ${'inbound'}, ${clientId}, ${toolName}, ${'started'},
+        ${this.userId}, ${'inbound'}, ${clientId}, ${toolName}, ${'started'},
         ${jsonb(this.sql, {
           exposureId: exposure.publicId,
           workflowVersionId: exposure.workflowVersionPublicId,
@@ -665,7 +665,7 @@ export class McpExposureRepository {
         error_code = ${input.errorCode ?? null},
         run_id = (
           select id from runs
-          where workspace_id = ${this.workspaceId}
+          where user_id = ${this.userId}
             ${input.runId ? this.sql`and public_id = ${input.runId}` : this.sql`and false`}
           limit 1
         ),
@@ -707,7 +707,7 @@ export class McpExposureRepository {
       join workflows w on w.id = e.workflow_id
       join workflow_versions v on v.id = e.workflow_version_id
       left join credentials c on c.id = e.access_credential_id
-      where e.workspace_id = ${this.workspaceId}
+      where e.user_id = ${this.userId}
         ${query.workflowId ? sql`and w.public_id = ${query.workflowId}` : sql``}
         ${query.exposureId ? sql`and e.public_id = ${query.exposureId}` : sql``}
         ${query.enabled === undefined ? sql`` : sql`and e.enabled = ${query.enabled}`}
@@ -739,7 +739,7 @@ export class McpExposureRepository {
     const [row] = await sql<WorkflowRow[]>`
       select id, public_id, name, slug
       from workflows
-      where workspace_id = ${this.workspaceId}
+      where user_id = ${this.userId}
         and public_id = ${workflowId}
         and archived_at is null
       limit 1
@@ -764,7 +764,7 @@ export class McpExposureRepository {
     const [row] = await sql<WorkflowVersionRow[]>`
       select id, public_id, version, definition, schema_hash
       from workflow_versions
-      where workspace_id = ${this.workspaceId}
+      where user_id = ${this.userId}
         and workflow_id = ${workflowInternalId}
         and public_id = ${versionPublicId}
       limit 1
@@ -833,7 +833,7 @@ export class McpExposureRepository {
   ) {
     const stored = await storeInboundMcpToken(
       transaction,
-      this.workspaceId,
+      this.userId,
       {
         exposurePublicId: exposure.public_id,
         token: input.token,
@@ -844,7 +844,7 @@ export class McpExposureRepository {
     await transaction`
       update workflow_mcp_exposures
       set access_credential_id = ${stored.credentialId}, updated_at = now()
-      where workspace_id = ${this.workspaceId} and id = ${exposure.id}
+      where user_id = ${this.userId} and id = ${exposure.id}
     `
     return {
       exposureId: exposure.public_id,
@@ -959,18 +959,18 @@ export function validateInputSchema(
  * 校验运行是否属于当前令牌授权的暴露。
  *
  * @param sql 数据库连接。
- * @param workspaceId 当前 workspace。
+ * @param userId 当前 workspace。
  * @param runId 外部运行 ID。
  * @param exposures 当前令牌授权暴露。
  * @returns 运行记录。
  */
 async function scopedRun(
   sql: DatabaseClient,
-  workspaceId: string,
+  userId: string,
   runId: string,
   exposures: AuthenticatedMcpExposure[],
 ) {
-  const run = await new RunRepository(sql, workspaceId).get(runId)
+  const run = await new RunRepository(sql, userId).get(runId)
   const mcp = asRecord(run.metadata.mcp)
   const exposureId = String(mcp.exposureId ?? '')
   if (
@@ -1019,7 +1019,7 @@ function toMcpRunResult(run: RunRecord) {
  */
 async function revokeCredential(
   transaction: Transaction,
-  workspaceId: string,
+  userId: string,
   credentialId: string,
 ) {
   await transaction`
@@ -1027,7 +1027,7 @@ async function revokeCredential(
     set
       metadata = metadata || jsonb_build_object('revokedAt', now()::text),
       updated_at = now()
-    where workspace_id = ${workspaceId}
+    where user_id = ${userId}
       and id = ${credentialId}
   `
 }

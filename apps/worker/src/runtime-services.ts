@@ -15,15 +15,15 @@ import {
 /**
  * 创建 worker 真实运行时服务。
  * @param sql PostgreSQL 连接。
- * @param workspaceId 当前 workspace 内部 ID。
+ * @param userId 当前 workspace 内部 ID。
  * @returns 模型、MCP 和知识库端口。
  */
 export function createRuntimeServices(
   sql: DatabaseClient,
-  workspaceId: string,
+  userId: string,
   agent?: AgentRuntimePort,
 ): NodeRuntimeServices {
-  const knowledgeRepository = new KnowledgeRepository(sql, workspaceId)
+  const knowledgeRepository = new KnowledgeRepository(sql, userId)
   const knowledgeRetriever = createKnowledgeRetriever(knowledgeRepository)
   return {
     llm: {
@@ -41,7 +41,7 @@ export function createRuntimeServices(
       }>>`
         select base_url, default_model, provider, enabled
         from model_connections
-        where workspace_id = ${workspaceId}
+        where user_id = ${userId}
           and public_id = ${input.connectionId}
         limit 1
       `
@@ -138,7 +138,7 @@ export function createRuntimeServices(
       }>>`
         select endpoint, transport, enabled, allowed_hosts, tool_allowlist, timeouts
         from mcp_connections
-        where workspace_id = ${workspaceId}
+        where user_id = ${userId}
           and public_id = ${input.serverId}
         limit 1
       `

@@ -12,7 +12,7 @@ import { appendInvocationEventRecord } from './agent-invocation-repository'
 export interface AgentRow {
   id: string
   public_id: string
-  workspace_id: string
+  user_id: string
   name: string
   description: string
   config: AgentDefinition
@@ -25,7 +25,7 @@ export interface AgentRow {
 export interface ConversationRow {
   id: string
   public_id: string
-  workspace_id: string
+  user_id: string
   agent_id: string
   agent_revision: number
   agent_snapshot: AgentDefinition
@@ -45,7 +45,7 @@ export interface ConversationRow {
 export interface AgentMessageRow {
   id: string
   public_id: string
-  workspace_id: string
+  user_id: string
   conversation_id: string
   invocation_id: string | null
   seq: number
@@ -140,7 +140,7 @@ export function toAgentMessageDto(row: AgentMessageRow) {
 export class AgentRepository {
   constructor(
     private readonly sql: DatabaseClient,
-    private readonly workspaceId: string,
+    private readonly userId: string,
   ) {}
 
   /**
@@ -152,7 +152,7 @@ export class AgentRepository {
     const rows = await this.sql<AgentRow[]>`
       select *
       from agents
-      where workspace_id = ${this.workspaceId}
+      where user_id = ${this.userId}
         ${includeArchived ? this.sql`` : this.sql`and status <> 'archived'`}
       order by updated_at desc
     `
@@ -176,10 +176,10 @@ export class AgentRepository {
   async create(input: AgentCreateInput) {
     const [created] = await this.sql<Array<{ public_id: string }>>`
       insert into agents (
-        public_id, workspace_id, name, description, config, revision, status
+        public_id, user_id, name, description, config, revision, status
       )
       values (
-        ${publicId('agent')}, ${this.workspaceId}, ${input.name},
+        ${publicId('agent')}, ${this.userId}, ${input.name},
         ${input.description ?? ''}, ${jsonb(this.sql, input.config)}, 1, 'active'
       )
       returning public_id
@@ -205,7 +205,7 @@ export class AgentRepository {
           revision = revision + ${input.config ? 1 : 0},
           status = ${input.status ?? existing.status},
           updated_at = now()
-        where workspace_id = ${this.workspaceId} and id = ${existing.id}
+        where user_id = ${this.userId} and id = ${existing.id}
       `
     })
     return this.get(agentId)
@@ -246,7 +246,7 @@ export class AgentRepository {
     const [row] = await sql<AgentRow[]>`
       select *
       from agents
-      where workspace_id = ${this.workspaceId}
+      where user_id = ${this.userId}
         and public_id = ${agentId}
       ${lock ? sql`for update` : sql``}
       limit 1
@@ -262,7 +262,7 @@ export class AgentRepository {
 export class AgentConversationRepository {
   constructor(
     private readonly sql: DatabaseClient,
-    private readonly workspaceId: string,
+    private readonly userId: string,
   ) {}
 
   /**
@@ -288,7 +288,7 @@ export class AgentConversationRepository {
         ) as last_message_preview
       from agent_conversations c
       join agents a on a.id = c.agent_id
-      where c.workspace_id = ${this.workspaceId}
+      where c.user_id = ${this.userId}
         and a.public_id = ${agentId}
       order by c.updated_at desc
     `
@@ -302,15 +302,15 @@ export class AgentConversationRepository {
    * @returns 会话 DTO。
    */
   async create(agentId: string, input: { title?: string } = {}) {
-    const agent = await new AgentRepository(this.sql, this.workspaceId).snapshot(agentId)
+    const agent = await new AgentRepository(this.sql, this.userId).snapshot(agentId)
     const conversationPublicId = publicId('conv')
     await this.sql`
       insert into agent_conversations (
-        public_id, workspace_id, agent_id, agent_revision, agent_snapshot,
+        public_id, user_id, agent_id, agent_revision, agent_snapshot,
         thread_id, title, status
       )
       values (
-        ${conversationPublicId}, ${this.workspaceId}, ${agent.id},
+        ${conversationPublicId}, ${this.userId}, ${agent.id},
         ${agent.revision}, ${jsonb(this.sql, agent.config)},
         ${`conversation:${conversationPublicId}`}, ${input.title ?? '新会话'}, 'active'
       )
@@ -345,7 +345,7 @@ export class AgentConversationRepository {
         title = ${input.title ?? row.title},
         status = ${input.status ?? row.status},
         updated_at = now()
-      where workspace_id = ${this.workspaceId} and id = ${row.id}
+      where user_id = ${this.userId} and id = ${row.id}
     `
     return this.get(conversationId)
   }
@@ -362,7 +362,7 @@ export class AgentConversationRepository {
     const rows = await this.sql<AgentMessageRow[]>`
       select *
       from agent_messages
-      where workspace_id = ${this.workspaceId}
+      where user_id = ${this.userId}
         and conversation_id = ${conversation.id}
         and seq > ${afterSeq}
       order by seq
@@ -430,22 +430,22 @@ export class AgentConversationRepository {
         const assistantSeq = userSeq + 1
         await transaction`
           insert into agent_messages (
-            public_id, workspace_id, conversation_id, seq, role, content,
+            public_id, user_id, conversation_id, seq, role, content,
             status, citations, usage
           )
           values (
-            ${userPublicId}, ${this.workspaceId}, ${conversation.id}, ${userSeq},
+            ${userPublicId}, ${this.userId}, ${conversation.id}, ${userSeq},
             'user', ${jsonb(transaction, { text: input.content })}, 'completed',
             ${jsonb(transaction, [])}, ${jsonb(transaction, {})}
           )
         `
         await transaction`
           insert into agent_messages (
-            public_id, workspace_id, conversation_id, seq, role, content,
+            public_id, user_id, conversation_id, seq, role, content,
             status, citations, usage
           )
           values (
-            ${assistantPublicId}, ${this.workspaceId}, ${conversation.id},
+            ${assistantPublicId}, ${this.userId}, ${conversation.id},
             ${assistantSeq}, 'assistant', ${jsonb(transaction, { text: '' })},
             'pending', ${jsonb(transaction, [])}, ${jsonb(transaction, {})}
           )
@@ -453,11 +453,11 @@ export class AgentConversationRepository {
         const invocationPublicId = publicId('agi')
         const [invocation] = await transaction<Array<{ id: string }>>`
           insert into agent_invocations (
-            public_id, workspace_id, agent_id, conversation_id, kind, status,
+            public_id, user_id, agent_id, conversation_id, kind, status,
             definition_snapshot, request, thread_id, idempotency_key
           )
           values (
-            ${invocationPublicId}, ${this.workspaceId}, ${conversation.agent_id},
+            ${invocationPublicId}, ${this.userId}, ${conversation.agent_id},
             ${conversation.id}, 'chat', 'queued',
             ${jsonb(transaction, conversation.agent_snapshot)},
             ${jsonb(transaction, {
@@ -480,7 +480,7 @@ export class AgentConversationRepository {
         `
         await appendInvocationEventRecord(
           transaction,
-          this.workspaceId,
+          this.userId,
           invocation.id,
           'invocation.queued',
           { status: 'queued' },
@@ -541,7 +541,7 @@ export class AgentConversationRepository {
       const [userMessage] = await transaction<AgentMessageRow[]>`
         select *
         from agent_messages
-        where workspace_id = ${this.workspaceId}
+        where user_id = ${this.userId}
           and conversation_id = ${conversation.id}
           and public_id = ${userMessageId}
           and role = 'user'
@@ -562,11 +562,11 @@ export class AgentConversationRepository {
       const assistantSeq = latest.seq + 1
       await transaction`
         insert into agent_messages (
-          public_id, workspace_id, conversation_id, seq, role, content,
+          public_id, user_id, conversation_id, seq, role, content,
           status, citations, usage
         )
         values (
-          ${assistantPublicId}, ${this.workspaceId}, ${conversation.id},
+          ${assistantPublicId}, ${this.userId}, ${conversation.id},
           ${assistantSeq}, 'assistant', ${jsonb(transaction, { text: '' })},
           'pending', ${jsonb(transaction, [])}, ${jsonb(transaction, {})}
         )
@@ -578,11 +578,11 @@ export class AgentConversationRepository {
           : ''
       const [invocation] = await transaction<Array<{ id: string }>>`
         insert into agent_invocations (
-          public_id, workspace_id, agent_id, conversation_id, kind, status,
+          public_id, user_id, agent_id, conversation_id, kind, status,
           definition_snapshot, request, thread_id
         )
         values (
-          ${invocationPublicId}, ${this.workspaceId}, ${conversation.agent_id},
+          ${invocationPublicId}, ${this.userId}, ${conversation.agent_id},
           ${conversation.id}, 'chat', 'queued',
           ${jsonb(transaction, conversation.agent_snapshot)},
           ${jsonb(transaction, {
@@ -605,7 +605,7 @@ export class AgentConversationRepository {
       `
       await appendInvocationEventRecord(
         transaction,
-        this.workspaceId,
+        this.userId,
         invocation.id,
         'invocation.queued',
         { status: 'queued', retry: true },
@@ -648,7 +648,7 @@ export class AgentConversationRepository {
         content = ${jsonb(this.sql, { text })},
         status = 'streaming',
         updated_at = now()
-      where m.workspace_id = ${this.workspaceId}
+      where m.user_id = ${this.userId}
         and m.public_id = ${messageId}
         and m.role = 'assistant'
         ${claim
@@ -656,7 +656,7 @@ export class AgentConversationRepository {
               select 1
               from agent_invocations i
               where i.id = m.invocation_id
-                and i.workspace_id = m.workspace_id
+                and i.user_id = m.user_id
                 and i.status = 'running'
                 and i.worker_id = ${claim.workerId}
                 and i.attempts = ${claim.attempt}
@@ -696,7 +696,7 @@ export class AgentConversationRepository {
         usage = ${jsonb(this.sql, input.usage ?? {})},
         error = ${input.error ? jsonb(this.sql, input.error) : null},
         updated_at = now()
-      where m.workspace_id = ${this.workspaceId}
+      where m.user_id = ${this.userId}
         and m.public_id = ${messageId}
         and m.role = 'assistant'
         ${claim
@@ -704,7 +704,7 @@ export class AgentConversationRepository {
               select 1
               from agent_invocations i
               where i.id = m.invocation_id
-                and i.workspace_id = m.workspace_id
+                and i.user_id = m.user_id
                 and i.status = 'running'
                 and i.worker_id = ${claim.workerId}
                 and i.attempts = ${claim.attempt}
@@ -722,7 +722,7 @@ export class AgentConversationRepository {
       set last_message_at = now(), updated_at = now()
       from agent_messages m
       where m.public_id = ${messageId}
-        and m.workspace_id = ${this.workspaceId}
+        and m.user_id = ${this.userId}
         and m.conversation_id = c.id
     `
     return true
@@ -737,7 +737,7 @@ export class AgentConversationRepository {
       select c.*, a.name as agent_name, a.public_id as agent_public_id
       from agent_conversations c
       join agents a on a.id = c.agent_id
-      where c.workspace_id = ${this.workspaceId}
+      where c.user_id = ${this.userId}
         and c.public_id = ${conversationId}
       ${lock ? sql`for update of c` : sql``}
       limit 1
@@ -753,7 +753,7 @@ export class AgentConversationRepository {
     const [active] = await transaction<Array<{ public_id: string }>>`
       select public_id
       from agent_invocations
-      where workspace_id = ${this.workspaceId}
+      where user_id = ${this.userId}
         and conversation_id = ${conversationInternalId}
         and status in ('queued', 'running', 'waiting')
       limit 1
@@ -776,7 +776,7 @@ export class AgentConversationRepository {
     const rows = await transaction<AgentMessageRow[]>`
       select *
       from agent_messages
-      where workspace_id = ${this.workspaceId}
+      where user_id = ${this.userId}
         and conversation_id = ${conversationInternalId}
         ${beforeSeq ? transaction`and seq < ${beforeSeq}` : transaction``}
         and status = 'completed'
@@ -808,7 +808,7 @@ export class AgentConversationRepository {
         i.status, i.request
       from agent_invocations i
       join agent_conversations c on c.id = i.conversation_id
-      where i.workspace_id = ${this.workspaceId}
+      where i.user_id = ${this.userId}
         and i.idempotency_key = ${idempotencyKey}
       limit 1
     `
@@ -828,10 +828,10 @@ export class AgentConversationRepository {
     const messages = await sql<AgentMessageRow[]>`
       select *
       from agent_messages
-      where workspace_id = ${this.workspaceId}
+      where user_id = ${this.userId}
         and conversation_id = (
           select id from agent_conversations
-          where workspace_id = ${this.workspaceId}
+          where user_id = ${this.userId}
             and public_id = ${conversationId}
         )
         and public_id in (${userMessageId}, ${assistantMessageId})
@@ -863,8 +863,8 @@ function isIdempotencyUniqueViolation(error: unknown) {
   return (
     record.code === '23505' &&
     (record.constraint ===
-      'uq_agent_invocations_workspace_idempotency' ||
+      'uq_agent_invocations_user_idempotency' ||
       record.constraint_name ===
-        'uq_agent_invocations_workspace_idempotency')
+        'uq_agent_invocations_user_idempotency')
   )
 }

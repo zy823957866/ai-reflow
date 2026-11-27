@@ -45,11 +45,11 @@ export class ModelRepository {
    * 创建当前 workspace 的模型连接仓库。
    *
    * @param sql PostgreSQL 连接。
-   * @param workspaceId 当前 workspace 内部 ID。
+   * @param userId 当前 workspace 内部 ID。
    */
   constructor(
     private readonly sql: DatabaseClient,
-    private readonly workspaceId: string,
+    private readonly userId: string,
   ) {}
 
   /**
@@ -87,17 +87,17 @@ export class ModelRepository {
         await transaction`
           update model_connections
           set is_default = false, updated_at = now()
-          where workspace_id = ${this.workspaceId} and is_default = true
+          where user_id = ${this.userId} and is_default = true
         `
       }
       const [created] = await transaction<{ public_id: string }[]>`
         insert into model_connections (
-          public_id, workspace_id, name, provider, base_url, default_model,
+          public_id, user_id, name, provider, base_url, default_model,
           capabilities, credential_id, fallback_order, context_window,
           is_default, enabled
         )
         values (
-          ${publicId('mc')}, ${this.workspaceId}, ${input.name}, ${input.provider},
+          ${publicId('mc')}, ${this.userId}, ${input.name}, ${input.provider},
           ${input.baseUrl ?? null}, ${input.defaultModel},
           ${jsonb(transaction, input.capabilities ?? [])}, ${credentialId},
           ${jsonb(transaction, input.fallbackOrder ?? [])},
@@ -131,7 +131,7 @@ export class ModelRepository {
         await transaction`
           update model_connections
           set is_default = false, updated_at = now()
-          where workspace_id = ${this.workspaceId}
+          where user_id = ${this.userId}
             and id <> ${existing.id}
             and is_default = true
         `
@@ -150,7 +150,7 @@ export class ModelRepository {
           is_default = ${input.isDefault ?? existing.is_default},
           enabled = ${input.enabled ?? existing.enabled},
           updated_at = now()
-        where workspace_id = ${this.workspaceId}
+        where user_id = ${this.userId}
           and public_id = ${connectionId}
       `
     })
@@ -170,7 +170,7 @@ export class ModelRepository {
         (
           select count(*)
           from workflow_versions v
-          where v.workspace_id = ${this.workspaceId}
+          where v.user_id = ${this.userId}
             and exists (
               select 1
               from jsonb_array_elements(v.definition->'nodes') node
@@ -180,7 +180,7 @@ export class ModelRepository {
         (
           select count(*)
           from workflows w
-          where w.workspace_id = ${this.workspaceId}
+          where w.user_id = ${this.userId}
             and exists (
               select 1
               from jsonb_array_elements(w.draft_definition->'nodes') node
@@ -198,7 +198,7 @@ export class ModelRepository {
     }
     await this.sql`
       delete from model_connections
-      where workspace_id = ${this.workspaceId}
+      where user_id = ${this.userId}
         and public_id = ${connectionId}
     `
     return { deleted: true as const }
@@ -301,7 +301,7 @@ export class ModelRepository {
         m.*, c.masked_hint as credential_hint, c.name as credential_name
       from model_connections m
       left join credentials c on c.id = m.credential_id
-      where m.workspace_id = ${this.workspaceId}
+      where m.user_id = ${this.userId}
         ${connectionId ? this.sql`and m.public_id = ${connectionId}` : this.sql``}
       order by m.is_default desc, m.created_at
     `
@@ -364,7 +364,7 @@ export class ModelRepository {
   ) {
     return resolveSecretReference(
       transaction,
-      this.workspaceId,
+      this.userId,
       secretRef,
       { kind: 'api_key', source: provider },
     )
@@ -385,7 +385,7 @@ export class ModelRepository {
     await this.sql`
       update model_connections
       set status = ${status}, latency_ms = ${latencyMs ?? null}, updated_at = now()
-      where workspace_id = ${this.workspaceId} and id = ${internalId}
+      where user_id = ${this.userId} and id = ${internalId}
     `
   }
 }

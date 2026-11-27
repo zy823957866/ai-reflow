@@ -68,11 +68,11 @@ export class WorkflowRepository {
   /**
    * 创建使用当前 workspace 的工作流仓库。
    * @param sql PostgreSQL 连接。
-   * @param workspaceId 当前 workspace 内部 ID。
+   * @param userId 当前 workspace 内部 ID。
    */
   constructor(
     private readonly sql: DatabaseClient,
-    private readonly workspaceId: string,
+    private readonly userId: string,
   ) {}
 
   /**
@@ -83,13 +83,13 @@ export class WorkflowRepository {
   async list(query: WorkflowListQuery = {}): Promise<WorkflowCard[]> {
     const rows = await this.sql<WorkflowRow[]>`
       select
-        w.id, w.public_id, w.workspace_id, w.name, w.slug, w.description,
+        w.id, w.public_id, w.user_id, w.name, w.slug, w.description,
         w.status, w.tags, w.owner, w.draft_definition, w.revision,
         w.published_version_id, pv.public_id as published_version_public_id,
         w.published_version, w.created_at, w.updated_at
       from workflows w
       left join workflow_versions pv on pv.id = w.published_version_id
-      where w.workspace_id = ${this.workspaceId}
+      where w.user_id = ${this.userId}
         and w.archived_at is null
       order by w.updated_at desc
     `
@@ -109,7 +109,7 @@ export class WorkflowRepository {
         (array_agg(status order by created_at desc))[1] as last_run_status,
         max(created_at) as last_run_at
       from runs
-      where workspace_id = ${this.workspaceId}
+      where user_id = ${this.userId}
       group by workflow_id
     `
     const statsMap = new Map(runStats.map((item) => [item.workflow_id, item]))
@@ -204,17 +204,17 @@ export class WorkflowRepository {
     const slug = `${slugify(input.name)}-${publicId('x').slice(-6)}`
     const [row] = await this.sql<WorkflowRow[]>`
       insert into workflows (
-        public_id, workspace_id, name, slug, description, tags,
+        public_id, user_id, name, slug, description, tags,
         owner, draft_definition, revision
       )
       values (
-        ${publicId('wf')}, ${this.workspaceId}, ${input.name}, ${slug},
+        ${publicId('wf')}, ${this.userId}, ${input.name}, ${slug},
         ${input.description ?? ''}, ${jsonb(this.sql, input.tags ?? [])},
         ${jsonb(this.sql, { id: 'demo', name: 'Demo', initials: 'D' })},
         ${jsonb(this.sql, definition)}, ${1}
       )
       returning
-        id, public_id, workspace_id, name, slug, description, status, tags,
+        id, public_id, user_id, name, slug, description, status, tags,
         owner, draft_definition, revision, published_version_id,
         published_version, created_at, updated_at
     `
@@ -262,12 +262,12 @@ export class WorkflowRepository {
           else draft_definition end,
         revision = revision + 1,
         updated_at = now()
-      where workspace_id = ${this.workspaceId}
+      where user_id = ${this.userId}
         and public_id = ${workflowId}
         and revision = ${input.revision}
         and archived_at is null
       returning
-        id, public_id, workspace_id, name, slug, description, status, tags,
+        id, public_id, user_id, name, slug, description, status, tags,
         owner, draft_definition, revision, published_version_id,
         published_version, created_at, updated_at
     `
@@ -291,7 +291,7 @@ export class WorkflowRepository {
     const result = await this.sql`
       update workflows
       set status = 'archived', archived_at = now(), updated_at = now()
-      where workspace_id = ${this.workspaceId}
+      where user_id = ${this.userId}
         and public_id = ${workflowId}
         and archived_at is null
       returning id
@@ -339,12 +339,12 @@ export class WorkflowRepository {
     return this.sql.begin(async (transaction) => {
       const [workflow] = await transaction<WorkflowRow[]>`
         select
-          id, public_id, workspace_id, name, slug, description, status, tags,
+          id, public_id, user_id, name, slug, description, status, tags,
           owner, draft_definition, revision, published_version_id,
           null::text as published_version_public_id,
           published_version, created_at, updated_at
         from workflows
-        where workspace_id = ${this.workspaceId}
+        where user_id = ${this.userId}
           and public_id = ${workflowId}
           and archived_at is null
         for update
@@ -369,7 +369,7 @@ export class WorkflowRepository {
       const [latest] = await transaction<{ version: number | null }[]>`
         select max(version)::int as version
         from workflow_versions
-        where workspace_id = ${this.workspaceId}
+        where user_id = ${this.userId}
           and workflow_id = ${workflow.id}
       `
       const version = (latest?.version ?? 0) + 1
@@ -380,11 +380,11 @@ export class WorkflowRepository {
       }))
       const [created] = await transaction<VersionRow[]>`
         insert into workflow_versions (
-          public_id, workspace_id, workflow_id, version, definition,
+          public_id, user_id, workflow_id, version, definition,
           schema_hash, manifest_snapshot, node_count, changelog
         )
         values (
-          ${versionPublicId}, ${this.workspaceId}, ${workflow.id}, ${version},
+          ${versionPublicId}, ${this.userId}, ${workflow.id}, ${version},
           ${jsonb(transaction, workflow.draft_definition)},
           ${hashWorkflowDefinition(workflow.draft_definition)},
           ${jsonb(transaction, manifest)},
@@ -420,7 +420,7 @@ export class WorkflowRepository {
       select v.*, w.public_id as workflow_public_id
       from workflow_versions v
       join workflows w on w.id = v.workflow_id
-      where v.workspace_id = ${this.workspaceId}
+      where v.user_id = ${this.userId}
         and v.workflow_id = ${workflow.id}
       order by v.version desc
     `
@@ -439,7 +439,7 @@ export class WorkflowRepository {
       select v.*, w.public_id as workflow_public_id
       from workflow_versions v
       join workflows w on w.id = v.workflow_id
-      where v.workspace_id = ${this.workspaceId}
+      where v.user_id = ${this.userId}
         and v.workflow_id = ${workflow.id}
         and v.public_id = ${versionId}
       limit 1
@@ -496,7 +496,7 @@ export class WorkflowRepository {
         m.public_id, m.enabled,
         (m.credential_id is not null) as has_credential
       from model_connections m
-      where m.workspace_id = ${this.workspaceId}
+      where m.user_id = ${this.userId}
         and m.public_id = any(${[...modelIds]}::text[])
     `
     const modelMap = new Map(models.map((row) => [row.public_id, row]))
@@ -511,7 +511,7 @@ export class WorkflowRepository {
     const knowledge = await this.sql<Array<{ public_id: string; status: string }>>`
       select public_id, status
       from knowledge_bases
-      where workspace_id = ${this.workspaceId}
+      where user_id = ${this.userId}
         and public_id = any(${[...knowledgeIds]}::text[])
     `
     const knowledgeMap = new Map(knowledge.map((row) => [row.public_id, row.status]))
@@ -523,7 +523,7 @@ export class WorkflowRepository {
     const mcp = await this.sql<Array<{ public_id: string; enabled: boolean; health_status: string }>>`
       select public_id, enabled, health_status
       from mcp_connections
-      where workspace_id = ${this.workspaceId}
+      where user_id = ${this.userId}
         and public_id = any(${[...mcpIds]}::text[])
     `
     const mcpMap = new Map(mcp.map((row) => [row.public_id, row]))
@@ -607,7 +607,7 @@ export class WorkflowRepository {
     const [versionRow] = await this.sql<VersionRow[]>`
       select v.*
       from workflow_versions v
-      where v.workspace_id = ${this.workspaceId}
+      where v.user_id = ${this.userId}
         and v.workflow_id = ${workflow.id}
         and v.public_id = ${input.workflowVersionId}
       limit 1
@@ -650,7 +650,7 @@ export class WorkflowRepository {
         from runs r
         join workflows w on w.id = r.workflow_id
         left join workflow_versions v on v.id = r.workflow_version_id
-        where r.workspace_id = ${this.workspaceId}
+        where r.user_id = ${this.userId}
           and r.idempotency_key = ${input.idempotencyKey}
         limit 1
       `
@@ -670,12 +670,12 @@ export class WorkflowRepository {
     }
     const [row] = await this.sql<{ public_id: string }[]>`
       insert into runs (
-        public_id, workspace_id, workflow_id, workflow_version_id,
+        public_id, user_id, workflow_id, workflow_version_id,
         definition_snapshot, run_kind, trigger, status, input, metadata,
         idempotency_key
       )
       values (
-        ${publicId('run')}, ${this.workspaceId}, ${input.workflow.id},
+        ${publicId('run')}, ${this.userId}, ${input.workflow.id},
         ${input.workflowVersionId}, ${jsonb(this.sql, input.definition)},
         ${input.runKind}, ${input.trigger}, 'queued',
         ${jsonb(this.sql, input.input)},
@@ -714,7 +714,7 @@ export class WorkflowRepository {
   private async versionIdForRun(internalId: string) {
     const [row] = await this.sql<{ public_id: string }[]>`
       select public_id from workflow_versions
-      where workspace_id = ${this.workspaceId} and id = ${internalId}
+      where user_id = ${this.userId} and id = ${internalId}
     `
     return row?.public_id
   }
@@ -727,14 +727,14 @@ export class WorkflowRepository {
   async requireWorkflow(workflowId: string): Promise<WorkflowRow> {
     const [row] = await this.sql<WorkflowRow[]>`
       select
-        w.id, w.public_id, w.workspace_id, w.name, w.slug, w.description,
+        w.id, w.public_id, w.user_id, w.name, w.slug, w.description,
         w.status, w.tags, w.owner, w.draft_definition, w.revision,
         w.published_version_id,
         pv.public_id as published_version_public_id,
         w.published_version, w.created_at, w.updated_at
       from workflows w
       left join workflow_versions pv on pv.id = w.published_version_id
-      where w.workspace_id = ${this.workspaceId}
+      where w.user_id = ${this.userId}
         and w.public_id = ${workflowId}
         and w.archived_at is null
       limit 1

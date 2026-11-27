@@ -127,7 +127,7 @@ function inlineContentDisposition(filename: string) {
 class DatabaseService {
   private readonly database = createDatabase(loadEnvironment().DATABASE_URL)
   readonly sql: DatabaseClient = this.database.sql
-  readonly workspaceId = loadEnvironment().DEFAULT_WORKSPACE_ID
+  readonly userId = loadEnvironment().DEFAULT_USER_ID
 
   /**
    * 关闭 PostgreSQL 连接池。
@@ -200,7 +200,7 @@ class ApiController {
    * @returns 工作流仓库。
    */
   private workflows() {
-    return new WorkflowRepository(this.database.sql, this.database.workspaceId)
+    return new WorkflowRepository(this.database.sql, this.database.userId)
   }
 
   /**
@@ -208,7 +208,7 @@ class ApiController {
    * @returns 运行仓库。
    */
   private runs() {
-    return new RunRepository(this.database.sql, this.database.workspaceId)
+    return new RunRepository(this.database.sql, this.database.userId)
   }
 
   /**
@@ -216,7 +216,7 @@ class ApiController {
    * @returns Agent 仓库。
    */
   private agents() {
-    return new AgentRepository(this.database.sql, this.database.workspaceId)
+    return new AgentRepository(this.database.sql, this.database.userId)
   }
 
   /**
@@ -226,7 +226,7 @@ class ApiController {
   private conversations() {
     return new AgentConversationRepository(
       this.database.sql,
-      this.database.workspaceId,
+      this.database.userId,
     )
   }
 
@@ -237,7 +237,7 @@ class ApiController {
   private invocations() {
     return new AgentInvocationRepository(
       this.database.sql,
-      this.database.workspaceId,
+      this.database.userId,
     )
   }
 
@@ -248,7 +248,7 @@ class ApiController {
   private ingestJobs() {
     return new KnowledgeIngestRepository(
       this.database.sql,
-      this.database.workspaceId,
+      this.database.userId,
     )
   }
 
@@ -271,7 +271,7 @@ class ApiController {
    * @returns 目录仓库。
    */
   private catalog() {
-    return new CatalogRepository(this.database.sql, this.database.workspaceId)
+    return new CatalogRepository(this.database.sql, this.database.userId)
   }
 
   /**
@@ -280,7 +280,7 @@ class ApiController {
    * @returns 模型连接仓库。
    */
   private modelsRepository() {
-    return new ModelRepository(this.database.sql, this.database.workspaceId)
+    return new ModelRepository(this.database.sql, this.database.userId)
   }
 
   /**
@@ -289,7 +289,7 @@ class ApiController {
    * @returns 知识库仓库。
    */
   private knowledge() {
-    return new KnowledgeRepository(this.database.sql, this.database.workspaceId)
+    return new KnowledgeRepository(this.database.sql, this.database.userId)
   }
 
   /**
@@ -307,7 +307,7 @@ class ApiController {
    * @returns MCP 仓库。
    */
   private mcp() {
-    return new McpRepository(this.database.sql, this.database.workspaceId)
+    return new McpRepository(this.database.sql, this.database.userId)
   }
 
   /**
@@ -316,7 +316,7 @@ class ApiController {
    * @returns 模板仓库。
    */
   private templates() {
-    return new TemplateRepository(this.database.sql, this.database.workspaceId)
+    return new TemplateRepository(this.database.sql, this.database.userId)
   }
 
   /**
@@ -325,7 +325,7 @@ class ApiController {
    * @returns 插件仓库。
    */
   private plugins() {
-    return new PluginRepository(this.database.sql, this.database.workspaceId)
+    return new PluginRepository(this.database.sql, this.database.userId)
   }
 
   /**
@@ -334,7 +334,7 @@ class ApiController {
    * @returns 入站暴露仓库。
    */
   private mcpExposures() {
-    return new McpExposureRepository(this.database.sql, this.database.workspaceId)
+    return new McpExposureRepository(this.database.sql, this.database.userId)
   }
 
   /**
@@ -1814,7 +1814,7 @@ class McpGatewayController {
   ) {
     const repository = new McpExposureRepository(
       this.database.sql,
-      this.database.workspaceId,
+      this.database.userId,
     )
     const host = loadEnvironment().API_HOST
     const clientId = requestHeader(request, 'x-ai-reflow-client')

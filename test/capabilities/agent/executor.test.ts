@@ -52,7 +52,7 @@ test('workflow agent executor forwards the resolved runtime context', async () =
   let received: Record<string, unknown> | undefined
   const context: NodeExecutionContext = {
     runId: 'run_01',
-    workspaceId: '00000000-0000-7000-8000-000000000001',
+    userId: '00000000-0000-7000-8000-000000000001',
     workflowId: 'wf_01',
     runKind: 'preview',
     trigger: 'manual_preview',
@@ -91,7 +91,7 @@ test('workflow agent executor forwards the resolved runtime context', async () =
   )
 
   assert.equal(result.output.text, '1-3 个工作日。')
-  assert.equal(received?.workspaceId, context.workspaceId)
+  assert.equal(received?.userId, context.userId)
   assert.equal(received?.runId, 'run_01')
   assert.equal(received?.nodeId, 'n_agent')
   assert.equal(received?.threadId, 'workflow:run_01:n_agent')

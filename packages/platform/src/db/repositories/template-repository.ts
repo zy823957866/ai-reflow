@@ -66,11 +66,11 @@ export class TemplateRepository {
    * 创建当前 workspace 的模板仓库。
    *
    * @param sql PostgreSQL 连接。
-   * @param workspaceId 当前 workspace 内部 ID。
+   * @param userId 当前 workspace 内部 ID。
    */
   constructor(
     private readonly sql: DatabaseClient,
-    private readonly workspaceId: string,
+    private readonly userId: string,
   ) {}
 
   /**
@@ -177,7 +177,7 @@ export class TemplateRepository {
     }
     const plan = await createOperationPlan(
       this.sql,
-      this.workspaceId,
+      this.userId,
       'template_clone',
       {
         templateId,
@@ -224,7 +224,7 @@ export class TemplateRepository {
     return this.sql.begin(async (transaction) => {
       const payload = await consumeOperationPlan(
         transaction,
-        this.workspaceId,
+        this.userId,
         'template_clone',
         input.planId,
       )
@@ -265,27 +265,27 @@ export class TemplateRepository {
       const slug = `${slugify(targetName)}-${publicId('x').slice(-6)}`
       const [workflow] = await transaction<WorkflowRow[]>`
         insert into workflows (
-          public_id, workspace_id, name, slug, description, tags,
+          public_id, user_id, name, slug, description, tags,
           owner, draft_definition, revision
         )
         values (
-          ${publicId('wf')}, ${this.workspaceId}, ${targetName}, ${slug},
+          ${publicId('wf')}, ${this.userId}, ${targetName}, ${slug},
           ${template.summary}, ${jsonb(transaction, template.tags.slice(0, 5))},
           ${jsonb(transaction, { id: 'demo', name: 'Demo', initials: 'D' })},
           ${jsonb(transaction, definition)}, ${1}
         )
         returning
-          id, public_id, workspace_id, name, slug, description, status, tags,
+          id, public_id, user_id, name, slug, description, status, tags,
           owner, draft_definition, revision, published_version_id,
           published_version, created_at, updated_at
       `
       const [importRow] = await transaction<Array<{ id: string }>>`
         insert into template_imports (
-          workspace_id, template_id, template_version_id, workflow_id,
+          user_id, template_id, template_version_id, workflow_id,
           target_name, missing_dependencies, warnings
         )
         values (
-          ${this.workspaceId}, ${templateId}, ${version.id}, ${workflow.id},
+          ${this.userId}, ${templateId}, ${version.id}, ${workflow.id},
           ${targetName},
           ${jsonb(transaction, payload.missingDependencies ?? [])},
           ${jsonb(transaction, payload.warnings ?? [])}
@@ -333,7 +333,7 @@ export class TemplateRepository {
       from template_imports i
       join template_versions v on v.id = i.template_version_id
       join workflows w on w.id = i.workflow_id
-      where i.workspace_id = ${this.workspaceId} and i.id = ${importId}
+      where i.user_id = ${this.userId} and i.id = ${importId}
       limit 1
     `
     if (!row) throw notFound('模板导入记录')
@@ -360,23 +360,23 @@ export class TemplateRepository {
     const plugins = await this.sql<Array<{ entry_id: string; version: string; enabled: boolean }>>`
       select pi.entry_id, pi.version, pi.enabled
       from plugin_installs pi
-      where pi.workspace_id = ${this.workspaceId}
+      where pi.user_id = ${this.userId}
         and pi.uninstalled_at is null
     `
     const models = await this.sql<Array<{ public_id: string; enabled: boolean }>>`
       select public_id, enabled
       from model_connections
-      where workspace_id = ${this.workspaceId}
+      where user_id = ${this.userId}
     `
     const knowledge = await this.sql<Array<{ public_id: string; status: string }>>`
       select public_id, status
       from knowledge_bases
-      where workspace_id = ${this.workspaceId}
+      where user_id = ${this.userId}
     `
     const credentials = await this.sql<Array<{ name: string }>>`
       select name
       from credentials
-      where workspace_id = ${this.workspaceId}
+      where user_id = ${this.userId}
     `
     for (const item of version.required_plugins) {
       const dependency = normalizeDependency(item)
@@ -569,7 +569,7 @@ export class TemplateRepository {
     const rows = await this.sql<Array<{ name: string }>>`
       select name
       from workflows
-      where workspace_id = ${this.workspaceId} and archived_at is null
+      where user_id = ${this.userId} and archived_at is null
     `
     const names = new Set(rows.map((row) => row.name))
     if (!names.has(base)) return base

@@ -22,6 +22,14 @@ export {
   type WorkflowListQuery,
 } from './db/repositories/workflow-repository'
 export {
+  UserRepository,
+  type UserRow,
+  type UserDto,
+  type UserRole,
+  type UserStatus,
+  type CreateUserInput,
+} from './db/repositories/user-repository'
+export {
   RunRepository,
   type ClaimedRun,
   type RunListQuery,

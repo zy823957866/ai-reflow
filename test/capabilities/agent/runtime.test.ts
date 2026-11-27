@@ -602,7 +602,7 @@ function makeInvocation(
 ): AgentInvokeInput {
   return {
     invocationId: 'inv_1',
-    workspaceId: 'ws_1',
+    userId: 'ws_1',
     kind: 'chat',
     threadId: 'conversation:conv_1',
     definition: agentDefinition(),

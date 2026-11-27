@@ -22,7 +22,7 @@ test('worker role parsing rejects unknown roles', () => {
 test('worker environment exposes role concurrency defaults', () => {
   const environment = loadEnvironment({
     DATABASE_URL: 'postgres://localhost/ai_reflow',
-    DEFAULT_WORKSPACE_ID: '018f0000-0000-7000-8000-000000000001',
+    DEFAULT_USER_ID: '018f0000-0000-7000-8000-000000000001',
     ENCRYPTION_KEY: '1234567890abcdef',
   })
 

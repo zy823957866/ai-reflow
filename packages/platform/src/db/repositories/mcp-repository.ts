@@ -96,11 +96,11 @@ export class McpRepository {
    * 创建当前 workspace 的 MCP 仓库。
    *
    * @param sql PostgreSQL 连接。
-   * @param workspaceId 当前 workspace 内部 ID。
+   * @param userId 当前 workspace 内部 ID。
    */
   constructor(
     private readonly sql: DatabaseClient,
-    private readonly workspaceId: string,
+    private readonly userId: string,
   ) {}
 
   /**
@@ -149,19 +149,19 @@ export class McpRepository {
       const credentialId = input.secretRef
         ? await resolveSecretReference(
             transaction,
-            this.workspaceId,
+            this.userId,
             input.secretRef,
             { source: input.name, kind: credentialKind(input.authType) },
           )
         : null
       const [created] = await transaction<Array<{ public_id: string }>>`
         insert into mcp_connections (
-          public_id, workspace_id, scope_type, name, slug, description, transport, endpoint,
+          public_id, user_id, scope_type, name, slug, description, transport, endpoint,
           command, args, auth_type, credential_id, allowed_hosts, tool_allowlist,
           timeouts, enabled, health_status
         )
         values (
-          ${publicId('mcp')}, ${this.workspaceId}, ${'workspace'}, ${input.name},
+          ${publicId('mcp')}, ${this.userId}, ${'workspace'}, ${input.name},
           ${input.slug}, ${input.description ?? ''}, ${input.transport}, ${input.endpoint ?? null},
           ${input.command ?? null}, ${jsonb(transaction, input.args ?? [])},
           ${input.authType ?? 'none'}, ${credentialId},
@@ -198,7 +198,7 @@ export class McpRepository {
         : input.secretRef
           ? await resolveSecretReference(
               transaction,
-              this.workspaceId,
+              this.userId,
               input.secretRef,
               {
                 source: input.name ?? existing.name,
@@ -241,7 +241,7 @@ export class McpRepository {
           enabled = ${input.enabled ?? existing.enabled},
           health_status = ${input.enabled === false ? 'offline' : existing.health_status},
           updated_at = now()
-        where workspace_id = ${this.workspaceId}
+        where user_id = ${this.userId}
           and public_id = ${serverId}
       `
       return serverId
@@ -261,7 +261,7 @@ export class McpRepository {
         (
           select count(*)
           from workflow_versions v
-          where v.workspace_id = ${this.workspaceId}
+          where v.user_id = ${this.userId}
             and exists (
               select 1
               from jsonb_array_elements(v.definition->'nodes') node
@@ -271,7 +271,7 @@ export class McpRepository {
         (
           select count(*)
           from workflows w
-          where w.workspace_id = ${this.workspaceId}
+          where w.user_id = ${this.userId}
             and exists (
               select 1
               from jsonb_array_elements(w.draft_definition->'nodes') node
@@ -289,7 +289,7 @@ export class McpRepository {
     }
     await this.sql`
       delete from mcp_connections
-      where workspace_id = ${this.workspaceId}
+      where user_id = ${this.userId}
         and public_id = ${serverId}
     `
     return { deleted: true as const }
@@ -348,7 +348,7 @@ export class McpRepository {
           health_status = 'healthy',
           last_checked_at = now(),
           updated_at = now()
-        where workspace_id = ${this.workspaceId} and id = ${server.id}
+        where user_id = ${this.userId} and id = ${server.id}
       `
       return {
         ok: true,
@@ -361,7 +361,7 @@ export class McpRepository {
       await this.sql`
         update mcp_connections
         set health_status = 'offline', last_checked_at = now(), updated_at = now()
-        where workspace_id = ${this.workspaceId} and id = ${server.id}
+        where user_id = ${this.userId} and id = ${server.id}
       `
       throw normalizeMcpError(error, {
         code: phase === 'connect' ? 'MCP_CONNECT_ERROR' : 'MCP_DISCOVERY_ERROR',
@@ -389,8 +389,8 @@ export class McpRepository {
         avg(a.duration_ms)::int as latency_ms
       from mcp_tools t
       left join mcp_call_audit a
-        on a.tool_id = t.id and a.workspace_id = t.workspace_id
-      where t.workspace_id = ${this.workspaceId}
+        on a.tool_id = t.id and a.user_id = t.user_id
+      where t.user_id = ${this.userId}
         and t.server_id = ${server.id}
       group by t.id
       order by t.name
@@ -444,7 +444,7 @@ export class McpRepository {
         t.annotations, t.schema_hash, t.enabled, t.last_seen_at,
         0::int as call_count, null::int as latency_ms
       from mcp_tools t
-      where t.workspace_id = ${this.workspaceId}
+      where t.user_id = ${this.userId}
         and t.server_id = ${server.id}
         and t.name = ${toolName}
       limit 1
@@ -466,11 +466,11 @@ export class McpRepository {
     validateToolArguments(tool.input_schema, args)
     const [audit] = await this.sql<Array<{ id: string }>>`
       insert into mcp_call_audit (
-        workspace_id, direction, server_id, tool_id, client_id, tool_name,
+        user_id, direction, server_id, tool_id, client_id, tool_name,
         status, metadata
       )
       values (
-        ${this.workspaceId}, ${'outbound'}, ${server.id}, ${tool.id},
+        ${this.userId}, ${'outbound'}, ${server.id}, ${tool.id},
         ${'control-plane-test'}, ${tool.name}, ${'started'},
         ${jsonb(this.sql, { testInvocation: true, workflowRunCreated: false })}
       )
@@ -559,7 +559,7 @@ export class McpRepository {
       from mcp_call_audit a
       left join mcp_connections m on m.id = a.server_id
       left join runs r on r.id = a.run_id
-      where a.workspace_id = ${this.workspaceId}
+      where a.user_id = ${this.userId}
         ${query.direction ? this.sql`and a.direction = ${query.direction}` : this.sql``}
         ${query.status ? this.sql`and a.status = ${query.status}` : this.sql``}
         ${query.tool ? this.sql`and a.tool_name = ${query.tool}` : this.sql``}
@@ -623,7 +623,7 @@ export class McpRepository {
       left join credentials c on c.id = m.credential_id
       left join mcp_tools t on t.server_id = m.id
       left join mcp_call_audit a on a.server_id = m.id
-      where m.workspace_id = ${this.workspaceId}
+      where m.user_id = ${this.userId}
         ${serverId ? reader`and m.public_id = ${serverId}` : reader``}
       group by m.id, c.name
       order by m.created_at
@@ -739,7 +739,7 @@ export class McpRepository {
       const [existing] = await this.sql<Array<{ schema_hash: string }>>`
         select schema_hash
         from mcp_tools
-        where workspace_id = ${this.workspaceId}
+        where user_id = ${this.userId}
           and server_id = ${server.id}
           and name = ${tool.name}
         limit 1
@@ -749,11 +749,11 @@ export class McpRepository {
       }
       await this.sql`
         insert into mcp_tools (
-          workspace_id, server_id, name, title, description, input_schema,
+          user_id, server_id, name, title, description, input_schema,
           output_schema, annotations, schema_hash, enabled, last_seen_at
         )
         values (
-          ${this.workspaceId}, ${server.id}, ${tool.name},
+          ${this.userId}, ${server.id}, ${tool.name},
           ${tool.title ?? tool.name}, ${tool.description ?? ''},
           ${jsonb(this.sql, tool.inputSchema)},
           ${tool.outputSchema ? jsonb(this.sql, tool.outputSchema) : null},
@@ -776,7 +776,7 @@ export class McpRepository {
     const missing = await this.sql<Array<{ id: string }>>`
       update mcp_tools
       set enabled = false, updated_at = now()
-      where workspace_id = ${this.workspaceId}
+      where user_id = ${this.userId}
         and server_id = ${server.id}
         and not (name = any(${seenNames.size ? [...seenNames] : ['__none__']}))
       returning id

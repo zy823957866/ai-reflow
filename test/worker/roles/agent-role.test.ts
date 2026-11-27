@@ -120,7 +120,7 @@ test('agent invocation streams drafts and completes the assistant placeholder', 
   >
 
   await executeAgentInvocation({
-    workspaceId: 'workspace_1',
+    userId: 'workspace_1',
     invocation: makeClaimedInvocation(),
     runtime,
     invocations,
@@ -215,7 +215,7 @@ test('worker shutdown leaves the invocation claim resumable', async () => {
   >
 
   const result = await executeAgentInvocation({
-    workspaceId: 'workspace_1',
+    userId: 'workspace_1',
     invocation: makeClaimedInvocation(),
     runtime,
     invocations,

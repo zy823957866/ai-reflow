@@ -8,7 +8,7 @@ import { normalizeFilenameEncoding } from '../../storage/filename'
 export interface KnowledgeIngestJobRow {
   id: string
   public_id: string
-  workspace_id: string
+  user_id: string
   document_id: string
   kind: 'ingest' | 'retry' | 'reindex'
   status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
@@ -112,7 +112,7 @@ export function toKnowledgeIngestJobDto(row: KnowledgeIngestJobRow) {
 export class KnowledgeIngestRepository {
   constructor(
     private readonly sql: DatabaseClient,
-    private readonly workspaceId: string,
+    private readonly userId: string,
   ) {}
 
   /**
@@ -132,13 +132,13 @@ export class KnowledgeIngestRepository {
       await transaction`
         select id
         from documents
-        where workspace_id = ${this.workspaceId} and id = ${document.id}
+        where user_id = ${this.userId} and id = ${document.id}
         for update
       `
       const [active] = await transaction<Array<{ public_id: string }>>`
         select public_id
         from knowledge_ingest_jobs
-        where workspace_id = ${this.workspaceId}
+        where user_id = ${this.userId}
           and document_id = ${document.id}
           and status in ('queued', 'running')
         limit 1
@@ -153,11 +153,11 @@ export class KnowledgeIngestRepository {
       }
       await transaction`
         insert into knowledge_ingest_jobs (
-          public_id, workspace_id, document_id, kind, status, stage,
+          public_id, user_id, document_id, kind, status, stage,
           attempt, max_attempts
         )
         values (
-          ${jobPublicId}, ${this.workspaceId}, ${document.id}, ${kind},
+          ${jobPublicId}, ${this.userId}, ${document.id}, ${kind},
           'queued', ${stage}, 0, 3
         )
       `
@@ -174,7 +174,7 @@ export class KnowledgeIngestRepository {
           preview_status = 'none',
           stage_error = null,
           updated_at = now()
-        where workspace_id = ${this.workspaceId} and id = ${document.id}
+        where user_id = ${this.userId} and id = ${document.id}
       `
     })
     return this.getJob(jobPublicId)
@@ -192,7 +192,7 @@ export class KnowledgeIngestRepository {
         d.status as document_status
       from knowledge_ingest_jobs j
       join documents d on d.id = j.document_id
-      where j.workspace_id = ${this.workspaceId}
+      where j.user_id = ${this.userId}
         and j.public_id = ${jobId}
       limit 1
     `
@@ -213,7 +213,7 @@ export class KnowledgeIngestRepository {
         d.status as document_status
       from knowledge_ingest_jobs j
       join documents d on d.id = j.document_id
-      where j.workspace_id = ${this.workspaceId}
+      where j.user_id = ${this.userId}
         and j.document_id = ${document.id}
       order by j.created_at desc
       limit 20
@@ -239,7 +239,7 @@ export class KnowledgeIngestRepository {
           worker_id = null,
           lease_expires_at = null,
           updated_at = now()
-        where workspace_id = ${this.workspaceId}
+        where user_id = ${this.userId}
           and status = 'running'
           and lease_expires_at is not null
           and lease_expires_at < now()
@@ -247,7 +247,7 @@ export class KnowledgeIngestRepository {
       const [candidate] = await transaction<Array<{ id: string }>>`
         select id
         from knowledge_ingest_jobs
-        where workspace_id = ${this.workspaceId}
+        where user_id = ${this.userId}
           and status = 'queued'
           and (next_retry_at is null or next_retry_at <= now())
         order by created_at
@@ -341,7 +341,7 @@ export class KnowledgeIngestRepository {
       update knowledge_ingest_jobs
       set lease_expires_at = now() + (${leaseMs} * interval '1 millisecond')
       where id = ${jobInternalId}
-        and workspace_id = ${this.workspaceId}
+        and user_id = ${this.userId}
         and worker_id = ${workerId}
         ${attempt === undefined
           ? this.sql``
@@ -374,7 +374,7 @@ export class KnowledgeIngestRepository {
         update knowledge_ingest_jobs
         set stage = ${stage}, updated_at = now()
         where id = ${jobInternalId}
-          and workspace_id = ${this.workspaceId}
+          and user_id = ${this.userId}
           and status = 'running'
           ${claim
             ? transaction`and worker_id = ${claim.workerId} and attempt = ${claim.attempt}`
@@ -386,7 +386,7 @@ export class KnowledgeIngestRepository {
         update documents
         set status = ${documentStatus}, stage_error = null, updated_at = now()
         where id = ${job.document_id}
-          and workspace_id = ${this.workspaceId}
+          and user_id = ${this.userId}
       `
     })
   }
@@ -412,7 +412,7 @@ export class KnowledgeIngestRepository {
           lease_expires_at = null,
           updated_at = now()
         where id = ${jobInternalId}
-          and workspace_id = ${this.workspaceId}
+          and user_id = ${this.userId}
           and worker_id = ${claim.workerId}
           and attempt = ${claim.attempt}
           and status = 'running'
@@ -428,7 +428,7 @@ export class KnowledgeIngestRepository {
           metadata = metadata || ${jsonb(transaction, metadata)},
           updated_at = now()
         where id = ${job.document_id}
-          and workspace_id = ${this.workspaceId}
+          and user_id = ${this.userId}
       `
       return true
     })
@@ -455,7 +455,7 @@ export class KnowledgeIngestRepository {
         select *
         from knowledge_ingest_jobs
         where id = ${jobInternalId}
-          and workspace_id = ${this.workspaceId}
+          and user_id = ${this.userId}
         for update
       `
       if (!job) throw notFound('知识库入库作业')
@@ -504,7 +504,7 @@ export class KnowledgeIngestRepository {
           })},
           updated_at = now()
         where id = ${job.document_id}
-          and workspace_id = ${this.workspaceId}
+          and user_id = ${this.userId}
       `
       return {
         jobId: job.public_id,
@@ -528,7 +528,7 @@ export class KnowledgeIngestRepository {
         worker_id = null,
         lease_expires_at = null,
         updated_at = now()
-      where workspace_id = ${this.workspaceId}
+      where user_id = ${this.userId}
         and public_id = ${jobId}
         and status in ('queued', 'running')
       returning *
@@ -546,7 +546,7 @@ export class KnowledgeIngestRepository {
     }>>`
       select id, name, extension
       from documents
-      where workspace_id = ${this.workspaceId}
+      where user_id = ${this.userId}
         and public_id = ${documentId}
       limit 1
     `

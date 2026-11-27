@@ -215,11 +215,11 @@ function createSnapshotSql(
   config: Record<string, unknown>,
   capture: (snapshot: string) => void,
 ) {
-  const workspaceId = '018f0000-0000-7000-8000-000000000001'
+  const userId = '018f0000-0000-7000-8000-000000000001'
   const agentRow = {
     id: '018f0000-0000-7000-8000-000000000002',
     public_id: 'agent_1',
-    workspace_id: workspaceId,
+    user_id: userId,
     name: '售后助手',
     description: '',
     config,
@@ -252,7 +252,7 @@ function createSnapshotSql(
       return [{
         id: agentRow.id,
         public_id: 'conv_1',
-        workspace_id: workspaceId,
+        user_id: userId,
         agent_id: agentRow.id,
         agent_revision: 1,
         agent_snapshot: JSON.parse(snapshot),

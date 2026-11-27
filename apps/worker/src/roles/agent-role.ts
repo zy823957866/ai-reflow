@@ -64,7 +64,7 @@ export function agentInvocationInput(
  * @returns Agent 运行时结果。
  */
 export async function executeAgentInvocation(input: {
-  workspaceId: string
+  userId: string
   invocation: ClaimedAgentInvocation
   runtime: AgentRuntimePort
   invocations: AgentInvocationPort
@@ -130,7 +130,7 @@ export async function executeAgentInvocation(input: {
   try {
     const result = await input.runtime.invoke({
       invocationId: input.invocation.publicId,
-      workspaceId: input.workspaceId,
+      userId: input.userId,
       conversationId: input.invocation.conversationId ?? undefined,
       kind: input.invocation.kind,
       threadId: input.invocation.threadId,
@@ -223,7 +223,7 @@ export async function runAgentRole(input: {
   invocations: AgentInvocationRepository
   conversations: AgentConversationRepository
   runtime: AgentRuntimePort
-  workspaceId: string
+  userId: string
   workerId: string
   concurrency: number
   pollIntervalMs: number
@@ -241,7 +241,7 @@ export async function runAgentRole(input: {
     },
     async execute(invocation) {
       await executeAgentInvocation({
-        workspaceId: input.workspaceId,
+        userId: input.userId,
         invocation,
         runtime: input.runtime,
         invocations: input.invocations,

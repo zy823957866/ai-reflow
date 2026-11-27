@@ -9,7 +9,8 @@ import {
 import { loadEnvironment } from '../config'
 import { createDatabase } from './client'
 
-const WORKSPACE_ID = '00000000-0000-7000-8000-000000000001'
+const USER_ID = '00000000-0000-7000-8000-000000000001'
+const ADMIN_PASSWORD_HASH = 'scrypt$37f88264d5873026129b5a699b3b9878$27b4ebde9d43d66dc9446bf28df9a7b6101df0539051903e6cc5997e2b99d0e04c5cd24114d994f629ecdfc33e0e242b7d88ca77f5ee29cbc0c0a0f1bd19215e'
 const SUPPORT_WORKFLOW_ID = '10000000-0000-7000-8000-000000000001'
 const LEAD_WORKFLOW_ID = '10000000-0000-7000-8000-000000000002'
 const REPORT_WORKFLOW_ID = '10000000-0000-7000-8000-000000000003'
@@ -43,11 +44,16 @@ export async function seedDemoData(databaseUrl: string) {
   try {
     return await sql.begin(async (transaction) => {
       await transaction`
-        insert into workspaces (id, slug, name, settings)
+        insert into users (
+          id, username, user_no, password, role, status, settings
+        )
         values (
-          ${WORKSPACE_ID},
-          ${'demo'},
-          ${'Acme Demo'},
+          ${USER_ID},
+          ${'admin'},
+          ${'ADMIN001'},
+          ${ADMIN_PASSWORD_HASH},
+          ${'admin'},
+          ${1},
           ${jsonb(transaction, {
             runRetentionDays: 30,
             previewRetentionHours: 24,
@@ -96,7 +102,7 @@ export async function seedDemoData(databaseUrl: string) {
         insert into workflow_versions (
           id,
           public_id,
-          workspace_id,
+          user_id,
           workflow_id,
           version,
           definition,
@@ -109,7 +115,7 @@ export async function seedDemoData(databaseUrl: string) {
         values (
           ${SUPPORT_VERSION_ID},
           ${'ver_support_12'},
-          ${WORKSPACE_ID},
+          ${USER_ID},
           ${SUPPORT_WORKFLOW_ID},
           ${12},
           ${jsonb(transaction, definitions.wf_support)},
@@ -132,14 +138,14 @@ export async function seedDemoData(databaseUrl: string) {
 
       await transaction`
         insert into knowledge_bases (
-          id, public_id, workspace_id, name, description,
+          id, public_id, user_id, name, description,
           embedding_provider, embedding_model, embedding_dimension, status, metadata
         )
         values
           (
             ${'30000000-0000-7000-8000-000000000001'},
             ${'kb_product_docs'},
-            ${WORKSPACE_ID},
+            ${USER_ID},
             ${'产品文档'},
             ${'Acme 产品帮助中心与版本说明'},
             ${'ollama'},
@@ -151,7 +157,7 @@ export async function seedDemoData(databaseUrl: string) {
           (
             ${'30000000-0000-7000-8000-000000000002'},
             ${'kb_policies'},
-            ${WORKSPACE_ID},
+            ${USER_ID},
             ${'售后与政策'},
             ${'退款、退货、服务等级与合规政策'},
             ${'ollama'},
@@ -163,7 +169,7 @@ export async function seedDemoData(databaseUrl: string) {
           (
             ${'30000000-0000-7000-8000-000000000003'},
             ${'kb_sales'},
-            ${WORKSPACE_ID},
+            ${USER_ID},
             ${'销售赋能'},
             ${'产品报价、竞品对比与销售话术'},
             ${'ollama'},
@@ -179,7 +185,7 @@ export async function seedDemoData(databaseUrl: string) {
 
       await transaction`
         insert into model_connections (
-          id, public_id, workspace_id, name, provider, base_url,
+          id, public_id, user_id, name, provider, base_url,
           default_model, capabilities, fallback_order, context_window,
           status, latency_ms, is_default, enabled
         )
@@ -187,7 +193,7 @@ export async function seedDemoData(databaseUrl: string) {
           (
             ${'40000000-0000-7000-8000-000000000001'},
             ${'mc_openai_gpt4o'},
-            ${WORKSPACE_ID},
+            ${USER_ID},
             ${'GPT-4o'},
             ${'openai'},
             ${'https://api.openai.com/v1'},
@@ -203,7 +209,7 @@ export async function seedDemoData(databaseUrl: string) {
           (
             ${'40000000-0000-7000-8000-000000000002'},
             ${'mc_openai_mini'},
-            ${WORKSPACE_ID},
+            ${USER_ID},
             ${'GPT-4.1 mini'},
             ${'openai'},
             ${'https://api.openai.com/v1'},
@@ -219,7 +225,7 @@ export async function seedDemoData(databaseUrl: string) {
           (
             ${'40000000-0000-7000-8000-000000000003'},
             ${'mc_claude'},
-            ${WORKSPACE_ID},
+            ${USER_ID},
             ${'Claude Sonnet'},
             ${'anthropic'},
             ${'https://api.anthropic.com'},
@@ -239,7 +245,7 @@ export async function seedDemoData(databaseUrl: string) {
 
       await transaction`
         insert into mcp_connections (
-          id, public_id, workspace_id, name, slug, transport, endpoint,
+          id, public_id, user_id, name, slug, transport, endpoint,
           auth_type, allowed_hosts, tool_allowlist, timeouts, retry_policy,
           enabled, health_status, last_checked_at
         )
@@ -247,7 +253,7 @@ export async function seedDemoData(databaseUrl: string) {
           (
             ${'50000000-0000-7000-8000-000000000001'},
             ${'mcp_github'},
-            ${WORKSPACE_ID},
+            ${USER_ID},
             ${'GitHub'},
             ${'github'},
             ${'streamable-http'},
@@ -264,7 +270,7 @@ export async function seedDemoData(databaseUrl: string) {
           (
             ${'50000000-0000-7000-8000-000000000002'},
             ${'mcp_notion'},
-            ${WORKSPACE_ID},
+            ${USER_ID},
             ${'Notion'},
             ${'notion'},
             ${'stdio'},
@@ -281,7 +287,7 @@ export async function seedDemoData(databaseUrl: string) {
           (
             ${'50000000-0000-7000-8000-000000000003'},
             ${'mcp_filesystem'},
-            ${WORKSPACE_ID},
+            ${USER_ID},
             ${'Filesystem'},
             ${'filesystem'},
             ${'stdio'},
@@ -300,12 +306,12 @@ export async function seedDemoData(databaseUrl: string) {
 
       await transaction`
         insert into mcp_tools (
-          workspace_id, server_id, name, title, description,
+          user_id, server_id, name, title, description,
           input_schema, schema_hash, enabled, last_seen_at
         )
         values
           (
-            ${WORKSPACE_ID},
+            ${USER_ID},
             ${'50000000-0000-7000-8000-000000000001'},
             ${'search_issues'},
             ${'搜索 Issue'},
@@ -323,7 +329,7 @@ export async function seedDemoData(databaseUrl: string) {
             ${new Date().toISOString()}
           ),
           (
-            ${WORKSPACE_ID},
+            ${USER_ID},
             ${'50000000-0000-7000-8000-000000000002'},
             ${'search'},
             ${'搜索 Notion'},
@@ -344,7 +350,7 @@ export async function seedDemoData(databaseUrl: string) {
       await seedSkills(transaction)
 
       return {
-        workspaceId: WORKSPACE_ID,
+        userId: USER_ID,
         workflows: 3,
         supportVersionId: SUPPORT_VERSION_ID,
         templates: 3,
@@ -378,13 +384,13 @@ async function insertWorkflow(
 ) {
   await transaction`
     insert into workflows (
-      id, public_id, workspace_id, name, slug, description, status,
+      id, public_id, user_id, name, slug, description, status,
       tags, owner, draft_definition, revision
     )
     values (
       ${input.id},
       ${input.publicId},
-      ${WORKSPACE_ID},
+      ${USER_ID},
       ${input.name},
       ${input.slug},
       ${input.description},
@@ -405,14 +411,14 @@ async function insertWorkflow(
 async function seedDocuments(transaction: SeedTransaction) {
   await transaction`
     insert into documents (
-      id, public_id, workspace_id, kb_id, name, mime, extension,
+      id, public_id, user_id, kb_id, name, mime, extension,
       size_bytes, sha256, storage_key, status, preview_status, metadata
     )
     values
       (
         ${'70000000-0000-7000-8000-000000000001'},
         ${'doc_product_guide'},
-        ${WORKSPACE_ID},
+        ${USER_ID},
         ${'30000000-0000-7000-8000-000000000001'},
         ${'Acme 产品使用指南.md'},
         ${'text/markdown'},
@@ -427,7 +433,7 @@ async function seedDocuments(transaction: SeedTransaction) {
       (
         ${'70000000-0000-7000-8000-000000000002'},
         ${'doc_product_release'},
-        ${WORKSPACE_ID},
+        ${USER_ID},
         ${'30000000-0000-7000-8000-000000000001'},
         ${'Acme 版本说明.txt'},
         ${'text/plain'},
@@ -442,7 +448,7 @@ async function seedDocuments(transaction: SeedTransaction) {
       (
         ${'70000000-0000-7000-8000-000000000003'},
         ${'doc_refund_policy'},
-        ${WORKSPACE_ID},
+        ${USER_ID},
         ${'30000000-0000-7000-8000-000000000002'},
         ${'退款与售后政策.pdf'},
         ${'application/pdf'},
@@ -458,12 +464,12 @@ async function seedDocuments(transaction: SeedTransaction) {
   `
   await transaction`
     insert into document_chunks (
-      workspace_id, document_id, chunk_index, content, token_count,
+      user_id, document_id, chunk_index, content, token_count,
       metadata, embedding_model, embedding_status, tsv
     )
     values
       (
-        ${WORKSPACE_ID},
+        ${USER_ID},
         ${'70000000-0000-7000-8000-000000000001'},
         ${0},
         ${'企业版试用支持 14 天，申请时需要企业邮箱、公司名称与预计使用人数。'},
@@ -474,7 +480,7 @@ async function seedDocuments(transaction: SeedTransaction) {
         ${transaction`to_tsvector('simple', ${'企业版试用 企业邮箱 公司名称 预计使用人数'})`}
       ),
       (
-        ${WORKSPACE_ID},
+        ${USER_ID},
         ${'70000000-0000-7000-8000-000000000001'},
         ${1},
         ${'产品文档支持 Markdown、PDF 与 DOCX 导入，预览会保留页码与标题层级。'},
@@ -485,7 +491,7 @@ async function seedDocuments(transaction: SeedTransaction) {
         ${transaction`to_tsvector('simple', ${'产品文档 Markdown PDF DOCX 导入 页码 标题层级'})`}
       ),
       (
-        ${WORKSPACE_ID},
+        ${USER_ID},
         ${'70000000-0000-7000-8000-000000000003'},
         ${0},
         ${'未拆封商品支持 7 天无理由退货，企业版服务在订阅生效后 30 天内可申请退款。'},

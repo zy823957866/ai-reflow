@@ -81,11 +81,11 @@ export class KnowledgeRepository {
    * 创建当前 workspace 的知识库仓库。
    *
    * @param sql PostgreSQL 连接。
-   * @param workspaceId 当前 workspace 内部 ID。
+   * @param userId 当前 workspace 内部 ID。
    */
   constructor(
     private readonly sql: DatabaseClient,
-    private readonly workspaceId: string,
+    private readonly userId: string,
     private readonly storage: ObjectStorage = createObjectStorage(),
   ) {}
 
@@ -116,10 +116,10 @@ export class KnowledgeRepository {
         count(c.id)::int as chunks
       from knowledge_bases kb
       left join documents d
-        on d.kb_id = kb.id and d.workspace_id = kb.workspace_id
+        on d.kb_id = kb.id and d.user_id = kb.user_id
       left join document_chunks c
-        on c.document_id = d.id and c.workspace_id = kb.workspace_id
-      where kb.workspace_id = ${this.workspaceId}
+        on c.document_id = d.id and c.user_id = kb.user_id
+      where kb.user_id = ${this.userId}
         ${query.status ? this.sql`and kb.status = ${query.status}` : this.sql``}
         ${query.search
           ? this.sql`and (kb.name ilike ${`%${query.search}%`} or kb.description ilike ${`%${query.search}%`})`
@@ -157,10 +157,10 @@ export class KnowledgeRepository {
         count(c.id)::int as chunks
       from knowledge_bases kb
       left join documents d
-        on d.kb_id = kb.id and d.workspace_id = kb.workspace_id
+        on d.kb_id = kb.id and d.user_id = kb.user_id
       left join document_chunks c
-        on c.document_id = d.id and c.workspace_id = kb.workspace_id
-      where kb.workspace_id = ${this.workspaceId}
+        on c.document_id = d.id and c.user_id = kb.user_id
+      where kb.user_id = ${this.userId}
         and kb.public_id = ${knowledgeBaseId}
       group by kb.id
       limit 1
@@ -189,11 +189,11 @@ export class KnowledgeRepository {
     const chunkSettings = normalizeKnowledgeChunkSettings(input)
     const [created] = await this.sql<Array<{ public_id: string }>>`
       insert into knowledge_bases (
-        public_id, workspace_id, name, description, embedding_provider,
+        public_id, user_id, name, description, embedding_provider,
         embedding_model, embedding_dimension, status, metadata
       )
       values (
-        ${publicId('kb')}, ${this.workspaceId}, ${input.name},
+        ${publicId('kb')}, ${this.userId}, ${input.name},
         ${input.description ?? ''}, ${embedding.embeddingProvider},
         ${embedding.embeddingModel}, ${embedding.embeddingDimension}, ${'ready'},
         ${jsonb(this.sql, { chunkSettings })}
@@ -233,7 +233,7 @@ export class KnowledgeRepository {
         description = ${input.description ?? existing.description},
         metadata = metadata || ${jsonb(this.sql, { chunkSettings })},
         updated_at = now()
-      where workspace_id = ${this.workspaceId}
+      where user_id = ${this.userId}
         and public_id = ${knowledgeBaseId}
     `
     return this.get(knowledgeBaseId)
@@ -252,7 +252,7 @@ export class KnowledgeRepository {
         (
           select count(*)
           from workflow_versions v
-          where v.workspace_id = ${this.workspaceId}
+          where v.user_id = ${this.userId}
             and exists (
               select 1
               from jsonb_array_elements(v.definition->'nodes') node
@@ -263,7 +263,7 @@ export class KnowledgeRepository {
         (
           select count(*)
           from workflows w
-          where w.workspace_id = ${this.workspaceId}
+          where w.user_id = ${this.userId}
             and exists (
               select 1
               from jsonb_array_elements(w.draft_definition->'nodes') node
@@ -283,19 +283,19 @@ export class KnowledgeRepository {
     await this.sql.begin(async (transaction) => {
       await transaction`
         delete from document_chunks
-        where workspace_id = ${this.workspaceId}
+        where user_id = ${this.userId}
           and document_id in (
             select id from documents
-            where workspace_id = ${this.workspaceId} and kb_id = ${kb.id}
+            where user_id = ${this.userId} and kb_id = ${kb.id}
           )
       `
       await transaction`
         delete from documents
-        where workspace_id = ${this.workspaceId} and kb_id = ${kb.id}
+        where user_id = ${this.userId} and kb_id = ${kb.id}
       `
       await transaction`
         delete from knowledge_bases
-        where workspace_id = ${this.workspaceId} and id = ${kb.id}
+        where user_id = ${this.userId} and id = ${kb.id}
       `
     })
     return { deleted: true as const }
@@ -333,7 +333,7 @@ export class KnowledgeRepository {
         count(c.id)::int as chunks
       from documents d
       left join document_chunks c on c.document_id = d.id
-      where d.workspace_id = ${this.workspaceId}
+      where d.user_id = ${this.userId}
         and d.kb_id = ${kb.id}
         ${query.status ? this.sql`and d.status = ${query.status}` : this.sql``}
         ${query.type ? this.sql`and d.extension = ${query.type}` : this.sql``}
@@ -402,7 +402,7 @@ export class KnowledgeRepository {
     const [existing] = await this.sql<Array<{ public_id: string }>>`
       select public_id
       from documents
-      where workspace_id = ${this.workspaceId}
+      where user_id = ${this.userId}
         and kb_id = ${kb.id}
         and sha256 = ${input.sha256}
       limit 1
@@ -424,11 +424,11 @@ export class KnowledgeRepository {
     try {
       await this.sql`
         insert into documents (
-          public_id, workspace_id, kb_id, name, mime, extension,
+          public_id, user_id, kb_id, name, mime, extension,
           size_bytes, sha256, storage_key, status, metadata
         )
         values (
-          ${documentPublicId}, ${this.workspaceId}, ${kb.id},
+          ${documentPublicId}, ${this.userId}, ${kb.id},
           ${input.name}, ${input.mime}, ${input.extension},
           ${input.sizeBytes}, ${input.sha256}, ${storageKey}, ${'queued'},
           ${jsonb(this.sql, {
@@ -443,7 +443,7 @@ export class KnowledgeRepository {
       const [raced] = await this.sql<Array<{ public_id: string }>>`
         select public_id
         from documents
-        where workspace_id = ${this.workspaceId}
+        where user_id = ${this.userId}
           and kb_id = ${kb.id}
           and sha256 = ${input.sha256}
         limit 1
@@ -453,7 +453,7 @@ export class KnowledgeRepository {
     }
     const job = await new KnowledgeIngestRepository(
       this.sql,
-      this.workspaceId,
+      this.userId,
     ).createJob(documentPublicId, 'ingest')
     return {
       document: await this.document(documentPublicId),
@@ -491,7 +491,7 @@ export class KnowledgeRepository {
       from documents d
       join knowledge_bases kb on kb.id = d.kb_id
       left join document_chunks c on c.document_id = d.id
-      where d.workspace_id = ${this.workspaceId}
+      where d.user_id = ${this.userId}
         and d.public_id = ${documentId}
       group by d.id, kb.public_id
       limit 1
@@ -545,7 +545,7 @@ export class KnowledgeRepository {
     }>>`
       select public_id, name, extension, mime, size_bytes, storage_key
       from documents
-      where workspace_id = ${this.workspaceId}
+      where user_id = ${this.userId}
         and public_id = ${documentId}
       limit 1
     `
@@ -582,7 +582,7 @@ export class KnowledgeRepository {
     const document = await this.requireDocument(documentId)
     await this.sql`
       delete from documents
-      where workspace_id = ${this.workspaceId} and id = ${document.id}
+      where user_id = ${this.userId} and id = ${document.id}
     `
     return { deleted: true as const }
   }
@@ -604,7 +604,7 @@ export class KnowledgeRepository {
     }
     const jobs = new KnowledgeIngestRepository(
       this.sql,
-      this.workspaceId,
+      this.userId,
     )
     const [latest] = await jobs.jobsForDocument(documentId)
     return jobs.createJob(
@@ -626,7 +626,7 @@ export class KnowledgeRepository {
     await this.requireDocument(documentId)
     return new KnowledgeIngestRepository(
       this.sql,
-      this.workspaceId,
+      this.userId,
     ).createJob(documentId, 'reindex', 'parse')
   }
 
@@ -678,9 +678,9 @@ export class KnowledgeRepository {
         from unnest(${terms}::text[]) term
         where c.content ilike ${'%'} || term || ${'%'}
       ) term_matches
-      where c.workspace_id = ${this.workspaceId}
-        and d.workspace_id = ${this.workspaceId}
-        and kb.workspace_id = ${this.workspaceId}
+      where c.user_id = ${this.userId}
+        and d.user_id = ${this.userId}
+        and kb.user_id = ${this.userId}
         and d.kb_id = any(${kbs.internalIds}::uuid[])
         and (
           c.tsv @@ plainto_tsquery('simple', ${query})
@@ -741,9 +741,9 @@ export class KnowledgeRepository {
       from document_chunks c
       join documents d on d.id = c.document_id
       join knowledge_bases kb on kb.id = d.kb_id
-      where c.workspace_id = ${this.workspaceId}
-        and d.workspace_id = ${this.workspaceId}
-        and kb.workspace_id = ${this.workspaceId}
+      where c.user_id = ${this.userId}
+        and d.user_id = ${this.userId}
+        and kb.user_id = ${this.userId}
         and d.kb_id = any(${kbs.internalIds}::uuid[])
         and c.embedding is not null
         and c.embedding_status = 'ready'
@@ -780,7 +780,7 @@ export class KnowledgeRepository {
       select distinct
         embedding_provider, embedding_model, embedding_dimension
       from knowledge_bases
-      where workspace_id = ${this.workspaceId}
+      where user_id = ${this.userId}
         and public_id = any(${knowledgeBaseIds}::text[])
         and status = 'ready'
     `
@@ -829,24 +829,24 @@ export class KnowledgeRepository {
       const [document] = await transaction<Array<{ id: string }>>`
         select id
         from documents
-        where workspace_id = ${this.workspaceId}
+        where user_id = ${this.userId}
           and public_id = ${documentId}
         limit 1
       `
       if (!document) throw notFound('文档')
       await transaction`
         delete from document_chunks
-        where workspace_id = ${this.workspaceId}
+        where user_id = ${this.userId}
           and document_id = ${document.id}
       `
       for (const [index, chunk] of chunks.entries()) {
         await transaction`
           insert into document_chunks (
-            workspace_id, document_id, chunk_index, content, token_count,
+            user_id, document_id, chunk_index, content, token_count,
             metadata, embedding_model, embedding_status, tsv
           )
           values (
-            ${this.workspaceId}, ${document.id}, ${index},
+            ${this.userId}, ${document.id}, ${index},
             ${chunk.content}, ${chunk.tokenCount},
             ${jsonb(transaction, chunk.metadata)}, ${embeddingModel},
             'pending', to_tsvector('simple', ${chunk.content})
@@ -862,7 +862,7 @@ export class KnowledgeRepository {
             embeddingModel,
           })},
           updated_at = now()
-        where workspace_id = ${this.workspaceId}
+        where user_id = ${this.userId}
           and id = ${document.id}
       `
     })
@@ -885,8 +885,8 @@ export class KnowledgeRepository {
       select c.chunk_index, c.content
       from document_chunks c
       join documents d on d.id = c.document_id
-      where c.workspace_id = ${this.workspaceId}
-        and d.workspace_id = ${this.workspaceId}
+      where c.user_id = ${this.userId}
+        and d.user_id = ${this.userId}
         and d.public_id = ${documentId}
         and c.embedding_status = 'pending'
       order by c.chunk_index
@@ -920,8 +920,8 @@ export class KnowledgeRepository {
         updated_at = now()
       from documents d
       where c.document_id = d.id
-        and c.workspace_id = ${this.workspaceId}
-        and d.workspace_id = ${this.workspaceId}
+        and c.user_id = ${this.userId}
+        and d.user_id = ${this.userId}
         and d.public_id = ${documentId}
         and c.chunk_index = ${chunkIndex}
     `
@@ -947,7 +947,7 @@ export class KnowledgeRepository {
     }>>`
       select id, chunk_index, content, token_count, metadata, embedding_status
       from document_chunks
-      where workspace_id = ${this.workspaceId}
+      where user_id = ${this.userId}
         and document_id = ${document.id}
       order by chunk_index
       offset ${Math.max(0, offset)}
@@ -985,7 +985,7 @@ export class KnowledgeRepository {
     }>>`
       select kind, pages, sheets, status, error_code, expires_at, storage_key
       from document_previews
-      where workspace_id = ${this.workspaceId}
+      where user_id = ${this.userId}
         and document_id = ${document.id}
       order by created_at desc
       limit 1
@@ -1044,7 +1044,7 @@ export class KnowledgeRepository {
         count(c.id) filter (where c.embedding_status = 'ready')::int as embedded_chunks
       from documents d
       left join document_chunks c on c.document_id = d.id
-      where d.workspace_id = ${this.workspaceId}
+      where d.user_id = ${this.userId}
         and d.kb_id = ${kb.id}
     `
     return {
@@ -1118,7 +1118,7 @@ export class KnowledgeRepository {
         from unnest(${terms}::text[]) term
         where c.content ilike ${'%'} || term || ${'%'}
       ) term_matches
-      where c.workspace_id = ${this.workspaceId}
+      where c.user_id = ${this.userId}
         and d.kb_id = ${kb.id}
         and (
           c.tsv @@ plainto_tsquery('simple', ${input.query})
@@ -1218,7 +1218,7 @@ export class KnowledgeRepository {
         id, public_id, name, description, embedding_model, embedding_dimension,
         metadata
       from knowledge_bases
-      where workspace_id = ${this.workspaceId}
+      where user_id = ${this.userId}
         and public_id = ${knowledgeBaseId}
       limit 1
     `
@@ -1247,7 +1247,7 @@ export class KnowledgeRepository {
     }>>`
       select id, name, extension, preview_status, status
       from documents
-      where workspace_id = ${this.workspaceId}
+      where user_id = ${this.userId}
         and public_id = ${documentId}
       limit 1
     `
@@ -1265,7 +1265,7 @@ export class KnowledgeRepository {
     }>>`
       select id, public_id
       from knowledge_bases
-      where workspace_id = ${this.workspaceId}
+      where user_id = ${this.userId}
         and public_id = any(${knowledgeBaseIds}::text[])
         and status = 'ready'
     `
@@ -1285,7 +1285,7 @@ export class KnowledgeRepository {
   private async uploadResult(documentId: string) {
     const jobs = new KnowledgeIngestRepository(
       this.sql,
-      this.workspaceId,
+      this.userId,
     )
     const existingJobs = await jobs.jobsForDocument(documentId)
     return {

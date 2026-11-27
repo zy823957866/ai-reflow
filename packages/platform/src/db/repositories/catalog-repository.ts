@@ -9,11 +9,11 @@ export class CatalogRepository {
   /**
    * 创建使用当前 workspace 的目录仓库。
    * @param sql PostgreSQL 连接。
-   * @param workspaceId 当前 workspace 内部 ID。
+   * @param userId 当前 workspace 内部 ID。
    */
   constructor(
     private readonly sql: DatabaseClient,
-    private readonly workspaceId: string,
+    private readonly userId: string,
   ) {}
 
   /**
@@ -39,10 +39,10 @@ export class CatalogRepository {
         count(c.id)::int as chunks
       from knowledge_bases kb
       left join documents d
-        on d.kb_id = kb.id and d.workspace_id = kb.workspace_id
+        on d.kb_id = kb.id and d.user_id = kb.user_id
       left join document_chunks c
-        on c.document_id = d.id and c.workspace_id = kb.workspace_id
-      where kb.workspace_id = ${this.workspaceId}
+        on c.document_id = d.id and c.user_id = kb.user_id
+      where kb.user_id = ${this.userId}
       group by kb.id
       order by kb.updated_at desc
     `
@@ -67,7 +67,7 @@ export class CatalogRepository {
   async documents(knowledgeBaseId: string) {
     const [kb] = await this.sql<Array<{ id: string }>>`
       select id from knowledge_bases
-      where workspace_id = ${this.workspaceId} and public_id = ${knowledgeBaseId}
+      where user_id = ${this.userId} and public_id = ${knowledgeBaseId}
     `
     if (!kb) throw notFound('知识库')
     const rows = await this.sql<Array<{
@@ -89,7 +89,7 @@ export class CatalogRepository {
         count(c.id)::int as chunks
       from documents d
       left join document_chunks c on c.document_id = d.id
-      where d.workspace_id = ${this.workspaceId} and d.kb_id = ${kb.id}
+      where d.user_id = ${this.userId} and d.kb_id = ${kb.id}
       group by d.id
       order by d.updated_at desc
     `
@@ -120,7 +120,7 @@ export class CatalogRepository {
   async retrieve(knowledgeBaseId: string, query: string, topK = 5) {
     const [kb] = await this.sql<Array<{ id: string }>>`
       select id from knowledge_bases
-      where workspace_id = ${this.workspaceId} and public_id = ${knowledgeBaseId}
+      where user_id = ${this.userId} and public_id = ${knowledgeBaseId}
     `
     if (!kb) throw notFound('知识库')
     const rows = await this.sql<Array<{
@@ -138,7 +138,7 @@ export class CatalogRepository {
         ts_rank(c.tsv, plainto_tsquery('simple', ${query}))::float as rank
       from document_chunks c
       join documents d on d.id = c.document_id
-      where c.workspace_id = ${this.workspaceId}
+      where c.user_id = ${this.userId}
         and d.kb_id = ${kb.id}
         and c.tsv @@ plainto_tsquery('simple', ${query})
       order by rank desc, c.chunk_index
@@ -182,7 +182,7 @@ export class CatalogRepository {
         m.is_default, m.enabled, c.masked_hint as credential_hint
       from model_connections m
       left join credentials c on c.id = m.credential_id
-      where m.workspace_id = ${this.workspaceId}
+      where m.user_id = ${this.userId}
       order by m.is_default desc, m.created_at
     `
     return rows.map((row) => ({
@@ -226,7 +226,7 @@ export class CatalogRepository {
       from mcp_connections m
       left join mcp_tools t on t.server_id = m.id
       left join mcp_call_audit a on a.server_id = m.id
-      where m.workspace_id = ${this.workspaceId}
+      where m.user_id = ${this.userId}
       group by m.id
       order by m.created_at
     `
@@ -303,7 +303,7 @@ export class CatalogRepository {
         coalesce(pi.enabled, false) as enabled
       from registry_entries e
       left join plugin_installs pi
-        on pi.entry_id = e.id and pi.workspace_id = ${this.workspaceId}
+        on pi.entry_id = e.id and pi.user_id = ${this.userId}
       where e.kind = 'plugin'
       order by e.name
     `

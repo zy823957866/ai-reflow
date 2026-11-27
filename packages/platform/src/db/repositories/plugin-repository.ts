@@ -162,11 +162,11 @@ export class PluginRepository {
    * 创建当前 workspace 的插件仓库。
    *
    * @param sql PostgreSQL 连接。
-   * @param workspaceId 当前 workspace 内部 ID。
+   * @param userId 当前 workspace 内部 ID。
    */
   constructor(
     private readonly sql: DatabaseClient,
-    private readonly workspaceId: string,
+    private readonly userId: string,
   ) {}
 
   /**
@@ -250,7 +250,7 @@ export class PluginRepository {
     const payload = await this.buildInstallPlan(entry, version, current, input.action)
     const plan = await createOperationPlan(
       this.sql,
-      this.workspaceId,
+      this.userId,
       planKind(input.action),
       payload,
       PLAN_COOLDOWN_MS,
@@ -300,18 +300,18 @@ export class PluginRepository {
       if (previous) return previous
       const payload = await consumeOperationPlan(
         transaction,
-        this.workspaceId,
+        this.userId,
         'plugin_install',
         input.planId,
       ) as InstallPlanPayload
       this.assertPlan(payload, 'install', input.highRiskConfirmed)
       const [created] = await transaction<Array<{ id: string; public_id: string }>>`
         insert into plugin_installs (
-          public_id, workspace_id, entry_id, version, previous_version, status,
+          public_id, user_id, entry_id, version, previous_version, status,
           enabled, manifest_snapshot, affected_workflows
         )
         values (
-          ${publicId('pi')}, ${this.workspaceId}, ${payload.entryId},
+          ${publicId('pi')}, ${this.userId}, ${payload.entryId},
           ${payload.toVersion}, ${null}, ${statusForCredentials(payload.credentials)},
           ${payload.credentials.every((credential) => credential.state !== 'missing')},
           ${jsonb(transaction, payload.manifest)},
@@ -359,7 +359,7 @@ export class PluginRepository {
           }
           const credentialId = await resolveSecretReference(
             transaction,
-            this.workspaceId,
+            this.userId,
             credential.secretRef,
             {
               kind: credentialKind(credential.authType ?? expected.auth_type),
@@ -373,7 +373,7 @@ export class PluginRepository {
               auth_type = ${credential.authType ?? authTypeForKind(expected.auth_type)},
               verified_at = now(),
               updated_at = now()
-            where workspace_id = ${this.workspaceId}
+            where user_id = ${this.userId}
               and install_id = ${install.id}
               and key = ${credential.key}
           `
@@ -402,7 +402,7 @@ export class PluginRepository {
           enabled = ${enabled},
           status = ${status},
           updated_at = now()
-        where workspace_id = ${this.workspaceId}
+        where user_id = ${this.userId}
           and public_id = ${installId}
       `
       const action = input.credentials?.length
@@ -477,7 +477,7 @@ export class PluginRepository {
           enabled = false,
           status = 'disabled',
           updated_at = now()
-        where workspace_id = ${this.workspaceId}
+        where user_id = ${this.userId}
           and id = ${install.id}
       `
       await this.appendAudit(transaction, {
@@ -508,7 +508,7 @@ export class PluginRepository {
         a.entry_id, a.action, a.actor, a.metadata, a.created_at
       from plugin_audit_events a
       left join plugin_installs pi on pi.id = a.install_id
-      where a.workspace_id = ${this.workspaceId}
+      where a.user_id = ${this.userId}
         and pi.public_id = ${installId}
       order by a.created_at desc
     `
@@ -578,7 +578,7 @@ export class PluginRepository {
       if (previous) return previous
       const payload = await consumeOperationPlan(
         transaction,
-        this.workspaceId,
+        this.userId,
         planKind(action),
         input.planId,
       ) as InstallPlanPayload
@@ -620,7 +620,7 @@ export class PluginRepository {
           manifest_snapshot = ${jsonb(transaction, payload.manifest)},
           affected_workflows = ${jsonb(transaction, payload.affectedWorkflowIds)},
           updated_at = now()
-        where workspace_id = ${this.workspaceId}
+        where user_id = ${this.userId}
           and id = ${install.id}
       `
       await this.replacePermissions(transaction, install.id, payload.permissions)
@@ -809,7 +809,7 @@ export class PluginRepository {
     const rows = await this.sql<Array<{ public_id: string }>>`
       select distinct w.public_id
       from workflows w
-      where w.workspace_id = ${this.workspaceId}
+      where w.user_id = ${this.userId}
         and w.archived_at is null
         and (
           exists (
@@ -881,7 +881,7 @@ export class PluginRepository {
         pi.installed_at, pi.updated_at, e.name as entry_name
       from plugin_installs pi
       join registry_entries e on e.id = pi.entry_id
-      where pi.workspace_id = ${this.workspaceId}
+      where pi.user_id = ${this.userId}
         and pi.uninstalled_at is null
         ${entryId ? this.sql`and pi.entry_id = ${entryId}` : this.sql``}
       order by pi.updated_at desc
@@ -906,7 +906,7 @@ export class PluginRepository {
         pi.installed_at, pi.updated_at, e.name as entry_name
       from plugin_installs pi
       join registry_entries e on e.id = pi.entry_id
-      where pi.workspace_id = ${this.workspaceId}
+      where pi.user_id = ${this.userId}
         and pi.public_id = ${installId}
         and pi.uninstalled_at is null
       limit 1
@@ -963,7 +963,7 @@ export class PluginRepository {
         pc.verified_at, c.masked_hint
       from plugin_credentials pc
       left join credentials c on c.id = pc.credential_id
-      where pc.workspace_id = ${this.workspaceId}
+      where pc.user_id = ${this.userId}
         and pc.install_id = ${installInternalId}
       order by pc.key
     `
@@ -984,10 +984,10 @@ export class PluginRepository {
     for (const credential of payload.credentials) {
       await transaction`
         insert into plugin_credentials (
-          workspace_id, install_id, key, auth_type
+          user_id, install_id, key, auth_type
         )
         values (
-          ${this.workspaceId}, ${installInternalId}, ${credential.key},
+          ${this.userId}, ${installInternalId}, ${credential.key},
           ${credential.authType === 'oauth' ? 'oauth2' : credential.authType.replace('-', '_')}
         )
         on conflict (install_id, key) do update
@@ -1011,16 +1011,16 @@ export class PluginRepository {
   ) {
     await transaction`
       delete from plugin_permissions
-      where workspace_id = ${this.workspaceId}
+      where user_id = ${this.userId}
         and install_id = ${installInternalId}
     `
     for (const permission of permissions) {
       await transaction`
         insert into plugin_permissions (
-          workspace_id, install_id, permission, value
+          user_id, install_id, permission, value
         )
         values (
-          ${this.workspaceId}, ${installInternalId},
+          ${this.userId}, ${installInternalId},
           ${databasePermission(permission.group)},
           ${jsonb(transaction, {
             group: permission.group,
@@ -1051,10 +1051,10 @@ export class PluginRepository {
   ) {
     await transaction`
       insert into plugin_audit_events (
-        workspace_id, install_id, entry_id, action, actor, metadata
+        user_id, install_id, entry_id, action, actor, metadata
       )
       values (
-        ${this.workspaceId}, ${input.installId}, ${input.entryId},
+        ${this.userId}, ${input.installId}, ${input.entryId},
         ${input.action}, ${'workspace-user'}, ${jsonb(transaction, input.metadata)}
       )
     `
@@ -1076,7 +1076,7 @@ export class PluginRepository {
     const [row] = await transaction<Array<{ result: { installId?: string } }>>`
       select result
       from operation_idempotency
-      where workspace_id = ${this.workspaceId}
+      where user_id = ${this.userId}
         and operation = ${operation}
         and idempotency_key = ${idempotencyKey}
       limit 1
@@ -1100,13 +1100,13 @@ export class PluginRepository {
   ) {
     await transaction`
       insert into operation_idempotency (
-        workspace_id, operation, idempotency_key, result
+        user_id, operation, idempotency_key, result
       )
       values (
-        ${this.workspaceId}, ${operation}, ${idempotencyKey},
+        ${this.userId}, ${operation}, ${idempotencyKey},
         ${jsonb(transaction, result)}
       )
-      on conflict (workspace_id, operation, idempotency_key) do nothing
+      on conflict (user_id, operation, idempotency_key) do nothing
     `
   }
 
@@ -1235,7 +1235,7 @@ export class PluginRepository {
     }>>`
       select permission, value
       from plugin_permissions
-      where workspace_id = ${this.workspaceId}
+      where user_id = ${this.userId}
         and install_id = ${row.id}
       order by permission
     `

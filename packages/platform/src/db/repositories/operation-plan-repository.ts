@@ -21,7 +21,7 @@ interface OperationPlanRow {
  * 创建一次性的操作计划。
  *
  * @param sql 当前数据库连接。
- * @param workspaceId 当前 workspace 内部 ID。
+ * @param userId 当前 workspace 内部 ID。
  * @param kind 计划类型。
  * @param payload 已校验的计划内容。
  * @param ttlMs 有效期，默认五分钟。
@@ -29,7 +29,7 @@ interface OperationPlanRow {
  */
 export async function createOperationPlan(
   sql: DatabaseClient,
-  workspaceId: string,
+  userId: string,
   kind: OperationPlanKind,
   payload: Record<string, unknown>,
   ttlMs = 5 * 60 * 1000,
@@ -38,10 +38,10 @@ export async function createOperationPlan(
   const expiresAt = new Date(Date.now() + ttlMs)
   await sql`
     insert into operation_plans (
-      public_id, workspace_id, kind, payload, expires_at
+      public_id, user_id, kind, payload, expires_at
     )
     values (
-      ${planId}, ${workspaceId}, ${kind}, ${jsonb(sql, payload)}, ${expiresAt.toISOString()}
+      ${planId}, ${userId}, ${kind}, ${jsonb(sql, payload)}, ${expiresAt.toISOString()}
     )
   `
   return {
@@ -56,21 +56,21 @@ export async function createOperationPlan(
  * 同一 planId 只能成功消费一次；过期、跨 workspace 或类型不匹配均返回稳定错误。
  *
  * @param transaction 当前数据库事务。
- * @param workspaceId 当前 workspace 内部 ID。
+ * @param userId 当前 workspace 内部 ID。
  * @param kind 期望计划类型。
  * @param planId 客户端提交的计划 ID。
  * @returns 计划 payload。
  */
 export async function consumeOperationPlan(
   transaction: Transaction,
-  workspaceId: string,
+  userId: string,
   kind: OperationPlanKind,
   planId: string,
 ) {
   const [plan] = await transaction<OperationPlanRow[]>`
     select public_id, kind, payload, expires_at, consumed_at
     from operation_plans
-    where workspace_id = ${workspaceId}
+    where user_id = ${userId}
       and public_id = ${planId}
     for update
   `
@@ -100,7 +100,7 @@ export async function consumeOperationPlan(
     set consumed_at = now()
     where id = (
       select id from operation_plans
-      where workspace_id = ${workspaceId} and public_id = ${planId}
+      where user_id = ${userId} and public_id = ${planId}
     )
   `
   return plan.payload

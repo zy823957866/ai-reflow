@@ -37,7 +37,7 @@ test('agent row mapping preserves revision and snapshot config', async () => {
   const dto = module.toAgentDto({
     id: '018f0000-0000-7000-8000-000000000001',
     public_id: 'agent_support',
-    workspace_id: '018f0000-0000-7000-8000-000000000002',
+    user_id: '018f0000-0000-7000-8000-000000000002',
     name: '售后助手',
     description: '处理退款问题',
     config: {
@@ -66,7 +66,7 @@ test('agent message mapping exposes completed text and citations', async () => {
   const dto = module.toAgentMessageDto({
     id: '018f0000-0000-7000-8000-000000000003',
     public_id: 'msg_01',
-    workspace_id: '018f0000-0000-7000-8000-000000000002',
+    user_id: '018f0000-0000-7000-8000-000000000002',
     conversation_id: '018f0000-0000-7000-8000-000000000004',
     invocation_id: null,
     seq: 2,
@@ -152,7 +152,7 @@ test('sendMessage replays the first invocation for the same idempotency key', as
           {
             id: '018f0000-0000-7000-8000-000000000011',
             public_id: 'msg_user',
-            workspace_id: '018f0000-0000-7000-8000-000000000001',
+            user_id: '018f0000-0000-7000-8000-000000000001',
             conversation_id: '018f0000-0000-7000-8000-000000000004',
             invocation_id: '018f0000-0000-7000-8000-000000000012',
             seq: 1,
@@ -168,7 +168,7 @@ test('sendMessage replays the first invocation for the same idempotency key', as
           {
             id: '018f0000-0000-7000-8000-000000000013',
             public_id: 'msg_assistant',
-            workspace_id: '018f0000-0000-7000-8000-000000000001',
+            user_id: '018f0000-0000-7000-8000-000000000001',
             conversation_id: '018f0000-0000-7000-8000-000000000004',
             invocation_id: '018f0000-0000-7000-8000-000000000012',
             seq: 2,
@@ -219,7 +219,7 @@ test('concurrent same-key send replays after acquiring the conversation lock', a
   const conversationRow = {
     id: '018f0000-0000-7000-8000-000000000004',
     public_id: 'conv_1',
-    workspace_id: '018f0000-0000-7000-8000-000000000001',
+    user_id: '018f0000-0000-7000-8000-000000000001',
     agent_id: '018f0000-0000-7000-8000-000000000002',
     agent_revision: 1,
     agent_snapshot: {
@@ -244,7 +244,7 @@ test('concurrent same-key send replays after acquiring the conversation lock', a
     {
       id: '018f0000-0000-7000-8000-000000000011',
       public_id: 'msg_user',
-      workspace_id: conversationRow.workspace_id,
+      user_id: conversationRow.user_id,
       conversation_id: conversationRow.id,
       invocation_id: '018f0000-0000-7000-8000-000000000012',
       seq: 1,
@@ -260,7 +260,7 @@ test('concurrent same-key send replays after acquiring the conversation lock', a
     {
       id: '018f0000-0000-7000-8000-000000000013',
       public_id: 'msg_assistant',
-      workspace_id: conversationRow.workspace_id,
+      user_id: conversationRow.user_id,
       conversation_id: conversationRow.id,
       invocation_id: '018f0000-0000-7000-8000-000000000012',
       seq: 2,

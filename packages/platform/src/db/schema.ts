@@ -8,6 +8,7 @@ import {
   jsonb,
   pgTable,
   primaryKey,
+  smallint,
   text,
   timestamp,
   unique,
@@ -20,20 +21,23 @@ const vector768 = customType<{ data: number[]; driverData: string }>({
   },
 })
 
-export const workspaces = pgTable('workspaces', {
+export const users = pgTable('users', {
   id: uuid('id').defaultRandom().primaryKey(),
-  slug: text('slug').notNull(),
-  name: text('name').notNull(),
+  username: text('username').notNull(),
+  userNo: text('user_no').notNull(),
+  password: text('password').notNull(),
+  role: text('role').notNull(),
+  status: smallint('status').notNull(),
   settings: jsonb('settings').notNull().default({}),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   deletedAt: timestamp('deleted_at', { withTimezone: true }),
-}, (table) => [unique('uq_workspaces_slug').on(table.slug)])
+})
 
 export const workflows = pgTable('workflows', {
   id: uuid('id').defaultRandom().primaryKey(),
   publicId: text('public_id').notNull(),
-  workspaceId: uuid('workspace_id').notNull(),
+  userId: uuid('user_id').notNull(),
   name: text('name').notNull(),
   slug: text('slug').notNull(),
   description: text('description').notNull().default(''),
@@ -48,15 +52,15 @@ export const workflows = pgTable('workflows', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
-  unique('uq_workflows_workspace_public').on(table.workspaceId, table.publicId),
-  unique('uq_workflows_workspace_slug').on(table.workspaceId, table.slug),
-  index('ix_workflows_workspace_updated').on(table.workspaceId, table.updatedAt),
+  unique('uq_workflows_workspace_public').on(table.userId, table.publicId),
+  unique('uq_workflows_workspace_slug').on(table.userId, table.slug),
+  index('ix_workflows_workspace_updated').on(table.userId, table.updatedAt),
 ])
 
 export const workflowVersions = pgTable('workflow_versions', {
   id: uuid('id').defaultRandom().primaryKey(),
   publicId: text('public_id').notNull(),
-  workspaceId: uuid('workspace_id').notNull(),
+  userId: uuid('user_id').notNull(),
   workflowId: uuid('workflow_id').notNull(),
   version: integer('version').notNull(),
   definition: jsonb('definition').notNull(),
@@ -67,14 +71,14 @@ export const workflowVersions = pgTable('workflow_versions', {
   createdBy: text('created_by').notNull().default('Demo'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
-  unique('uq_workflow_versions_workspace_public').on(table.workspaceId, table.publicId),
+  unique('uq_workflow_versions_workspace_public').on(table.userId, table.publicId),
   unique('uq_workflow_versions_workflow_version').on(table.workflowId, table.version),
 ])
 
 export const runs = pgTable('runs', {
   id: uuid('id').defaultRandom().primaryKey(),
   publicId: text('public_id').notNull(),
-  workspaceId: uuid('workspace_id').notNull(),
+  userId: uuid('user_id').notNull(),
   workflowId: uuid('workflow_id').notNull(),
   workflowVersionId: uuid('workflow_version_id'),
   definitionSnapshot: jsonb('definition_snapshot').notNull(),
@@ -96,13 +100,13 @@ export const runs = pgTable('runs', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
-  unique('uq_runs_workspace_public').on(table.workspaceId, table.publicId),
-  index('ix_runs_workspace_workflow_created').on(table.workspaceId, table.workflowId, table.createdAt),
+  unique('uq_runs_workspace_public').on(table.userId, table.publicId),
+  index('ix_runs_workspace_workflow_created').on(table.userId, table.workflowId, table.createdAt),
 ])
 
 export const nodeRuns = pgTable('node_runs', {
   id: uuid('id').defaultRandom().primaryKey(),
-  workspaceId: uuid('workspace_id').notNull(),
+  userId: uuid('user_id').notNull(),
   runId: uuid('run_id').notNull(),
   nodeId: text('node_id').notNull(),
   nodeType: text('node_type').notNull(),
@@ -122,12 +126,12 @@ export const nodeRuns = pgTable('node_runs', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
   unique('uq_node_runs_run_node_attempt').on(table.runId, table.nodeId, table.attempt),
-  index('ix_node_runs_workspace_run').on(table.workspaceId, table.runId),
+  index('ix_node_runs_workspace_run').on(table.userId, table.runId),
 ])
 
 export const runEvents = pgTable('run_events', {
   id: bigserial('id', { mode: 'number' }).primaryKey(),
-  workspaceId: uuid('workspace_id').notNull(),
+  userId: uuid('user_id').notNull(),
   runId: uuid('run_id').notNull(),
   seq: integer('seq').notNull(),
   type: text('type').notNull(),
@@ -143,7 +147,7 @@ export const runEvents = pgTable('run_events', {
 
 export const artifacts = pgTable('artifacts', {
   id: uuid('id').defaultRandom().primaryKey(),
-  workspaceId: uuid('workspace_id').notNull(),
+  userId: uuid('user_id').notNull(),
   runId: uuid('run_id'),
   nodeRunId: uuid('node_run_id'),
   storageKey: text('storage_key').notNull(),
@@ -159,7 +163,7 @@ export const artifacts = pgTable('artifacts', {
 export const knowledgeBases = pgTable('knowledge_bases', {
   id: uuid('id').defaultRandom().primaryKey(),
   publicId: text('public_id').notNull(),
-  workspaceId: uuid('workspace_id').notNull(),
+  userId: uuid('user_id').notNull(),
   name: text('name').notNull(),
   description: text('description').notNull().default(''),
   embeddingProvider: text('embedding_provider').notNull(),
@@ -170,13 +174,13 @@ export const knowledgeBases = pgTable('knowledge_bases', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
-  unique('uq_knowledge_bases_workspace_public').on(table.workspaceId, table.publicId),
+  unique('uq_knowledge_bases_workspace_public').on(table.userId, table.publicId),
 ])
 
 export const documents = pgTable('documents', {
   id: uuid('id').defaultRandom().primaryKey(),
   publicId: text('public_id').notNull(),
-  workspaceId: uuid('workspace_id').notNull(),
+  userId: uuid('user_id').notNull(),
   kbId: uuid('kb_id').notNull(),
   name: text('name').notNull(),
   mime: text('mime').notNull(),
@@ -194,7 +198,7 @@ export const documents = pgTable('documents', {
 
 export const documentChunks = pgTable('document_chunks', {
   id: uuid('id').defaultRandom().primaryKey(),
-  workspaceId: uuid('workspace_id').notNull(),
+  userId: uuid('user_id').notNull(),
   documentId: uuid('document_id').notNull(),
   chunkIndex: integer('chunk_index').notNull(),
   content: text('content').notNull(),
@@ -212,7 +216,7 @@ export const documentChunks = pgTable('document_chunks', {
 export const modelConnections = pgTable('model_connections', {
   id: uuid('id').defaultRandom().primaryKey(),
   publicId: text('public_id').notNull(),
-  workspaceId: uuid('workspace_id').notNull(),
+  userId: uuid('user_id').notNull(),
   name: text('name').notNull(),
   provider: text('provider').notNull(),
   baseUrl: text('base_url'),
@@ -232,7 +236,7 @@ export const modelConnections = pgTable('model_connections', {
 export const agents = pgTable('agents', {
   id: uuid('id').defaultRandom().primaryKey(),
   publicId: text('public_id').notNull(),
-  workspaceId: uuid('workspace_id').notNull(),
+  userId: uuid('user_id').notNull(),
   name: text('name').notNull(),
   description: text('description').notNull().default(''),
   config: jsonb('config').notNull(),
@@ -241,14 +245,14 @@ export const agents = pgTable('agents', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
-  unique('uq_agents_workspace_public').on(table.workspaceId, table.publicId),
-  unique('uq_agents_workspace_name').on(table.workspaceId, table.name),
+  unique('uq_agents_workspace_public').on(table.userId, table.publicId),
+  unique('uq_agents_workspace_name').on(table.userId, table.name),
 ])
 
 export const agentConversations = pgTable('agent_conversations', {
   id: uuid('id').defaultRandom().primaryKey(),
   publicId: text('public_id').notNull(),
-  workspaceId: uuid('workspace_id').notNull(),
+  userId: uuid('user_id').notNull(),
   agentId: uuid('agent_id').notNull(),
   agentRevision: integer('agent_revision').notNull(),
   agentSnapshot: jsonb('agent_snapshot').notNull(),
@@ -260,14 +264,14 @@ export const agentConversations = pgTable('agent_conversations', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
-  unique('uq_agent_conversations_workspace_public').on(table.workspaceId, table.publicId),
-  unique('uq_agent_conversations_workspace_thread').on(table.workspaceId, table.threadId),
+  unique('uq_agent_conversations_workspace_public').on(table.userId, table.publicId),
+  unique('uq_agent_conversations_workspace_thread').on(table.userId, table.threadId),
 ])
 
 export const agentMessages = pgTable('agent_messages', {
   id: uuid('id').defaultRandom().primaryKey(),
   publicId: text('public_id').notNull(),
-  workspaceId: uuid('workspace_id').notNull(),
+  userId: uuid('user_id').notNull(),
   conversationId: uuid('conversation_id').notNull(),
   invocationId: uuid('invocation_id'),
   seq: integer('seq').notNull(),
@@ -280,14 +284,14 @@ export const agentMessages = pgTable('agent_messages', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
-  unique('uq_agent_messages_workspace_public').on(table.workspaceId, table.publicId),
+  unique('uq_agent_messages_workspace_public').on(table.userId, table.publicId),
   unique('uq_agent_messages_conversation_seq').on(table.conversationId, table.seq),
 ])
 
 export const agentInvocations = pgTable('agent_invocations', {
   id: uuid('id').defaultRandom().primaryKey(),
   publicId: text('public_id').notNull(),
-  workspaceId: uuid('workspace_id').notNull(),
+  userId: uuid('user_id').notNull(),
   agentId: uuid('agent_id'),
   conversationId: uuid('conversation_id'),
   runId: uuid('run_id'),
@@ -311,12 +315,12 @@ export const agentInvocations = pgTable('agent_invocations', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
-  unique('uq_agent_invocations_workspace_public').on(table.workspaceId, table.publicId),
+  unique('uq_agent_invocations_workspace_public').on(table.userId, table.publicId),
 ])
 
 export const agentInvocationEvents = pgTable('agent_invocation_events', {
   id: bigserial('id', { mode: 'number' }).primaryKey(),
-  workspaceId: uuid('workspace_id').notNull(),
+  userId: uuid('user_id').notNull(),
   invocationId: uuid('invocation_id').notNull(),
   seq: integer('seq').notNull(),
   type: text('type').notNull(),
@@ -328,7 +332,7 @@ export const agentInvocationEvents = pgTable('agent_invocation_events', {
 
 export const agentToolCalls = pgTable('agent_tool_calls', {
   id: uuid('id').defaultRandom().primaryKey(),
-  workspaceId: uuid('workspace_id').notNull(),
+  userId: uuid('user_id').notNull(),
   invocationId: uuid('invocation_id').notNull(),
   callId: text('call_id').notNull(),
   toolName: text('tool_name').notNull(),
@@ -346,7 +350,7 @@ export const agentToolCalls = pgTable('agent_tool_calls', {
 export const knowledgeIngestJobs = pgTable('knowledge_ingest_jobs', {
   id: uuid('id').defaultRandom().primaryKey(),
   publicId: text('public_id').notNull(),
-  workspaceId: uuid('workspace_id').notNull(),
+  userId: uuid('user_id').notNull(),
   documentId: uuid('document_id').notNull(),
   kind: text('kind').notNull().default('ingest'),
   status: text('status').notNull().default('queued'),
@@ -361,13 +365,13 @@ export const knowledgeIngestJobs = pgTable('knowledge_ingest_jobs', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
-  unique('uq_knowledge_ingest_jobs_workspace_public').on(table.workspaceId, table.publicId),
+  unique('uq_knowledge_ingest_jobs_workspace_public').on(table.userId, table.publicId),
 ])
 
 export const mcpConnections = pgTable('mcp_connections', {
   id: uuid('id').defaultRandom().primaryKey(),
   publicId: text('public_id').notNull(),
-  workspaceId: uuid('workspace_id').notNull(),
+  userId: uuid('user_id').notNull(),
   scopeType: text('scope_type').notNull().default('workspace'),
   scopeId: uuid('scope_id'),
   name: text('name').notNull(),
@@ -419,7 +423,7 @@ export const templateCatalog = pgTable('template_catalog', {
 })
 
 export const schema = {
-  workspaces,
+  users,
   workflows,
   workflowVersions,
   runs,

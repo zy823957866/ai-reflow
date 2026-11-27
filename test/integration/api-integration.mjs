@@ -485,7 +485,7 @@ async function testPostgresCheckpointResume() {
   }
   const invocation = {
     invocationId: `agi_checkpoint_${runStamp}`,
-    workspaceId: process.env.DEFAULT_WORKSPACE_ID,
+    userId: process.env.DEFAULT_USER_ID,
     kind: 'chat',
     threadId: `conversation:checkpoint_${runStamp}`,
     definition,
@@ -539,12 +539,12 @@ function checkpointChunk(content) {
  * @param {import('@ai-reflow/platform').DatabaseClient} sql PostgreSQL 客户端。
  */
 async function testRuntimeFencing(sql) {
-  const workspaceId = process.env.DEFAULT_WORKSPACE_ID
-  assert.ok(workspaceId, '缺少 DEFAULT_WORKSPACE_ID。')
+  const userId = process.env.DEFAULT_USER_ID
+  assert.ok(userId, '缺少 DEFAULT_USER_ID。')
   const [agent] = await sql`
     select id
     from agents
-    where workspace_id = ${workspaceId} and status = 'active'
+    where user_id = ${userId} and status = 'active'
     order by created_at
     limit 1
   `
@@ -553,12 +553,12 @@ async function testRuntimeFencing(sql) {
   const invocationPublicId = `agi_fence_${runStamp}`
   const [invocation] = await sql`
     insert into agent_invocations (
-      public_id, workspace_id, agent_id, kind, status,
+      public_id, user_id, agent_id, kind, status,
       definition_snapshot, request, thread_id, attempts,
       worker_id, lease_expires_at
     )
     values (
-      ${invocationPublicId}, ${workspaceId}, ${agent.id}, ${'external'},
+      ${invocationPublicId}, ${userId}, ${agent.id}, ${'external'},
       ${'running'},
       ${jsonb(sql, {
         instructions: 'fencing test',
@@ -576,12 +576,12 @@ async function testRuntimeFencing(sql) {
   const cancelledInvocationPublicId = `agi_cancel_fence_${runStamp}`
   const [cancelledInvocation] = await sql`
     insert into agent_invocations (
-      public_id, workspace_id, agent_id, kind, status,
+      public_id, user_id, agent_id, kind, status,
       definition_snapshot, request, thread_id, attempts,
       worker_id, lease_expires_at, cancel_requested_at, created_at
     )
     values (
-      ${cancelledInvocationPublicId}, ${workspaceId}, ${agent.id},
+      ${cancelledInvocationPublicId}, ${userId}, ${agent.id},
       ${'external'}, ${'running'},
       ${jsonb(sql, {
         instructions: 'cancel fence test',
@@ -602,12 +602,12 @@ async function testRuntimeFencing(sql) {
   const documentPublicId = `doc_fence_${runStamp}`
   const [knowledgeBase] = await sql`
     insert into knowledge_bases (
-      public_id, workspace_id, name, description,
+      public_id, user_id, name, description,
       embedding_provider, embedding_model, embedding_dimension,
       status, metadata
     )
     values (
-      ${knowledgeBasePublicId}, ${workspaceId}, ${'租约测试知识库'},
+      ${knowledgeBasePublicId}, ${userId}, ${'租约测试知识库'},
       ${'仅用于运行中任务保护验证。'}, ${'ollama'},
       ${'nomic-embed-text'}, ${768}, ${'ready'}, ${jsonb(sql, {})}
     )
@@ -615,11 +615,11 @@ async function testRuntimeFencing(sql) {
   `
   const [document] = await sql`
     insert into documents (
-      public_id, workspace_id, kb_id, name, mime, extension,
+      public_id, user_id, kb_id, name, mime, extension,
       size_bytes, sha256, storage_key, status
     )
     values (
-      ${documentPublicId}, ${workspaceId}, ${knowledgeBase.id},
+      ${documentPublicId}, ${userId}, ${knowledgeBase.id},
       ${'fencing.txt'}, ${'text/plain'}, ${'txt'}, ${8},
       ${`fence-${runStamp}`}, ${`fence/${runStamp}.txt`}, ${'ready'}
     )
@@ -627,11 +627,11 @@ async function testRuntimeFencing(sql) {
   `
   await sql`
     insert into knowledge_ingest_jobs (
-      public_id, workspace_id, document_id, kind, status, stage,
+      public_id, user_id, document_id, kind, status, stage,
       attempt, max_attempts, worker_id, lease_expires_at
     )
     values (
-      ${`kij_fence_${runStamp}`}, ${workspaceId}, ${document.id},
+      ${`kij_fence_${runStamp}`}, ${userId}, ${document.id},
       ${'reindex'}, ${'running'}, ${'parse'}, ${1}, ${3},
       ${'worker_fence'}, now() + interval '1 hour'
     )
@@ -639,11 +639,11 @@ async function testRuntimeFencing(sql) {
   const conversationPublicId = `conv_fence_${runStamp}`
   const [conversation] = await sql`
     insert into agent_conversations (
-      public_id, workspace_id, agent_id, agent_revision,
+      public_id, user_id, agent_id, agent_revision,
       agent_snapshot, thread_id, title, status
     )
     values (
-      ${conversationPublicId}, ${workspaceId}, ${agent.id}, ${1},
+      ${conversationPublicId}, ${userId}, ${agent.id}, ${1},
       ${jsonb(sql, {
         instructions: 'fencing test',
         modelConnectionId: 'mc_fence',
@@ -660,11 +660,11 @@ async function testRuntimeFencing(sql) {
   const assistantMessagePublicId = `msg_fence_${runStamp}`
   await sql`
     insert into agent_messages (
-      public_id, workspace_id, conversation_id, invocation_id, seq,
+      public_id, user_id, conversation_id, invocation_id, seq,
       role, content, status, citations, usage
     )
     values (
-      ${assistantMessagePublicId}, ${workspaceId}, ${conversation.id},
+      ${assistantMessagePublicId}, ${userId}, ${conversation.id},
       ${invocation.id}, ${2}, ${'assistant'},
       ${jsonb(sql, { text: '' })}, ${'pending'},
       ${jsonb(sql, [])}, ${jsonb(sql, {})}
@@ -674,11 +674,11 @@ async function testRuntimeFencing(sql) {
     `msg_cancel_fence_${runStamp}`
   await sql`
     insert into agent_messages (
-      public_id, workspace_id, conversation_id, invocation_id, seq,
+      public_id, user_id, conversation_id, invocation_id, seq,
       role, content, status, citations, usage
     )
     values (
-      ${cancelledAssistantMessagePublicId}, ${workspaceId},
+      ${cancelledAssistantMessagePublicId}, ${userId},
       ${conversation.id}, ${cancelledInvocation.id}, ${3}, ${'assistant'},
       ${jsonb(sql, { text: '等待取消' })}, ${'streaming'},
       ${jsonb(sql, [])}, ${jsonb(sql, {})}
@@ -691,12 +691,12 @@ async function testRuntimeFencing(sql) {
       set worker_id = ${'worker_new'}, attempts = ${2}
       where id = ${invocation.id}
     `
-    const repository = new AgentInvocationRepository(sql, workspaceId)
+    const repository = new AgentInvocationRepository(sql, userId)
     assert.equal(
       await repository.heartbeat(invocation.id, 'worker_old', 1),
       true,
     )
-    const conversations = new AgentConversationRepository(sql, workspaceId)
+    const conversations = new AgentConversationRepository(sql, userId)
     assert.equal(
       await conversations.updateAssistantDraft(
         assistantMessagePublicId,
@@ -745,7 +745,7 @@ async function testRuntimeFencing(sql) {
         error?.code === 'INVOCATION_CLAIM_LOST',
     )
 
-    const knowledge = new KnowledgeRepository(sql, workspaceId)
+    const knowledge = new KnowledgeRepository(sql, userId)
     await assert.rejects(
       knowledge.reindexDocument(documentPublicId),
       (error) => error?.code === 'KNOWLEDGE_INGEST_BUSY',

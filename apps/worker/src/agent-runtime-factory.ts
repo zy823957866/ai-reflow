@@ -99,7 +99,7 @@ export function shouldUseInvocationToolHistory(
 
 export interface AgentRuntimeFactoryInput {
   sql: DatabaseClient
-  workspaceId: string
+  userId: string
   services: NodeRuntimeServices
   checkpointer?: Checkpointer
   env?: NodeJS.ProcessEnv
@@ -115,7 +115,7 @@ export function createAgentRuntimeFactory(
 ) {
   const invocations = new AgentInvocationRepository(
     input.sql,
-    input.workspaceId,
+    input.userId,
   )
   const chat = createAgentChatProvider({
     env: input.env,
@@ -128,7 +128,7 @@ export function createAgentRuntimeFactory(
       }>>`
         select provider, default_model, base_url, enabled
         from model_connections
-        where workspace_id = ${input.workspaceId}
+        where user_id = ${input.userId}
           and public_id = ${connectionId}
         limit 1
       `
