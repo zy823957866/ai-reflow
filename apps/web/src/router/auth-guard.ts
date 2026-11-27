@@ -33,10 +33,6 @@ export async function resolveAuthNavigation(input: {
   settled: boolean
   loadMe: () => Promise<AuthUser | null>
 }) {
-  if (isPublicRoute(input.path)) {
-    return input.user ? { path: '/' } : true
-  }
-
   let user = input.user
   if (!user && !input.settled) {
     try {
@@ -45,6 +41,11 @@ export async function resolveAuthNavigation(input: {
       user = null
     }
   }
+
+  if (isPublicRoute(input.path)) {
+    return user ? { path: '/' } : true
+  }
+
   if (!user) {
     return {
       path: '/login',

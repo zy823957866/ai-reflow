@@ -113,6 +113,23 @@ test('administrators enter admin routes and login redirects home', async () => {
   )
 })
 
+test('login restores an existing session before showing the form', async () => {
+  let loads = 0
+  const target = await resolveAuthNavigation({
+    path: '/login',
+    fullPath: '/login',
+    user: null,
+    settled: false,
+    async loadMe() {
+      loads += 1
+      return admin
+    },
+  })
+
+  assert.equal(loads, 1)
+  assert.deepEqual(target, { path: '/' })
+})
+
 test('api requests include the session cookie', async () => {
   const originalFetch = globalThis.fetch
   let captured: RequestInit | undefined
