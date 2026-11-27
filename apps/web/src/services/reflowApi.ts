@@ -16,6 +16,45 @@ import type {
   WorkflowVersion,
 } from '@/shared/types'
 
+export type AuthRole = 'admin' | 'member'
+
+export interface AuthUser {
+  id: string
+  username: string
+  userNo: string
+  role: AuthRole
+  status: 0 | 1
+  createdAt: string
+  updatedAt: string
+}
+
+/**
+ * 读取当前登录用户。
+ *
+ * @returns 当前用户。
+ */
+export function getCurrentUser() {
+  return apiGet<AuthUser>('/api/auth/me')
+}
+
+/**
+ * 使用用户名和密码登录。
+ *
+ * @param username 用户名。
+ * @param password 密码。
+ * @returns 登录用户。
+ */
+export function loginUser(username: string, password: string) {
+  return apiPost<AuthUser>('/api/auth/login', { username, password })
+}
+
+/**
+ * 清除当前登录态。
+ */
+export function logoutUser() {
+  return apiPost<{ ok: true }>('/api/auth/logout')
+}
+
 export interface ApiIssue {
   /** 错误码，用于程序化识别问题类别 */
   code: string

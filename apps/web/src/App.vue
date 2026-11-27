@@ -1,5 +1,5 @@
 <template>
-  <RouterView v-if="route.meta.layout === 'editor'" />
+  <RouterView v-if="route.meta.layout === 'editor' || route.meta.layout === 'auth'" />
   <AppLayout v-else />
 </template>
 

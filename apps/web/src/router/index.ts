@@ -11,10 +11,14 @@ import McpPage from '@/pages/McpPage.vue'
 import ModelsPage from '@/pages/ModelsPage.vue'
 import TemplatesPage from '@/pages/TemplatesPage.vue'
 import PluginsPage from '@/pages/PluginsPage.vue'
+import LoginPage from '@/pages/LoginPage.vue'
+import { useAuthStore } from '@/stores'
+import { resolveAuthNavigation } from './auth-guard'
 
 export const router = createRouter({
   history: createWebHistory(),
   routes: [
+    { path: '/login', name: 'login', component: LoginPage, meta: { title: '登录', layout: 'auth', public: true } },
     { path: '/', name: 'home', component: HomePage, meta: { title: '工作流', layout: 'standard' } },
     { path: '/workflows/:id', name: 'workflow-editor', component: EditorPage, meta: { title: '工作流编辑器', layout: 'editor' } },
     { path: '/workflows/:id/versions', name: 'workflow-versions', component: VersionsPage, meta: { title: '版本历史', layout: 'standard' } },
@@ -30,4 +34,16 @@ export const router = createRouter({
     { path: '/plugins', name: 'plugins', component: PluginsPage, meta: { title: '插件市场', layout: 'standard' } },
   ],
   scrollBehavior: () => ({ top: 0 }),
+})
+
+router.beforeEach(async (to) => {
+  const auth = useAuthStore()
+  const navigation = await resolveAuthNavigation({
+    path: to.path,
+    fullPath: to.fullPath,
+    user: auth.user,
+    settled: auth.initialized,
+    loadMe: () => auth.loadMe(),
+  })
+  return navigation
 })

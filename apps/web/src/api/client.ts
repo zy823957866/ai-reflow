@@ -15,6 +15,19 @@ interface ErrorEnvelope {
   error?: Partial<ApiErrorBody>
 }
 
+const unauthorizedListeners = new Set<() => void>()
+
+/**
+ * 订阅登录态失效事件。
+ *
+ * @param listener 收到 401 时调用的回调。
+ * @returns 取消订阅函数。
+ */
+export function onUnauthorized(listener: () => void) {
+  unauthorizedListeners.add(listener)
+  return () => unauthorizedListeners.delete(listener)
+}
+
 /**
  * 统一 API 异常，保留 HTTP 状态、稳定错误码和字段级问题。
  */
@@ -81,6 +94,9 @@ async function throwResponseError(response: Response): Promise<never> {
   } catch {
     body = undefined
   }
+  if (response.status === 401) {
+    unauthorizedListeners.forEach((listener) => listener())
+  }
   throw new ApiError({
     status: response.status,
     code: body?.error?.code ?? `HTTP_${response.status}`,
@@ -101,6 +117,7 @@ async function throwResponseError(response: Response): Promise<never> {
 export async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   const response = await fetch(path, {
     ...init,
+    credentials: 'include',
     headers: {
       Accept: 'application/json',
       ...(init.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
@@ -133,6 +150,7 @@ export function apiGet<T>(path: string, query?: Query) {
  */
 export async function apiGetBlob(path: string) {
   const response = await fetch(path, {
+    credentials: 'include',
     headers: { Accept: '*/*' },
   })
   if (!response.ok) return throwResponseError(response)
@@ -238,6 +256,7 @@ export function subscribeRunEvents(input: {
     try {
       const query = input.afterSeq ? `?after=${input.afterSeq}` : ''
       const response = await fetch(`/api/runs/${input.runId}/events${query}`, {
+        credentials: 'include',
         headers: {
           Accept: 'text/event-stream',
           ...(input.afterSeq ? { 'Last-Event-ID': String(input.afterSeq) } : {}),
