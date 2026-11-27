@@ -47,7 +47,10 @@ const environmentSchema = z.object({
   API_PORT: z.coerce.number().int().positive().default(8787),
   DEFAULT_USER_ID: z.string().uuid(),
   ENCRYPTION_KEY: z.string().min(16),
-  SESSION_SECRET: z.string().min(16).optional(),
+  SESSION_SECRET: z.preprocess(
+    (value) => (value === '' ? undefined : value),
+    z.string().min(16).optional(),
+  ),
   WEB_ORIGIN: z.string().default('http://127.0.0.1:5173'),
   QUEUE_MODE: z.enum(['database', 'redis']).default('database'),
   WORKER_POLL_INTERVAL_MS: z.coerce.number().int().min(50).default(350),
