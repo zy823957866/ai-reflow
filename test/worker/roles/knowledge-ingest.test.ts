@@ -118,6 +118,44 @@ test('ingest creates an embedding provider from each claimed job config', async 
   }])
 })
 
+test('ingest forwards the configured chunk limit to persistence', async () => {
+  const stages: string[] = []
+  const limits: Array<number | undefined> = []
+  const chunkStore = makeChunkStore([], [])
+  const process = createKnowledgeIngestProcessor({
+    storage: {
+      async get() {
+        return Buffer.from('退款政策：签收后七天内可申请。')
+      },
+    },
+    chunks: {
+      ...chunkStore,
+      async replaceDocumentChunks(
+        _documentId,
+        chunks,
+        _embeddingModel,
+        maxChunks,
+      ) {
+        limits.push(maxChunks)
+        return chunks.length
+      },
+    },
+    embeddings: embeddingsProvider(),
+    maxChunks: 1,
+  })
+
+  await executeClaimedIngest({
+    job: makeClaimedIngestJob('parse'),
+    jobs: makeJobs(stages),
+    workerId: 'worker_1',
+    signal: new AbortController().signal,
+    heartbeatIntervalMs: 60_000,
+    process,
+  })
+
+  assert.deepEqual(limits, [1])
+})
+
 function makeJobs(
   stages: string[],
   onComplete?: (metadata: Record<string, unknown>) => void,

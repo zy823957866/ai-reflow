@@ -106,11 +106,44 @@ test('chunk persistence rejects batches over the document limit', async () => {
         metadata: { chunkIndex: index },
       })),
       'nomic-embed-text',
+      5000,
     ),
     (error: unknown) =>
       error instanceof Error &&
       'code' in error &&
       error.code === 'KNOWLEDGE_CHUNK_LIMIT_EXCEEDED',
+  )
+})
+
+test('chunk persistence enforces the caller-provided document limit', async () => {
+  const repository = new KnowledgeRepository(
+    createSearchSql([]) as never,
+    '018f0000-0000-7000-8000-000000000001',
+    {
+      async put() {},
+      async get() {
+        return Buffer.from('')
+      },
+      async delete() {},
+    },
+  )
+
+  await assert.rejects(
+    repository.replaceDocumentChunks(
+      'doc_1',
+      Array.from({ length: 3 }, (_, index) => ({
+        content: `chunk ${index}`,
+        tokenCount: 2,
+        metadata: { chunkIndex: index },
+      })),
+      'nomic-embed-text',
+      2,
+    ),
+    (error: unknown) =>
+      error instanceof Error &&
+      'code' in error &&
+      error.code === 'KNOWLEDGE_CHUNK_LIMIT_EXCEEDED' &&
+      error.message.includes('上限 2'),
   )
 })
 

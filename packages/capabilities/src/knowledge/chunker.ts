@@ -10,6 +10,8 @@ export interface KnowledgeChunk {
   metadata: Record<string, unknown>
 }
 
+export const DEFAULT_KNOWLEDGE_MAX_CHUNKS_PER_DOCUMENT = 5000
+
 export interface ChunkOptions {
   chunkSize?: number
   overlap?: number
@@ -39,7 +41,10 @@ export function chunkParsedDocument(
   const chunkSize = Math.max(40, options.chunkSize ?? 800)
   const overlap = Math.max(0, Math.min(options.overlap ?? 120, chunkSize - 1))
   const separator = normalizeSeparator(options.separator)
-  const maxChunks = Math.max(1, options.maxChunks ?? 5000)
+  const maxChunks = Math.max(
+    1,
+    options.maxChunks ?? DEFAULT_KNOWLEDGE_MAX_CHUNKS_PER_DOCUMENT,
+  )
   const blocks = document.blocks.length
     ? document.blocks
     : document.text
@@ -53,6 +58,7 @@ export function chunkParsedDocument(
   let current = ''
   let currentMetadata: Record<string, unknown> = {}
   let previousChunk = ''
+  let lastPage: number | undefined
 
   const push = () => {
     const content = current.trim()
@@ -73,7 +79,21 @@ export function chunkParsedDocument(
 
   for (const block of blocks) {
     const metadata = blockMetadata(block, document.format)
-    if (block.atomic || block.kind === 'code' || block.kind === 'page') {
+    const page =
+      typeof metadata.page === 'number' ? metadata.page : undefined
+    const pageChanged =
+      page !== undefined && lastPage !== undefined && page !== lastPage
+    if (current && pageChanged) push()
+    const blockOverlap = pageChanged ? 0 : overlap
+    lastPage = page ?? lastPage
+    if (
+      current &&
+      block.kind === 'heading' &&
+      currentMetadata.kind !== 'heading'
+    ) {
+      push()
+    }
+    if (block.atomic || block.kind === 'code') {
       push()
       current = block.text
       currentMetadata = metadata
@@ -83,13 +103,13 @@ export function chunkParsedDocument(
     const segments = splitBlock(block.text, chunkSize, separator)
     for (const segment of segments) {
       const prefix =
-        !current && previousChunk && overlap > 0
-          ? tail(previousChunk, overlap)
+        !current && previousChunk && blockOverlap > 0
+          ? tail(previousChunk, blockOverlap)
           : ''
       const candidate = [current, segment].filter(Boolean).join('\n\n')
       if (current && candidate.length > chunkSize) {
         push()
-        current = [tail(previousChunk, overlap), segment]
+        current = [tail(previousChunk, blockOverlap), segment]
           .filter(Boolean)
           .join('\n\n')
         currentMetadata = metadata
@@ -137,7 +157,8 @@ function splitBlock(text: string, size: number, separator: string) {
       continue
     }
     const sentences = paragraph
-      .split(/(?<=[。！？.!?])\s+/)
+      .split(/(?<=[。！？!?；;])\s*/)
+      .map((item) => item.trim())
       .filter(Boolean)
     let current = ''
     for (const sentence of sentences.length ? sentences : [paragraph]) {

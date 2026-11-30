@@ -13,7 +13,9 @@ import * as XLSX from 'xlsx'
 import {
   KnowledgeIngestError,
   parseKnowledgeDocument,
+  splitPdfPageIntoBlocks,
 } from '../../../packages/capabilities/src/knowledge/parser'
+import { chunkParsedDocument } from '../../../packages/capabilities/src/knowledge/chunker'
 
 test('plain text decode failures expose a stable parse error', async () => {
   await assert.rejects(
@@ -119,11 +121,68 @@ test('pdf pages preserve page metadata', async () => {
 
   assert.equal(parsed.format, 'pdf')
   assert.deepEqual(
-    parsed.blocks
-      .filter((block) => block.kind === 'page')
-      .map((block) => block.metadata?.page),
+    parsed.blocks.map((block) => block.metadata?.page),
     [1, 2],
   )
+})
+
+test('pdf handbook text splits at chapter and article headings', () => {
+  const blocks = splitPdfPageIntoBlocks([
+    '员工手册',
+    '第一章 总则',
+    '第一条 为规范公司管理，制定本手册。',
+    '第二条 本手册适用于全体员工。',
+    '第二章 考勤',
+    '一、工作时间',
+    '公司实行标准工时制。',
+    '员工应按时打卡。',
+  ].join('\n'), 3)
+
+  assert.deepEqual(
+    blocks.map((block) => block.text),
+    [
+      '员工手册',
+      '第一章 总则',
+      '第一条 为规范公司管理，制定本手册。',
+      '第二条 本手册适用于全体员工。',
+      '第二章 考勤',
+      '一、工作时间\n公司实行标准工时制。\n员工应按时打卡。',
+    ],
+  )
+  assert.deepEqual(blocks[2].metadata?.headingPath, ['第一章 总则'])
+  assert.deepEqual(blocks[5].metadata?.headingPath, ['第二章 考勤'])
+  assert.ok(blocks.every((block) => block.metadata?.page === 3))
+})
+
+test('long pdf pages are split instead of kept as one atomic block', async () => {
+  const pdf = await PDFDocument.create()
+  const font = await pdf.embedFont(StandardFonts.Helvetica)
+  const page = pdf.addPage()
+  const lines = Array.from(
+    { length: 18 },
+    (_, index) =>
+      `Clause ${index + 1}: employees must follow the company policy.`,
+  )
+  lines.forEach((line, index) => {
+    page.drawText(line, {
+      x: 40,
+      y: 760 - index * 36,
+      font,
+    })
+  })
+
+  const parsed = await parseKnowledgeDocument({
+    filename: 'handbook.pdf',
+    bytes: Buffer.from(await pdf.save()),
+  })
+
+  const chunks = chunkParsedDocument(parsed, {
+    chunkSize: 220,
+    overlap: 20,
+  })
+
+  assert.ok(chunks.length > 1)
+  assert.ok(chunks.every((chunk) => chunk.metadata.page === 1))
 })
 
 test('pdf without extracted text reports scanned or empty input', async () => {

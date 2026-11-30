@@ -45,6 +45,10 @@ test('pdf page metadata survives chunking', async () => {
     chunks.map((chunk) => chunk.metadata.page),
     [1, 2],
   )
+  assert.doesNotMatch(
+    chunks.find((chunk) => chunk.metadata.page === 2)?.content ?? '',
+    /return window/,
+  )
 })
 
 test('csv row ranges survive chunking', async () => {

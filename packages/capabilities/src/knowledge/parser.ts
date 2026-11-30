@@ -433,18 +433,10 @@ async function parsePdf(bytes: Uint8Array): Promise<ParsedKnowledgeDocument> {
     for (let pageNumber = 1; pageNumber <= document.numPages; pageNumber += 1) {
       const page = await document.getPage(pageNumber)
       const content = await page.getTextContent()
-      const text = content.items
-        .map((item) =>
-          'str' in item && typeof item.str === 'string' ? item.str : '',
-        )
-        .join(' ')
-      const normalized = cleanInlineText(text)
-      if (!normalized) continue
-      blocks.push({
-        text: normalized,
-        kind: 'page',
-        metadata: { page: pageNumber },
-      })
+      const normalized = pdfPageText(content.items)
+      if (normalized) {
+        blocks.push(...splitPdfPageIntoBlocks(normalized, pageNumber))
+      }
       page.cleanup()
     }
     return {
@@ -464,6 +456,131 @@ async function parsePdf(bytes: Uint8Array): Promise<ParsedKnowledgeDocument> {
   } finally {
     await document?.destroy()
   }
+}
+
+/**
+ * 把 PDF 单页文本按章、节、条和编号标题切分为结构块。
+ * PDF 没有稳定的段落标签，标题行是最可靠的结构边界。
+ */
+export function splitPdfPageIntoBlocks(
+  text: string,
+  page: number,
+): ParsedKnowledgeBlock[] {
+  const lines = text
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map((line) =>
+      line
+        .replace(/\u00a0/g, ' ')
+        .replace(/[ \t\f\v]+/g, ' ')
+        .trim(),
+    )
+  const blocks: ParsedKnowledgeBlock[] = []
+  const headingPath: string[] = []
+  let buffer: string[] = []
+  let startsWithHeading = false
+
+  const flush = () => {
+    const content = buffer.join('\n').trim()
+    if (!content) return
+    blocks.push({
+      text: content,
+      kind: startsWithHeading ? 'heading' : 'paragraph',
+      metadata: {
+        page,
+        ...(headingPath.length ? { headingPath: [...headingPath] } : {}),
+      },
+    })
+    buffer = []
+    startsWithHeading = false
+  }
+
+  for (const line of lines) {
+    if (!line) {
+      flush()
+      continue
+    }
+    if (isPdfChapterHeading(line)) {
+      flush()
+      headingPath.splice(0, headingPath.length, line)
+      buffer = [line]
+      startsWithHeading = true
+      continue
+    }
+    if (isPdfSectionHeading(line)) {
+      flush()
+      headingPath.splice(1, headingPath.length, line)
+      buffer = [line]
+      startsWithHeading = true
+      continue
+    }
+    if (isPdfArticleHeading(line) || isPdfNumberedHeading(line)) {
+      flush()
+      buffer = [line]
+      startsWithHeading = true
+      continue
+    }
+    buffer.push(line)
+  }
+  flush()
+  return blocks
+}
+
+function pdfPageText(
+  items: ReadonlyArray<unknown>,
+) {
+  let text = ''
+  for (const item of items) {
+    if (!item || typeof item !== 'object') continue
+    const textItem = item as { str?: unknown; hasEOL?: unknown }
+    if (typeof textItem.str !== 'string') continue
+    if (needsPdfItemSpace(text, textItem.str)) text += ' '
+    text += textItem.str
+    if (textItem.hasEOL === true) text += '\n'
+  }
+  return text
+    .replace(/\u00a0/g, ' ')
+    .replace(/[ \t\f\v]+/g, ' ')
+    .replace(/ *\n */g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+}
+
+function needsPdfItemSpace(previous: string, next: string) {
+  if (!previous || !next) return false
+  if (/\s$/.test(previous) || /^\s/.test(next)) return false
+  const previousChar = previous.at(-1) ?? ''
+  const nextChar = next[0] ?? ''
+  return !(isCjkCharacter(previousChar) && isCjkCharacter(nextChar))
+}
+
+function isCjkCharacter(value: string) {
+  return /[\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uff00-\uffef]/.test(
+    value,
+  )
+}
+
+function isPdfChapterHeading(line: string) {
+  return /^第\s*[一二三四五六七八九十百千零〇两\d]+\s*[章编]/.test(line)
+}
+
+function isPdfSectionHeading(line: string) {
+  return /^第\s*[一二三四五六七八九十百千零〇两\d]+\s*节/.test(line)
+}
+
+function isPdfArticleHeading(line: string) {
+  return /^第\s*[一二三四五六七八九十百千零〇两\d]+\s*条/.test(line)
+}
+
+function isPdfNumberedHeading(line: string) {
+  return (
+    /^[一二三四五六七八九十]+[、.．]/.test(line) ||
+    /^[（(][一二三四五六七八九十\d]+[）)]/.test(line) ||
+    /^\d+[、．]/.test(line) ||
+    /^\d+\.\s+/.test(line) ||
+    /^\d+(?:\.\d+)+\s+/.test(line) ||
+    /^(?:附则|附录|附件)\s*[A-Za-z一二三四五六七八九十\d]*/.test(line)
+  )
 }
 
 function tabularBlocks(

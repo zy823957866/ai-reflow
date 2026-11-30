@@ -811,17 +811,20 @@ export class KnowledgeRepository {
    * @param documentId 外部文档 ID。
    * @param chunks 已分块内容。
    * @param embeddingModel 知识库固定模型。
+   * @param maxChunks 单文档切片上限。
    * @returns 写入的切片数量。
    */
   async replaceDocumentChunks(
     documentId: string,
     chunks: KnowledgeChunkInput[],
     embeddingModel: string,
+    maxChunks: number,
   ) {
-    if (chunks.length > 5000) {
+    const limit = Math.max(1, Math.trunc(maxChunks))
+    if (chunks.length > limit) {
       throw new AppError({
         code: 'KNOWLEDGE_CHUNK_LIMIT_EXCEEDED',
-        message: `切片数量 ${chunks.length} 超过单文档上限 5000。`,
+        message: `切片数量 ${chunks.length} 超过单文档上限 ${limit}。`,
         status: 422,
       })
     }

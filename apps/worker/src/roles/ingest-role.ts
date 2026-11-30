@@ -1,4 +1,5 @@
 import {
+  DEFAULT_KNOWLEDGE_MAX_CHUNKS_PER_DOCUMENT,
   KnowledgeIngestError,
   chunkParsedDocument,
   embedTexts,
@@ -39,6 +40,7 @@ export interface IngestChunkStore {
       metadata: Record<string, unknown>
     }>,
     embeddingModel: string,
+    maxChunks: number,
   ): Promise<number>
   pendingDocumentChunks(documentId: string): Promise<Array<{
     chunkIndex: number
@@ -82,6 +84,10 @@ export function createKnowledgeIngestProcessor(
     const chunkSize = job.chunkSize ?? dependencies.chunkSize ?? 800
     const overlapSize = job.overlapSize ?? dependencies.overlap ?? 120
     const separator = job.separator ?? dependencies.separator ?? '\\n\\n'
+    const maxChunks = Math.max(
+      1,
+      dependencies.maxChunks ?? DEFAULT_KNOWLEDGE_MAX_CHUNKS_PER_DOCUMENT,
+    )
 
     if (['parse', 'normalize', 'chunk'].includes(job.stage)) {
       const bytes = await dependencies.storage.get(job.storageKey)
@@ -98,12 +104,13 @@ export function createKnowledgeIngestProcessor(
         chunkSize,
         overlap: overlapSize,
         separator,
-        maxChunks: dependencies.maxChunks,
+        maxChunks,
       })
       chunkCount = await dependencies.chunks.replaceDocumentChunks(
         job.documentPublicId,
         chunks,
         job.embeddingModel,
+        maxChunks,
       )
       await context.setStage('embedding')
     }
