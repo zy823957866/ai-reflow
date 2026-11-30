@@ -308,7 +308,7 @@
         </DialogDescription>
         <div class="mt-[9px] flex flex-col gap-1.5 rounded-[7px] border border-line bg-surface-2 p-2.5">
           <div class="flex items-center justify-between text-[12px] text-subtle"><span>HTTP</span><Button variant="link" size="xs" class="text-[12px]" @click="copyText('http-endpoint')">复制</Button></div>
-          <code id="http-endpoint" class="break-words font-mono text-[12px]">POST http://127.0.0.1:8787/api/workflows/{{ workflowId }}/runs</code>
+          <code id="http-endpoint" class="break-words font-mono text-[12px]">POST {{ httpEndpoint }}</code>
           <small class="text-[12px] text-subtle">body.workflowVersionId = {{ versionId }}</small>
         </div>
         <div class="mt-[9px] flex flex-col gap-1.5 rounded-[7px] border border-[#292d39] bg-[var(--code-bg)] p-2.5 text-[#d8dbe5]">
@@ -363,6 +363,10 @@ import {
 import PageHeaderActions from '@/components/PageHeaderActions.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import ExecutionTabs from '@/workflow/shared/ExecutionTabs.vue'
+import {
+  buildWorkflowRunsEndpoint,
+  resolveRuntimeApiOrigin,
+} from '@/utils/publicEndpoint'
 import { subscribeRunEvents } from '@/api/client'
 import {
   cancelRun as cancelRunRequest,
@@ -389,6 +393,9 @@ import type {
 const route = useRoute()
 const router = useRouter()
 const workflowId = computed(() => String(route.params.id))
+const httpEndpoint = computed(() =>
+  buildWorkflowRunsEndpoint(resolveRuntimeApiOrigin(), workflowId.value),
+)
 const versionId = computed(() => {
   const value = route.query.versionId
   return typeof value === 'string' ? value : ''

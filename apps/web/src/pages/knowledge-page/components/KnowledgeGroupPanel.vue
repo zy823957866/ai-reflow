@@ -110,7 +110,7 @@ import { BookOpen, LoaderCircle, Pencil, Plus, Search, SlidersHorizontal, Trash2
 import { notifyError } from '@/shared/toast'
 import { useKnowledgeBases } from '../composables/useKnowledgeBases'
 import type { KnowledgeBaseItem } from '../types'
-import { apiErrorText } from '../utils/errors'
+import { apiErrorText } from '../../../utils/errors'
 import KnowledgeBaseDialog from './KnowledgeBaseDialog.vue'
 import KnowledgeChunkSettingsDialog from './KnowledgeChunkSettingsDialog.vue'
 

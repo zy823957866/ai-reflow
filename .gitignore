@@ -5,3 +5,6 @@ dist/
 .artifacts/
 coverage/
 *.log
+apps/web/vite/
+output/
+.trae-html-share-packages/

@@ -230,6 +230,10 @@ export async function runAgentRole(input: {
   workerId: string
   concurrency: number
   pollIntervalMs: number
+  maxPollIntervalMs?: number
+  jitterRatio?: number
+  heartbeatIntervalMs?: number
+  draftFlushIntervalMs?: number
   signal: AbortSignal
 }) {
   console.log(
@@ -238,6 +242,8 @@ export async function runAgentRole(input: {
   await runRolePool({
     concurrency: input.concurrency,
     pollIntervalMs: input.pollIntervalMs,
+    maxPollIntervalMs: input.maxPollIntervalMs,
+    jitterRatio: input.jitterRatio,
     signal: input.signal,
     async claim() {
       return input.invocations.claimNext(input.workerId)
@@ -252,6 +258,8 @@ export async function runAgentRole(input: {
         conversations: execution.conversations,
         workerId: input.workerId,
         signal: input.signal,
+        heartbeatIntervalMs: input.heartbeatIntervalMs,
+        draftFlushIntervalMs: input.draftFlushIntervalMs,
       })
     },
     onError(error, phase) {

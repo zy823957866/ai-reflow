@@ -247,6 +247,9 @@ export async function runIngestRole(input: {
   workerId: string
   concurrency: number
   pollIntervalMs: number
+  maxPollIntervalMs?: number
+  jitterRatio?: number
+  heartbeatIntervalMs?: number
   signal: AbortSignal
 }) {
   console.log(
@@ -255,6 +258,8 @@ export async function runIngestRole(input: {
   await runRolePool({
     concurrency: input.concurrency,
     pollIntervalMs: input.pollIntervalMs,
+    maxPollIntervalMs: input.maxPollIntervalMs,
+    jitterRatio: input.jitterRatio,
     signal: input.signal,
     async claim() {
       return input.jobs.claimNext(input.workerId)
@@ -267,6 +272,7 @@ export async function runIngestRole(input: {
         workerId: input.workerId,
         signal: input.signal,
         process: execution.process,
+        heartbeatIntervalMs: input.heartbeatIntervalMs,
       })
     },
     onError(error, phase) {

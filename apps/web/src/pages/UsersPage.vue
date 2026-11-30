@@ -1,43 +1,25 @@
 <template>
   <PageHeaderActions>
-    <Button @click="openCreate">
+    <div class="control-shell flex h-[34px] w-[200px] items-center gap-2 rounded-[7px] bg-surface px-2.5 text-subtle max-lg:w-[170px] max-sm:w-[140px] max-[380px]:w-[112px]">
+      <Search :size="14" class="shrink-0" />
+      <Input
+        v-model="searchQuery"
+        data-testid="users-search"
+        class="h-full min-w-0 flex-1 border-0 bg-transparent p-0 text-[12px] shadow-none"
+        placeholder="搜索用户姓名或工号"
+        aria-label="搜索用户"
+      />
+    </div>
+    <Button class="h-[34px] shrink-0 max-sm:w-[34px] max-sm:px-0" @click="openCreate">
       <Plus :size="14" />
-      新增用户
+      <span class="max-sm:hidden">添加用户</span>
     </Button>
   </PageHeaderActions>
 
-  <main class="px-7 pb-16 pt-[26px] max-md:px-4">
-    <section class="mb-[18px] flex items-end justify-between gap-[22px] max-md:flex-col max-md:items-start">
-      <div>
-        <h1 class="m-0 text-[27px] font-[730]">用户管理</h1>
-        <p class="mb-0 mt-[7px] text-[12px] leading-[1.55] text-subtle">
-          管理成员账号与登录状态，每个用户拥有独立的工作流和知识库。
-        </p>
-      </div>
-      <div class="flex items-center gap-2 text-[12px] text-subtle">
-        <RefreshCw :size="13" :class="loading ? 'animate-spin' : ''" />
-        {{ loading ? '正在同步' : '账号数据来自服务端' }}
-      </div>
-    </section>
-
-    <section class="surface mb-3 grid grid-cols-1 gap-px overflow-hidden bg-line sm:grid-cols-3">
-      <div class="flex min-h-[78px] flex-col justify-center gap-[7px] bg-surface px-4 py-[13px]">
-        <span class="text-[12px] text-subtle">全部账号</span>
-        <strong class="text-[19px] tabular-nums">{{ users.length }}</strong>
-      </div>
-      <div class="flex min-h-[78px] flex-col justify-center gap-[7px] bg-surface px-4 py-[13px]">
-        <span class="text-[12px] text-subtle">已启用</span>
-        <strong class="text-[19px] tabular-nums text-success">{{ enabledCount }}</strong>
-      </div>
-      <div class="flex min-h-[78px] flex-col justify-center gap-[7px] bg-surface px-4 py-[13px]">
-        <span class="text-[12px] text-subtle">已停用</span>
-        <strong class="text-[19px] tabular-nums" :class="disabledCount ? 'text-danger' : ''">{{ disabledCount }}</strong>
-      </div>
-    </section>
-
+  <main class="flex h-[calc(100vh-62px)] min-h-0 flex-col overflow-hidden bg-[#f8f8fb] px-7 py-4 max-md:px-4 max-md:py-3">
     <div
       v-if="actionError"
-      class="mb-3 flex items-start gap-2 rounded-[7px] border border-[#efbfc1] bg-danger-soft px-3 py-2.5 text-[12px] leading-[1.5] text-danger"
+      class="mb-3 flex shrink-0 items-start gap-2 rounded-[7px] border border-[#efbfc1] bg-danger-soft px-3 py-2.5 text-[12px] leading-[1.5] text-danger"
     >
       <CircleAlert :size="14" class="mt-0.5 shrink-0" />
       <span class="min-w-0 flex-1">{{ actionError }}</span>
@@ -46,38 +28,44 @@
       </Button>
     </div>
 
-    <section class="surface overflow-hidden">
-      <div class="flex min-h-[48px] items-center justify-between gap-3 border-b border-line px-4">
-        <div class="flex min-w-0 items-center gap-2">
-          <strong class="text-[12px]">成员账号</strong>
-          <span class="text-[12px] text-subtle">{{ users.length }} 人</span>
-        </div>
-        <Button variant="link" size="xs" class="gap-[5px] text-[12px]" :disabled="loading" @click="loadUsers">
-          <RefreshCw :size="12" :class="loading ? 'animate-spin' : ''" />
-          刷新
-        </Button>
-      </div>
-
-      <div class="overflow-x-auto">
-        <table class="w-full min-w-[760px] border-collapse text-left">
-          <thead>
-            <tr class="border-b border-line bg-surface-2 text-[12px] text-subtle">
-              <th class="px-4 py-3 font-550">用户名</th>
-              <th class="px-4 py-3 font-550">工号</th>
-              <th class="px-4 py-3 font-550">角色</th>
-              <th class="px-4 py-3 font-550">状态</th>
-              <th class="px-4 py-3 font-550">创建时间</th>
+    <section class="surface flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div class="min-h-0 flex-1 overflow-auto">
+        <table class="data-table min-w-[860px]">
+          <thead class="sticky top-0 z-10">
+            <tr>
+              <th class="w-[32%]">用户姓名</th>
+              <th class="w-[18%]">工号</th>
+              <th>角色</th>
+              <th>状态</th>
+              <th>创建时间</th>
             </tr>
           </thead>
           <tbody>
+            <tr v-if="loading">
+              <td colspan="5" class="h-[150px] text-center text-subtle">
+                <RefreshCw :size="15" class="mr-1 inline animate-spin" />
+                正在同步账号
+              </td>
+            </tr>
+            <tr v-else-if="!filteredUsers.length">
+              <td colspan="5" class="h-[150px]">
+                <div class="flex flex-col items-center justify-center gap-2 text-center">
+                  <SearchX :size="22" class="text-subtle" />
+                  <strong class="text-[12px] text-ink">没有匹配的用户</strong>
+                  <span class="text-[12px] text-subtle">
+                    {{ users.length ? '调整搜索关键词后重试。' : '点击右上角添加第一个成员账号。' }}
+                  </span>
+                  <Button v-if="searchQuery" variant="link" class="text-[12px]" @click="searchQuery = ''">清除搜索</Button>
+                </div>
+              </td>
+            </tr>
             <tr
-              v-for="user in users"
+              v-for="user in filteredUsers"
               :key="user.id"
-              class="border-b border-line/70 last:border-b-0 hover:bg-[#fafbfd]"
             >
-              <td class="px-4 py-3">
-                <div class="flex min-w-0 items-center gap-2.5">
-                  <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] bg-primary-soft text-[12px] font-650 text-primary">
+              <td>
+                <div class="flex min-w-0 items-center gap-3">
+                  <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary-soft text-[12px] font-650 text-primary">
                     {{ user.username.slice(0, 1).toUpperCase() }}
                   </span>
                   <div class="min-w-0">
@@ -86,10 +74,10 @@
                   </div>
                 </div>
               </td>
-              <td class="px-4 py-3">
+              <td>
                 <span class="font-mono text-[12px] text-muted">{{ user.userNo }}</span>
               </td>
-              <td class="px-4 py-3">
+              <td>
                 <span
                   class="inline-flex h-6 items-center rounded-[5px] px-2 text-[11px] font-600"
                   :class="user.role === 'admin' ? 'bg-primary-soft text-primary' : 'bg-surface-3 text-muted'"
@@ -97,7 +85,7 @@
                   {{ userRoleLabel(user.role) }}
                 </span>
               </td>
-              <td class="px-4 py-3">
+              <td>
                 <div class="flex items-center gap-2.5">
                   <Switch
                     :model-value="user.status === 1"
@@ -111,18 +99,22 @@
                   </span>
                 </div>
               </td>
-              <td class="px-4 py-3">
+              <td>
                 <span class="text-[12px] text-muted">{{ formatUserDate(user.createdAt) }}</span>
               </td>
             </tr>
           </tbody>
         </table>
       </div>
-
-      <div v-if="!loading && !users.length" class="flex flex-col items-center justify-center gap-2 px-4 py-14 text-center">
-        <UsersRound :size="24" class="text-subtle" />
-        <strong class="text-[13px]">还没有用户</strong>
-        <span class="text-[12px] text-subtle">点击右上角新增第一个成员账号。</span>
+      <div class="flex min-h-[52px] shrink-0 items-center justify-between gap-3 border-t border-line px-4 text-[12px] text-subtle">
+        <span>
+          共 {{ filteredUsers.length }} 条记录
+          <template v-if="searchQuery">（全部 {{ users.length }} 条）</template>
+        </span>
+        <Button variant="ghost" size="xs" class="gap-1.5 text-[12px] text-subtle" :disabled="loading" @click="loadUsers">
+          <RefreshCw :size="12" :class="loading ? 'animate-spin' : ''" />
+          刷新数据
+        </Button>
       </div>
     </section>
   </main>
@@ -135,7 +127,7 @@
       </DialogDescription>
       <form class="flex flex-col gap-3" @submit.prevent="submitCreate">
         <div class="flex flex-col gap-1.5">
-          <Label for="create-user-username">用户名</Label>
+          <Label for="create-user-username">用户姓名</Label>
           <Input
             id="create-user-username"
             v-model="createForm.username"
@@ -158,25 +150,41 @@
         </div>
         <div class="flex flex-col gap-1.5">
           <Label for="create-user-password">密码</Label>
-          <Input
-            id="create-user-password"
-            v-model="createForm.password"
-            data-testid="create-user-password"
-            type="password"
-            minlength="6"
-            maxlength="16"
-            autocomplete="new-password"
-            :disabled="creating"
-          />
+          <div class="relative">
+            <Input
+              id="create-user-password"
+              v-model="createForm.password"
+              data-testid="create-user-password"
+              :type="createPasswordVisible ? 'text' : 'password'"
+              minlength="6"
+              maxlength="16"
+              autocomplete="new-password"
+              class="pr-10"
+              :disabled="creating"
+            />
+            <button
+              type="button"
+              class="absolute right-2 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-[5px] text-subtle transition-colors hover:bg-[var(--surface-3)] hover:text-ink"
+              :aria-label="createPasswordVisible ? '隐藏密码' : '显示密码'"
+              data-testid="create-password-toggle"
+              @click="createPasswordVisible = !createPasswordVisible"
+            >
+              <EyeOff v-if="createPasswordVisible" :size="15" />
+              <Eye v-else :size="15" />
+            </button>
+          </div>
         </div>
         <div class="flex flex-col gap-1.5">
           <Label for="create-user-role">角色</Label>
-          <Input
-            id="create-user-role"
-            data-testid="create-user-role"
-            model-value="成员"
-            disabled
-          />
+          <Select :model-value="USER_CREATE_DEFAULTS.role" disabled>
+            <SelectTrigger id="create-user-role" data-testid="create-user-role" aria-label="角色">
+              <SelectValue placeholder="选择角色" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="admin">管理员</SelectItem>
+              <SelectItem value="member">成员</SelectItem>
+            </SelectContent>
+          </Select>
         </div>
         <div class="flex items-center justify-between rounded-[6px] border border-line px-3 py-2.5">
           <div>
@@ -217,14 +225,22 @@ import {
   DialogTitle,
   Input,
   Label,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
   Switch,
 } from '@ai-reflow/ui'
 import {
   CircleAlert,
+  Eye,
+  EyeOff,
   LoaderCircle,
   Plus,
   RefreshCw,
-  UsersRound,
+  Search,
+  SearchX,
   X,
 } from 'lucide-vue-next'
 import PageHeaderActions from '@/components/PageHeaderActions.vue'
@@ -239,6 +255,7 @@ import { useAuthStore } from '@/stores'
 import {
   USER_CREATE_DEFAULTS,
   canToggleUser,
+  filterUsers,
   formatUserDate,
   statusForSwitch,
   userRoleLabel,
@@ -248,9 +265,11 @@ const auth = useAuthStore()
 const users = ref<AuthUser[]>([])
 const loading = ref(false)
 const actionError = ref('')
+const searchQuery = ref('')
 const createOpen = ref(false)
 const creating = ref(false)
 const createError = ref('')
+const createPasswordVisible = ref(false)
 const toggling = ref(new Set<string>())
 const createForm = reactive({
   username: '',
@@ -259,8 +278,7 @@ const createForm = reactive({
   status: true,
 })
 
-const enabledCount = computed(() => users.value.filter((user) => user.status === 1).length)
-const disabledCount = computed(() => users.value.length - enabledCount.value)
+const filteredUsers = computed(() => filterUsers(users.value, searchQuery.value))
 
 function isCurrentUser(user: AuthUser) {
   return auth.user?.id === user.id
@@ -290,6 +308,7 @@ function openCreate() {
   createForm.userNo = ''
   createForm.password = USER_CREATE_DEFAULTS.password
   createForm.status = USER_CREATE_DEFAULTS.status === 1
+  createPasswordVisible.value = false
   createOpen.value = true
 }
 

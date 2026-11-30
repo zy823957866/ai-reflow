@@ -7,7 +7,7 @@ import {
 } from '@/services/reflowApi'
 import { notifyError } from '@/shared/toast'
 import type { KnowledgeBaseItem } from '../types'
-import { apiErrorText } from '../utils/errors'
+import { apiErrorText } from '../../../utils/errors'
 
 /** 知识库列表的状态筛选 */
 type KnowledgeBaseStatus = 'all' | 'indexing' | 'ready'

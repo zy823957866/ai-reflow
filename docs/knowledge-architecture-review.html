@@ -81,6 +81,12 @@
       line-height: 1.3;
     }
 
+    section > h3 {
+      margin: 18px 0 8px;
+      font-size: 15px;
+      line-height: 1.35;
+    }
+
     section > p.note {
       margin: 0 0 14px;
       color: var(--subtle);
@@ -326,6 +332,7 @@
     <a href="#web">前端</a>
     <a href="#api">API 层</a>
     <a href="#storage">数据与存储</a>
+    <a href="#database">数据库模型</a>
     <a href="#worker">Worker</a>
     <a href="#capabilities">能力层</a>
     <a href="#retrieval">检索与 Agent</a>
@@ -339,7 +346,7 @@
     <h2>概览</h2>
     <div class="summary-grid">
       <div class="summary"><strong>主链路</strong><span>上传 → 解析 → 分块 → 向量化 → 检索</span></div>
-      <div class="summary"><strong>核心表</strong><span>4 张主表</span></div>
+      <div class="summary"><strong>核心表</strong><span>6 张相关表</span></div>
       <div class="summary"><strong>运行角色</strong><span>workflow / agent / ingest</span></div>
       <div class="summary"><strong>默认 embedding</strong><span>ollama · 768 维</span></div>
     </div>
@@ -391,7 +398,7 @@
         </tr>
         <tr>
           <td>上传批次</td>
-          <td><a href="../apps/web/src/pages/knowledge-page/uploadBatch.ts">apps/web/src/pages/knowledge-page/uploadBatch.ts</a></td>
+          <td><a href="../apps/web/src/pages/knowledge-page/utils/uploadBatch.ts">apps/web/src/pages/knowledge-page/utils/uploadBatch.ts</a></td>
           <td><code>28, 54, 74</code></td>
           <td>关注前端校验、失败收集、与 documentId 的状态同步。</td>
         </tr>
@@ -466,6 +473,172 @@
         DB 不保存文件内容，只保存 <code>storage_key</code>。本地对象存储默认目录可用 <code>OBJECT_STORAGE_PATH</code> 覆盖；实现里做了路径穿越校验，不允许绝对路径、<code>..</code> 或跳出根目录。
       </div>
     </div>
+  </section>
+
+  <section id="database">
+    <h2>数据库模型</h2>
+    <p class="note">
+      以迁移 DDL 为准。Drizzle 的 <code>schema.ts</code> 主要描述列，实际外键、CHECK 和索引在
+      <a href="../packages/platform/src/db/migrations/0004_models_and_knowledge.sql">0004_models_and_knowledge.sql</a> 与
+      <a href="../packages/platform/src/db/migrations/0011_agent_and_knowledge_ingest.sql">0011_agent_and_knowledge_ingest.sql</a> 中。
+    </p>
+
+    <h3>关系总览</h3>
+    <pre>workspaces
+  └── knowledge_bases
+        └── documents
+              ├── document_chunks
+              ├── knowledge_ingest_jobs
+              └── document_previews</pre>
+
+    <table>
+      <thead>
+        <tr>
+          <th>关系</th>
+          <th>外键字段</th>
+          <th>级联</th>
+          <th>说明</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td>workspaces → knowledge_bases</td><td><code>knowledge_bases.workspace_id</code> → <code>workspaces.id</code></td><td>无</td><td>一个 workspace 可拥有多个知识库。</td></tr>
+        <tr><td>knowledge_bases → documents</td><td><code>documents.kb_id</code> → <code>knowledge_bases.id</code></td><td>无</td><td>一个知识库包含多个文档。</td></tr>
+        <tr><td>documents → document_chunks</td><td><code>document_chunks.document_id</code> → <code>documents.id</code></td><td>CASCADE</td><td>删除文档时同步删除切片。</td></tr>
+        <tr><td>documents → knowledge_ingest_jobs</td><td><code>knowledge_ingest_jobs.document_id</code> → <code>documents.id</code></td><td>CASCADE</td><td>删除文档时同步删除入库作业。</td></tr>
+        <tr><td>documents → document_previews</td><td><code>document_previews.document_id</code> → <code>documents.id</code></td><td>CASCADE</td><td>删除文档时同步删除预览记录。</td></tr>
+      </tbody>
+    </table>
+
+    <h3>workspaces</h3>
+    <table>
+      <thead>
+        <tr><th>字段</th><th>类型</th><th>约束 / 默认值</th><th>说明</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>id</code></td><td><code>uuid</code></td><td>PK，默认 <code>uuidv7()</code></td><td>内部主键。</td></tr>
+        <tr><td><code>slug</code></td><td><code>text</code></td><td><code>NOT NULL</code>，全局唯一</td><td>工作区标识。</td></tr>
+        <tr><td><code>name</code></td><td><code>text</code></td><td><code>NOT NULL</code></td><td>工作区名称。</td></tr>
+        <tr><td><code>settings</code></td><td><code>jsonb</code></td><td><code>NOT NULL DEFAULT {}</code></td><td>工作区配置。</td></tr>
+        <tr><td><code>created_at</code></td><td><code>timestamptz</code></td><td><code>NOT NULL DEFAULT now()</code></td><td>创建时间。</td></tr>
+        <tr><td><code>updated_at</code></td><td><code>timestamptz</code></td><td><code>NOT NULL DEFAULT now()</code></td><td>更新时间。</td></tr>
+        <tr><td><code>deleted_at</code></td><td><code>timestamptz</code></td><td>可空</td><td>软删除时间。</td></tr>
+      </tbody>
+    </table>
+
+    <h3>knowledge_bases</h3>
+    <table>
+      <thead>
+        <tr><th>字段</th><th>类型</th><th>约束 / 默认值</th><th>说明</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>id</code></td><td><code>uuid</code></td><td>PK，默认 <code>uuidv7()</code></td><td>内部主键。</td></tr>
+        <tr><td><code>public_id</code></td><td><code>text</code></td><td><code>NOT NULL</code></td><td>对外暴露的知识库 ID。</td></tr>
+        <tr><td><code>workspace_id</code></td><td><code>uuid</code></td><td><code>NOT NULL</code>，FK → <code>workspaces.id</code></td><td>所属工作区。</td></tr>
+        <tr><td><code>name</code></td><td><code>text</code></td><td><code>NOT NULL</code></td><td>知识库名称。</td></tr>
+        <tr><td><code>description</code></td><td><code>text</code></td><td><code>NOT NULL DEFAULT ''</code></td><td>描述。</td></tr>
+        <tr><td><code>embedding_provider</code></td><td><code>text</code></td><td><code>NOT NULL</code></td><td>向量模型提供方。</td></tr>
+        <tr><td><code>embedding_model</code></td><td><code>text</code></td><td><code>NOT NULL</code></td><td>向量模型名称。</td></tr>
+        <tr><td><code>embedding_dimension</code></td><td><code>integer</code></td><td><code>NOT NULL DEFAULT 768</code>，CHECK <code>&gt; 0</code></td><td>向量维度。</td></tr>
+        <tr><td><code>status</code></td><td><code>text</code></td><td><code>NOT NULL DEFAULT 'ready'</code>，CHECK 枚举</td><td><code>ready / indexing / failed</code>。</td></tr>
+        <tr><td><code>metadata</code></td><td><code>jsonb</code></td><td><code>NOT NULL DEFAULT {}</code></td><td>扩展元数据。</td></tr>
+        <tr><td><code>created_at</code></td><td><code>timestamptz</code></td><td><code>NOT NULL DEFAULT now()</code></td><td>创建时间。</td></tr>
+        <tr><td><code>updated_at</code></td><td><code>timestamptz</code></td><td><code>NOT NULL DEFAULT now()</code></td><td>更新时间。</td></tr>
+      </tbody>
+    </table>
+
+    <h3>documents</h3>
+    <table>
+      <thead>
+        <tr><th>字段</th><th>类型</th><th>约束 / 默认值</th><th>说明</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>id</code></td><td><code>uuid</code></td><td>PK，默认 <code>uuidv7()</code></td><td>内部主键。</td></tr>
+        <tr><td><code>public_id</code></td><td><code>text</code></td><td><code>NOT NULL</code></td><td>对外文档 ID。</td></tr>
+        <tr><td><code>workspace_id</code></td><td><code>uuid</code></td><td><code>NOT NULL</code>，FK → <code>workspaces.id</code></td><td>所属工作区。</td></tr>
+        <tr><td><code>kb_id</code></td><td><code>uuid</code></td><td><code>NOT NULL</code>，FK → <code>knowledge_bases.id</code></td><td>所属知识库。</td></tr>
+        <tr><td><code>name</code></td><td><code>text</code></td><td><code>NOT NULL</code></td><td>文件名。</td></tr>
+        <tr><td><code>mime</code></td><td><code>text</code></td><td><code>NOT NULL</code></td><td>MIME 类型。</td></tr>
+        <tr><td><code>extension</code></td><td><code>text</code></td><td><code>NOT NULL</code></td><td>扩展名。</td></tr>
+        <tr><td><code>size_bytes</code></td><td><code>bigint</code></td><td><code>NOT NULL DEFAULT 0</code></td><td>文件大小。</td></tr>
+        <tr><td><code>sha256</code></td><td><code>text</code></td><td><code>NOT NULL</code></td><td>内容指纹。</td></tr>
+        <tr><td><code>storage_key</code></td><td><code>text</code></td><td><code>NOT NULL</code></td><td>对象存储 key。</td></tr>
+        <tr><td><code>status</code></td><td><code>text</code></td><td><code>NOT NULL DEFAULT 'queued'</code>，CHECK 枚举</td><td>文档处理状态。</td></tr>
+        <tr><td><code>preview_status</code></td><td><code>text</code></td><td><code>NOT NULL DEFAULT 'none'</code>，CHECK 枚举</td><td>预览状态。</td></tr>
+        <tr><td><code>stage_error</code></td><td><code>jsonb</code></td><td>可空</td><td>失败阶段错误。</td></tr>
+        <tr><td><code>metadata</code></td><td><code>jsonb</code></td><td><code>NOT NULL DEFAULT {}</code></td><td>扩展元数据。</td></tr>
+        <tr><td><code>created_at</code></td><td><code>timestamptz</code></td><td><code>NOT NULL DEFAULT now()</code></td><td>创建时间。</td></tr>
+        <tr><td><code>updated_at</code></td><td><code>timestamptz</code></td><td><code>NOT NULL DEFAULT now()</code></td><td>更新时间。</td></tr>
+      </tbody>
+    </table>
+
+    <h3>document_chunks</h3>
+    <table>
+      <thead>
+        <tr><th>字段</th><th>类型</th><th>约束 / 默认值</th><th>说明</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>id</code></td><td><code>uuid</code></td><td>PK，默认 <code>uuidv7()</code></td><td>内部主键。</td></tr>
+        <tr><td><code>workspace_id</code></td><td><code>uuid</code></td><td><code>NOT NULL</code>，FK → <code>workspaces.id</code></td><td>所属工作区。</td></tr>
+        <tr><td><code>document_id</code></td><td><code>uuid</code></td><td><code>NOT NULL</code>，FK → <code>documents.id</code>，CASCADE</td><td>所属文档。</td></tr>
+        <tr><td><code>chunk_index</code></td><td><code>integer</code></td><td><code>NOT NULL</code>，CHECK <code>&gt;= 0</code></td><td>切片序号。</td></tr>
+        <tr><td><code>content</code></td><td><code>text</code></td><td><code>NOT NULL</code></td><td>切片文本。</td></tr>
+        <tr><td><code>token_count</code></td><td><code>integer</code></td><td>可空</td><td>Token 数。</td></tr>
+        <tr><td><code>metadata</code></td><td><code>jsonb</code></td><td><code>NOT NULL DEFAULT {}</code></td><td>结构化分块元数据。</td></tr>
+        <tr><td><code>embedding</code></td><td><code>vector(768)</code></td><td>可空</td><td>向量数据。</td></tr>
+        <tr><td><code>embedding_model</code></td><td><code>text</code></td><td><code>NOT NULL</code></td><td>生成向量的模型。</td></tr>
+        <tr><td><code>embedding_status</code></td><td><code>text</code></td><td><code>NOT NULL DEFAULT 'pending'</code>，CHECK 枚举</td><td><code>pending / ready / failed</code>。</td></tr>
+        <tr><td><code>tsv</code></td><td><code>tsvector</code></td><td>可空</td><td>关键词检索列。</td></tr>
+        <tr><td><code>created_at</code></td><td><code>timestamptz</code></td><td><code>NOT NULL DEFAULT now()</code></td><td>创建时间。</td></tr>
+        <tr><td><code>updated_at</code></td><td><code>timestamptz</code></td><td><code>NOT NULL DEFAULT now()</code></td><td>更新时间。</td></tr>
+      </tbody>
+    </table>
+
+    <h3>knowledge_ingest_jobs</h3>
+    <table>
+      <thead>
+        <tr><th>字段</th><th>类型</th><th>约束 / 默认值</th><th>说明</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>id</code></td><td><code>uuid</code></td><td>PK，默认 <code>uuidv7()</code></td><td>内部主键。</td></tr>
+        <tr><td><code>public_id</code></td><td><code>text</code></td><td><code>NOT NULL</code></td><td>对外作业 ID。</td></tr>
+        <tr><td><code>workspace_id</code></td><td><code>uuid</code></td><td><code>NOT NULL</code>，FK → <code>workspaces.id</code></td><td>所属工作区。</td></tr>
+        <tr><td><code>document_id</code></td><td><code>uuid</code></td><td><code>NOT NULL</code>，FK → <code>documents.id</code>，CASCADE</td><td>处理的文档。</td></tr>
+        <tr><td><code>kind</code></td><td><code>text</code></td><td><code>NOT NULL DEFAULT 'ingest'</code>，CHECK 枚举</td><td><code>ingest / retry / reindex</code>。</td></tr>
+        <tr><td><code>status</code></td><td><code>text</code></td><td><code>NOT NULL DEFAULT 'queued'</code>，CHECK 枚举</td><td><code>queued / running / succeeded / failed / cancelled</code>。</td></tr>
+        <tr><td><code>stage</code></td><td><code>text</code></td><td><code>NOT NULL DEFAULT 'parse'</code>，CHECK 枚举</td><td><code>parse / normalize / chunk / embedding / index</code>。</td></tr>
+        <tr><td><code>attempt</code></td><td><code>integer</code></td><td><code>NOT NULL DEFAULT 0</code>，CHECK <code>&gt;= 0</code></td><td>当前尝试次数。</td></tr>
+        <tr><td><code>max_attempts</code></td><td><code>integer</code></td><td><code>NOT NULL DEFAULT 3</code>，CHECK <code>&gt;= 1</code></td><td>最大尝试次数。</td></tr>
+        <tr><td><code>next_retry_at</code></td><td><code>timestamptz</code></td><td>可空</td><td>下次重试时间。</td></tr>
+        <tr><td><code>error_code</code></td><td><code>text</code></td><td>可空</td><td>错误码。</td></tr>
+        <tr><td><code>error_message</code></td><td><code>text</code></td><td>可空</td><td>错误信息。</td></tr>
+        <tr><td><code>worker_id</code></td><td><code>text</code></td><td>可空</td><td>持有该作业的 worker。</td></tr>
+        <tr><td><code>lease_expires_at</code></td><td><code>timestamptz</code></td><td>可空</td><td>作业租约过期时间。</td></tr>
+        <tr><td><code>created_at</code></td><td><code>timestamptz</code></td><td><code>NOT NULL DEFAULT now()</code></td><td>创建时间。</td></tr>
+        <tr><td><code>updated_at</code></td><td><code>timestamptz</code></td><td><code>NOT NULL DEFAULT now()</code></td><td>更新时间。</td></tr>
+      </tbody>
+    </table>
+
+    <h3>document_previews</h3>
+    <table>
+      <thead>
+        <tr><th>字段</th><th>类型</th><th>约束 / 默认值</th><th>说明</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>id</code></td><td><code>uuid</code></td><td>PK，默认 <code>uuidv7()</code></td><td>内部主键。</td></tr>
+        <tr><td><code>workspace_id</code></td><td><code>uuid</code></td><td><code>NOT NULL</code>，FK → <code>workspaces.id</code></td><td>所属工作区。</td></tr>
+        <tr><td><code>document_id</code></td><td><code>uuid</code></td><td><code>NOT NULL</code>，FK → <code>documents.id</code>，CASCADE</td><td>所属文档。</td></tr>
+        <tr><td><code>kind</code></td><td><code>text</code></td><td><code>NOT NULL</code></td><td>预览类型。</td></tr>
+        <tr><td><code>storage_key</code></td><td><code>text</code></td><td><code>NOT NULL</code></td><td>预览文件存储 key。</td></tr>
+        <tr><td><code>converter_version</code></td><td><code>text</code></td><td><code>NOT NULL</code></td><td>预览转换器版本。</td></tr>
+        <tr><td><code>pages</code></td><td><code>jsonb</code></td><td>可空</td><td>分页预览数据。</td></tr>
+        <tr><td><code>sheets</code></td><td><code>jsonb</code></td><td>可空</td><td>表格预览数据。</td></tr>
+        <tr><td><code>status</code></td><td><code>text</code></td><td><code>NOT NULL DEFAULT 'none'</code>，CHECK 枚举</td><td><code>none / converting / ready / failed</code>。</td></tr>
+        <tr><td><code>error_code</code></td><td><code>text</code></td><td>可空</td><td>预览错误码。</td></tr>
+        <tr><td><code>expires_at</code></td><td><code>timestamptz</code></td><td>可空</td><td>过期时间。</td></tr>
+        <tr><td><code>created_at</code></td><td><code>timestamptz</code></td><td><code>NOT NULL DEFAULT now()</code></td><td>创建时间。</td></tr>
+        <tr><td><code>updated_at</code></td><td><code>timestamptz</code></td><td><code>NOT NULL DEFAULT now()</code></td><td>更新时间。</td></tr>
+      </tbody>
+    </table>
   </section>
 
   <section id="worker">
@@ -625,12 +798,14 @@
       <tbody>
         <tr><td><span class="tag web">Web</span></td><td><a href="../apps/web/src/router/index.ts">apps/web/src/router/index.ts</a></td><td>路由入口</td></tr>
         <tr><td><span class="tag web">Web</span></td><td><a href="../apps/web/src/pages/knowledge-page/index.vue">apps/web/src/pages/knowledge-page/index.vue</a></td><td>知识库页面状态机</td></tr>
-        <tr><td><span class="tag web">Web</span></td><td><a href="../apps/web/src/pages/knowledge-page/uploadBatch.ts">apps/web/src/pages/knowledge-page/uploadBatch.ts</a></td><td>上传批次状态</td></tr>
+        <tr><td><span class="tag web">Web</span></td><td><a href="../apps/web/src/pages/knowledge-page/utils/uploadBatch.ts">apps/web/src/pages/knowledge-page/utils/uploadBatch.ts</a></td><td>上传批次状态</td></tr>
         <tr><td><span class="tag web">Web</span></td><td><a href="../apps/web/src/services/reflowApi.ts">apps/web/src/services/reflowApi.ts</a></td><td>API 客户端</td></tr>
         <tr><td><span class="tag api">API</span></td><td><a href="../apps/server/src/main.ts">apps/server/src/main.ts</a></td><td>REST 控制器</td></tr>
         <tr><td><span class="tag api">API</span></td><td><a href="../apps/server/src/agent-api.ts">apps/server/src/agent-api.ts</a></td><td>上传校验与编排</td></tr>
         <tr><td><span class="tag api">API</span></td><td><a href="../apps/server/src/knowledge-search.ts">apps/server/src/knowledge-search.ts</a></td><td>检索响应适配</td></tr>
         <tr><td><span class="tag db">DB</span></td><td><a href="../packages/platform/src/db/schema.ts">packages/platform/src/db/schema.ts</a></td><td>核心表结构</td></tr>
+        <tr><td><span class="tag db">DB</span></td><td><a href="../packages/platform/src/db/migrations/0004_models_and_knowledge.sql">packages/platform/src/db/migrations/0004_models_and_knowledge.sql</a></td><td>知识库初始 DDL</td></tr>
+        <tr><td><span class="tag db">DB</span></td><td><a href="../packages/platform/src/db/migrations/0011_agent_and_knowledge_ingest.sql">packages/platform/src/db/migrations/0011_agent_and_knowledge_ingest.sql</a></td><td>768 维迁移与 ingest 队列</td></tr>
         <tr><td><span class="tag db">DB</span></td><td><a href="../packages/platform/src/db/repositories/knowledge-repository.ts">packages/platform/src/db/repositories/knowledge-repository.ts</a></td><td>知识库 / 文档 / 切片仓库</td></tr>
         <tr><td><span class="tag db">DB</span></td><td><a href="../packages/platform/src/db/repositories/knowledge-ingest-repository.ts">packages/platform/src/db/repositories/knowledge-ingest-repository.ts</a></td><td>入库作业队列</td></tr>
         <tr><td><span class="tag capability">Storage</span></td><td><a href="../packages/platform/src/storage/object-storage.ts">packages/platform/src/storage/object-storage.ts</a></td><td>对象存储适配</td></tr>

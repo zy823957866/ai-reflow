@@ -115,7 +115,7 @@
 <script setup lang="ts">
 import { FileText, LoaderCircle, Trash2, UploadCloud } from 'lucide-vue-next'
 import StatusBadge from '@/components/StatusBadge.vue'
-import { getUploadValidationError } from '../utils/uploadBatch'
+import { formatFileSize, getUploadValidationError } from '@/utils/file'
 import type { KnowledgeBaseItem, UploadItem } from '../types'
 
 interface PendingUploadFile {
@@ -261,9 +261,4 @@ function statusDetail(item: UploadDialogRow) {
   return `${item.sizeLabel} · ${item.error || item.stage}`
 }
 
-/** 把字节数格式化为 KB/MB */
-function formatFileSize(bytes: number) {
-  if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`
-  return `${Math.max(1, Math.round(bytes / 1024))} KB`
-}
 </script>

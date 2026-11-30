@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { KnowledgeDocument, UploadItem } from '../../../apps/web/src/pages/knowledge-page/types'
+import { getUploadValidationError } from '../../../apps/web/src/utils/file'
 import {
-  getUploadValidationError,
   isUploadBatchSettled,
   syncUploadBatchFromDocuments,
 } from '../../../apps/web/src/pages/knowledge-page/utils/uploadBatch'

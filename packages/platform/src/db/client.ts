@@ -11,11 +11,12 @@ export type DatabaseClient = postgres.Sql<Record<string, never>>
  * 与前端永远不直接连接数据库。
  *
  * @param databaseUrl PostgreSQL 连接串。
+ * @param maxConnections 连接池上限。
  * @returns 原始 postgres.js 连接与 Drizzle 查询入口。
  */
-export function createDatabase(databaseUrl: string) {
+export function createDatabase(databaseUrl: string, maxConnections = 12) {
   const sql = postgres(databaseUrl, {
-    max: 12,
+    max: Math.max(1, Math.floor(maxConnections)),
     idle_timeout: 20,
     connect_timeout: 10,
   })

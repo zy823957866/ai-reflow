@@ -52,7 +52,9 @@ cp infra/compose/.env.example infra/compose/.env
 
 - 修改 `POSTGRES_PASSWORD`、`REDIS_PASSWORD`。
 - 将 `ENCRYPTION_KEY` 改为至少 32 位随机字符串。
-- 如果通过局域网访问，将 `WEB_ORIGIN` 改成实际访问地址。
+- 前后端同域部署（默认 web 反代 `/api`）时无需修改 `WEB_ORIGIN`；分域部署时填写实际前端地址，多个来源用英文逗号分隔。
+- 入站 MCP 默认要求 Bearer 或 API Key；只有明确需要匿名访问时才将 `MCP_ALLOW_UNAUTHENTICATED` 设为 `true`。
+- 前后端分域部署时，将 `VITE_API_ORIGIN` 设为 API 的公网地址；同域部署留空。
 - 如需执行模型节点，填写 `AI_REFLOW_MODEL_API_KEY` 或 `OPENAI_API_KEY`。
 
 不要提交 `infra/compose/.env`。
@@ -65,6 +67,20 @@ docker compose --env-file infra/compose/.env \
 ```
 
 首次启动时，`migrate` 会自动建表然后退出，`server` 和 `worker` 随后启动。
+
+worker 的队列轮询和写入节奏可以通过以下变量调整：
+
+- `WORKER_POLL_INTERVAL_MS`：空闲时的初始轮询间隔，默认 `350`。
+- `WORKER_MAX_POLL_INTERVAL_MS`：连续空闲后的最大轮询间隔，默认 `5000`。
+- `WORKER_POLL_JITTER_RATIO`：轮询抖动比例，默认 `0.2`。
+- `WORKER_HEARTBEAT_INTERVAL_MS`：任务租约心跳间隔，默认 `5000`。
+- `WORKER_DRAFT_FLUSH_INTERVAL_MS`：Agent 流式草稿刷新间隔，默认 `300`。
+- `WORKER_DATABASE_POOL_MAX`：worker 的 PostgreSQL 连接池上限，默认 `24`。
+- `WORKER_EXECUTION_CACHE_MAX`：按用户缓存的执行环境条目上限，默认 `256`。
+
+文档解析和向量化属于 CPU 型工作。如果希望和 Agent/工作流隔离，可以运行两个
+worker 服务：一个使用 `WORKER_ROLES=workflow,agent`，另一个使用
+`WORKER_ROLES=ingest`，两者共享同一个 PostgreSQL 和对象存储。
 
 查看状态和日志：
 

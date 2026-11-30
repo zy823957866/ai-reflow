@@ -197,9 +197,9 @@
                   </div>
                 </div>
               </div>
-              <Button variant="ghost" class="min-h-[37px] w-full justify-start gap-[5px] rounded-none border-t border-line bg-[var(--surface-2)] px-3 text-[12px] font-normal text-muted" @click="copyText('http://127.0.0.1:8787/mcp')">
+              <Button variant="ghost" class="min-h-[37px] w-full justify-start gap-[5px] rounded-none border-t border-line bg-[var(--surface-2)] px-3 text-[12px] font-normal text-muted" @click="copyText(mcpEndpoint)">
                 <Server :size="12" />
-                <span class="flex-1 font-mono">POST /mcp · 127.0.0.1:8787</span>
+                <span class="flex-1 font-mono">POST /mcp · {{ mcpHost }}</span>
                 <Copy :size="12" />
               </Button>
             </section>
@@ -367,10 +367,10 @@
       <DialogContent class="w-[min(470px,calc(100vw-28px))]">
         <DialogTitle class="m-0 text-[17px] font-700">MCP 网关设置</DialogTitle>
         <DialogDescription class="mb-[13px] mt-1.5 text-[12px] leading-[1.6] text-subtle">
-          本地开发默认监听回环地址。向非回环地址暴露时必须启用访问凭证。
+          默认要求 Bearer 或 API Key；仅本地开发可显式开启匿名访问。
         </DialogDescription>
         <div class="grid grid-cols-2 gap-px overflow-hidden rounded-[6px] border border-line bg-line">
-          <div class="flex min-h-[42px] flex-col gap-0.5 bg-[var(--surface-2)] px-2.5 py-2 text-[12px]"><span class="text-subtle">监听地址</span><strong class="font-mono text-muted">127.0.0.1:8787</strong></div>
+          <div class="flex min-h-[42px] flex-col gap-0.5 bg-[var(--surface-2)] px-2.5 py-2 text-[12px]"><span class="text-subtle">MCP 地址</span><strong class="font-mono text-muted">{{ mcpHost }}</strong></div>
           <div class="flex min-h-[42px] flex-col gap-0.5 bg-[var(--surface-2)] px-2.5 py-2 text-[12px]"><span class="text-subtle">协议</span><strong class="text-muted">Streamable HTTP</strong></div>
           <div class="flex min-h-[42px] flex-col gap-0.5 bg-[var(--surface-2)] px-2.5 py-2 text-[12px]"><span class="text-subtle">stdio</span><strong class="text-muted">仅自托管 worker</strong></div>
           <div class="flex min-h-[42px] flex-col gap-0.5 bg-[var(--surface-2)] px-2.5 py-2 text-[12px]"><span class="text-subtle">远端内网访问</span><strong class="text-danger">默认拒绝</strong></div>
@@ -425,6 +425,11 @@ import {
 } from '@ai-reflow/ui'
 import PageHeaderActions from '@/components/PageHeaderActions.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
+import {
+  buildMcpEndpoint,
+  endpointHost,
+  resolveRuntimeApiOrigin,
+} from '@/utils/publicEndpoint'
 import {
   callMcpTool,
   createMcpServer,
@@ -487,6 +492,8 @@ interface WorkflowToolRow {
 }
 
 const router = useRouter()
+const mcpEndpoint = buildMcpEndpoint(resolveRuntimeApiOrigin())
+const mcpHost = endpointHost(mcpEndpoint)
 const serverList = ref<McpServerItem[]>([])
 const allServerTools = ref<Record<string, McpToolItem[]>>({})
 const selectedServerId = ref('')
@@ -574,7 +581,7 @@ const clientJson = computed(() => {
   const config = {
     mcpServers: {
       'ai-reflow': {
-        url: 'http://127.0.0.1:8787/mcp',
+        url: mcpEndpoint,
         headers: {
           Authorization: 'Bearer ${AI_REFLOW_MCP_TOKEN}',
         },
@@ -598,7 +605,7 @@ const clientJson = computed(() => {
       {
         mcpServers: {
           'ai-reflow': {
-            url: 'http://127.0.0.1:8787/mcp',
+            url: mcpEndpoint,
             transport: 'streamable-http',
             env: { AI_REFLOW_MCP_TOKEN: '${env:AI_REFLOW_MCP_TOKEN}' },
           },

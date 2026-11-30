@@ -9,12 +9,12 @@ import {
   uploadKnowledgeDocument,
 } from '@/services/reflowApi'
 import { notifyError, notifyInfo, notifySuccess } from '@/shared/toast'
+import { formatFileSize, getUploadValidationError } from '@/utils/file'
 import type { KnowledgeDocument, UploadItem } from '../types'
-import { apiErrorText } from '../utils/errors'
+import { apiErrorText } from '../../../utils/errors'
 import { ingestErrorStageLabel, isActiveIngestStatus } from '../utils/status'
 import {
   applyIngestDocument,
-  getUploadValidationError,
   isUploadBatchSettled,
   syncUploadBatchFromDocuments,
 } from '../utils/uploadBatch'
@@ -455,13 +455,3 @@ export function useKnowledgeDocuments() {
   }
 }
 
-/**
- * 将字节数格式化为 KB/MB 展示文本。
- *
- * @param bytes 文件字节数。
- * @returns 大小展示文本。
- */
-function formatFileSize(bytes: number) {
-  if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`
-  return `${Math.max(1, Math.round(bytes / 1024))} KB`
-}

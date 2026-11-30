@@ -452,7 +452,7 @@ export class McpExposureRepository {
    *
    * @param authorization 可选 Authorization 请求头。
    * @param apiKey 可选 X-API-Key 请求头。
-   * @param allowUnauthenticated 是否允许回环开发环境下的无认证工具。
+   * @param allowUnauthenticated 是否显式允许无认证工具。
    * @returns 已认证暴露列表。
    */
   async authenticate(

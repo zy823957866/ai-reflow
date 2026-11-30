@@ -25,3 +25,50 @@ test('a configured SESSION_SECRET is preserved', () => {
 
   assert.equal(environment.SESSION_SECRET, 'a-separate-session-secret')
 })
+
+test('WEB_ORIGIN accepts a comma-separated origin list', () => {
+  const environment = loadEnvironment({
+    ...baseEnvironment,
+    WEB_ORIGIN: ' https://app.example.com/ , http://127.0.0.1:5174 , https://app.example.com ',
+  })
+
+  assert.deepEqual(environment.WEB_ORIGIN, [
+    'https://app.example.com',
+    'http://127.0.0.1:5174',
+  ])
+})
+
+test('WEB_ORIGIN rejects an origin that includes a path', () => {
+  assert.throws(
+    () => loadEnvironment({
+      ...baseEnvironment,
+      WEB_ORIGIN: 'https://app.example.com/admin',
+    }),
+    /WEB_ORIGIN_INVALID/,
+  )
+})
+
+test('WEB_ORIGIN rejects a value without a scheme', () => {
+  assert.throws(
+    () => loadEnvironment({
+      ...baseEnvironment,
+      WEB_ORIGIN: 'app.example.com',
+    }),
+    /WEB_ORIGIN_INVALID/,
+  )
+})
+
+test('MCP anonymous access is disabled by default', () => {
+  const environment = loadEnvironment(baseEnvironment)
+
+  assert.equal(environment.MCP_ALLOW_UNAUTHENTICATED, false)
+})
+
+test('MCP anonymous access can be enabled explicitly', () => {
+  const environment = loadEnvironment({
+    ...baseEnvironment,
+    MCP_ALLOW_UNAUTHENTICATED: 'true',
+  })
+
+  assert.equal(environment.MCP_ALLOW_UNAUTHENTICATED, true)
+})

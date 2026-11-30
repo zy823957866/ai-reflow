@@ -122,6 +122,8 @@ export class KnowledgeIngestRepository {
     private readonly userId: string | null = null,
   ) {}
 
+  private lastRecoveryAt = 0
+
   /**
    * 读取已绑定的用户 ID，防止全局队列实例执行用户数据方法。
    *
@@ -244,27 +246,34 @@ export class KnowledgeIngestRepository {
    * 使用 SKIP LOCKED 领取到期作业。
    * @param workerId worker ID。
    * @param leaseMs 租约毫秒数。
+   * @param recoveryIntervalMs 过期租约恢复的最小间隔。
    * @returns 已领取作业或 null。
    */
   async claimNext(
     workerId: string,
     leaseMs = 120_000,
+    recoveryIntervalMs = 5_000,
   ): Promise<ClaimedIngestJob | null> {
+    const shouldRecover =
+      Date.now() - this.lastRecoveryAt >= recoveryIntervalMs
+    if (shouldRecover) this.lastRecoveryAt = Date.now()
     return this.sql.begin(async (transaction) => {
-      await transaction`
-        update knowledge_ingest_jobs
-        set
-          status = 'queued',
-          worker_id = null,
-          lease_expires_at = null,
-          updated_at = now()
-        where ${this.userId
-          ? transaction`user_id = ${this.userId}`
-          : transaction`true`}
-          and status = 'running'
-          and lease_expires_at is not null
-          and lease_expires_at < now()
-      `
+      if (shouldRecover) {
+        await transaction`
+          update knowledge_ingest_jobs
+          set
+            status = 'queued',
+            worker_id = null,
+            lease_expires_at = null,
+            updated_at = now()
+          where ${this.userId
+            ? transaction`user_id = ${this.userId}`
+            : transaction`true`}
+            and status = 'running'
+            and lease_expires_at is not null
+            and lease_expires_at < now()
+        `
+      }
       const [candidate] = await transaction<Array<{
         id: string
         user_id: string

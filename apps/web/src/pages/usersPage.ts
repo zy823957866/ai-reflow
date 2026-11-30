@@ -55,3 +55,20 @@ export function statusForSwitch(enabled: boolean): 0 | 1 {
 export function canToggleUser(actor: AuthUser, target: AuthUser) {
   return actor.role === 'admin' && actor.id !== target.id
 }
+
+/**
+ * 按用户名或用户编号筛选账号。
+ *
+ * @param users 完整用户列表。
+ * @param query 搜索关键词。
+ * @returns 匹配关键词的用户。
+ */
+export function filterUsers(users: AuthUser[], query: string) {
+  const keyword = query.trim().toLowerCase()
+  if (!keyword) return users
+  return users.filter(
+    (user) =>
+      user.username.toLowerCase().includes(keyword) ||
+      user.userNo.toLowerCase().includes(keyword),
+  )
+}

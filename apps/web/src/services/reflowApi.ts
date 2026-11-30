@@ -74,7 +74,7 @@ export function createUser(input: {
   username: string
   userNo: string
   password: string
-  role: 'member'
+  role: AuthRole
   status: 0 | 1
 }) {
   return apiPost<AuthUser>('/api/users', input)

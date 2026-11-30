@@ -4,6 +4,7 @@ import test from 'node:test'
 import {
   USER_CREATE_DEFAULTS,
   canToggleUser,
+  filterUsers,
   formatUserDate,
   statusForSwitch,
   userRoleLabel,
@@ -38,26 +39,26 @@ const member: AuthUser = {
 }
 
 test('users table exposes every required column', () => {
-  for (const label of ['用户名', '工号', '角色', '状态', '创建时间']) {
+  for (const label of ['用户姓名', '工号', '角色', '状态', '创建时间']) {
     assert.match(usersSource, new RegExp(`>${label}<`))
   }
 })
 
-test('user management binds the header actions component', () => {
-  assert.match(
-    usersSource,
-    /import PageHeaderActions from '@\/components\/PageHeaderActions\.vue'/,
-  )
-})
-
 test('the create dialog fixes the role to member and uses the default password', () => {
-  assert.match(usersSource, /data-testid="create-user-role"[\s\S]*?disabled/)
+  assert.match(usersSource, /data-testid="create-user-role"/)
+  assert.match(usersSource, /<Select[\s\S]{0,120}?disabled/)
   assert.match(usersSource, /<Switch/)
   assert.deepEqual(USER_CREATE_DEFAULTS, {
     password: '123456',
     role: 'member',
     status: 1,
   })
+})
+
+test('the create password field can be revealed and hidden', () => {
+  assert.match(usersSource, /data-testid="create-password-toggle"/)
+  assert.match(usersSource, /createPasswordVisible \? 'text' : 'password'/)
+  assert.match(usersSource, /<EyeOff[\s\S]*?<Eye /)
 })
 
 test('user status switches map directly to 0 and 1', () => {
@@ -73,6 +74,20 @@ test('only another user can be disabled from the current admin session', () => {
   assert.equal(canToggleUser(admin, admin), false)
   assert.equal(canToggleUser(member, admin), false)
   assert.match(usersSource, /isCurrentUser\(user\)/)
+})
+
+test('user search matches username or user number case-insensitively', () => {
+  const users = [admin, member]
+
+  assert.deepEqual(
+    filterUsers(users, ' ZHANG ').map((user) => user.id),
+    [member.id],
+  )
+  assert.deepEqual(
+    filterUsers(users, 'e1001').map((user) => user.id),
+    [member.id],
+  )
+  assert.deepEqual(filterUsers(users, ''), users)
 })
 
 test('reserved login providers stay disabled and do not navigate externally', () => {

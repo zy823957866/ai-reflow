@@ -171,7 +171,7 @@ MCP client
 
 - P0 把出站连接与入站暴露做成两个独立资源；不复用同一个 `mcp_servers` 表承担双向语义。
 - P0 入站先支持一个 Workflow 对应一个工具；P1 再支持一个 Server 聚合多个 Workflow/App。
-- P0 默认只监听 `127.0.0.1`，允许无认证的本地开发；只要暴露到非回环地址，必须启用 API Key/Bearer。
+- P0 默认只监听 `127.0.0.1` 并要求 API Key/Bearer；仅当显式设置 `MCP_ALLOW_UNAUTHENTICATED=true` 时才允许无认证的本地开发。
 - P0 工具调用返回 `runId`，并暴露 `get_run`/`cancel_run`；长任务可先返回运行中状态。
 - P0 只实现 `tools/list` 与 `tools/call`；Resources、Prompts、OAuth/DCR、健康巡检放 P1。
 - P0 的节点参数继续由统一 `SchemaForm` 渲染；不复制竞品的 MCP 专用表单。
@@ -255,7 +255,7 @@ MCP client
 | `MCP-F29` | 客户端配置片段 | 复制 endpoint/工具说明，不显示密钥 |
 | `MCP-F30` | 调用状态 | 返回 runId/status；可跳转运行详情 |
 | `MCP-F31` | 取消/查询 | 对应 get_run/cancel_run 工具说明 |
-| `MCP-F32` | 绑定与认证 | P0 默认 127.0.0.1；非回环地址强制 API Key/Bearer |
+| `MCP-F32` | 绑定与认证 | P0 默认 127.0.0.1 且要求 API Key/Bearer；匿名访问需显式开关 |
 | `MCP-F35` | 设置范围 | 出站连接显示 `workspace/project/workflow`；入站暴露固定为 workflow；P0 连接默认 workspace |
 | `MCP-F36` | 入站认证配置 | 显示认证方式、token 掩码、轮换/失效入口；不展示明文 |
 | `MCP-F37` | 工具注解 | 展示 readOnly/destructive/idempotent/openWorld；写工具需显式确认 |
@@ -281,7 +281,7 @@ MCP client
 | `B-MCP-12` | Workflow-as-Tool | 从 start inputSchema 生成 MCP tool schema |
 | `B-MCP-13` | run/get/cancel | 外部调用创建 run；查询/取消 |
 | `B-MCP-14` | MCP endpoint | Streamable HTTP；会话与请求 ID |
-| `B-MCP-15` | 绑定与认证 | P0 默认 127.0.0.1；非回环地址必须 API Key/Bearer；OAuth P1 |
+| `B-MCP-15` | 绑定与认证 | P0 默认 127.0.0.1 并要求 API Key/Bearer；匿名访问需显式开关；OAuth P1 |
 | `B-MCP-16` | 审计最小化 | 记录 server/tool/run，不记录参数密钥 |
 | `B-MCP-17` | P1 扩展 | Resources、Prompts、OAuth、健康巡检 |
 | `B-MCP-18` | 统一表单投影 | inputSchema → SchemaForm 描述；`x-variable` 保留；不返回密钥 |
@@ -456,7 +456,7 @@ MCP client
 - 调用 trace 阶段完整；连接失败/解析失败/超时能定位阶段。
 - 出站连接与入站暴露互不串用；一个禁用不影响另一个。
 - 入站工具只运行绑定的发布版本；修改草稿后外部 listing/call 不变。
-- API Key 轮换后旧 token 拒绝；非回环监听禁止无认证启动。
+- API Key 轮换后旧 token 拒绝；默认禁止无认证访问，仅显式开关可开启。
 - 外部 `tools/call` 生成 `runKind=production`、`trigger=mcp` 的 run；`get_run/cancel_run` 受同一 token scope 约束。
 
 ## 7. 待决策

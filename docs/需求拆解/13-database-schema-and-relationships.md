@@ -670,8 +670,8 @@ MCP 入站令牌复用 `credentials` 的加密字段，`metadata` 必须遵守�
 - `access_credential_id` 指向当前活动令牌，且该凭据的 `metadata.type` 必须为 `mcp-inbound`。
 - 新令牌通过 `access_credential_id` 定位活动凭据；轮换后的旧令牌已从该外键解除，只能通过
   `credentials.metadata.exposurePublicId` 保留展示。
-- `auth_mode=none` 时 `access_credential_id` 必须为空；回环开发监听可匿名调用，但非回环监听必须使用
-  Bearer 或 API Key。
+- `auth_mode=none` 时 `access_credential_id` 必须为空；匿名调用仅限显式开启
+  `MCP_ALLOW_UNAUTHENTICATED` 的本地开发环境，其余环境必须使用 Bearer 或 API Key。
 
 ### 6.4 `mcp_call_audit`
 

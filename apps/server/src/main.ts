@@ -2088,7 +2088,7 @@ class McpGatewayController {
       this.database.sql,
       this.database.userId,
     )
-    const host = loadEnvironment().API_HOST
+    const config = loadEnvironment()
     const clientId = requestHeader(request, 'x-ai-reflow-client')
       ?? requestHeader(request, 'user-agent')
       ?? 'mcp-client'
@@ -2105,7 +2105,7 @@ class McpGatewayController {
       exposures = await repository.authenticate(
         authorization,
         apiKey,
-        isLoopbackHost(host),
+        config.MCP_ALLOW_UNAUTHENTICATED,
       )
     } catch (error) {
       sendMcpHttpError(response, error)
@@ -2438,19 +2438,6 @@ function isSecureRequest(request: AuthenticatedRequest) {
 }
 
 /**
- * 判断监听地址是否为回环地址。
- *
- * @param host 服务监听地址。
- * @returns 是否允许匿名本地 MCP 工具。
- */
-function isLoopbackHost(host: string) {
-  const normalized = host.trim().toLowerCase()
-  return normalized === '127.0.0.1'
-    || normalized === 'localhost'
-    || normalized === '::1'
-}
-
-/**
  * 将仓库异常写为 MCP HTTP 错误响应。
  *
  * @param response 原生 HTTP 响应。
@@ -2548,7 +2535,7 @@ async function bootstrap() {
   app.enableShutdownHooks()
   app.useGlobalGuards(new AuthGuard(app.get(DatabaseService)))
   app.enableCors({
-    origin: [config.WEB_ORIGIN, 'http://127.0.0.1:5174', 'http://localhost:5174'],
+    origin: config.WEB_ORIGIN,
     credentials: true,
     allowedHeaders: [
       'Content-Type',

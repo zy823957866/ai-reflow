@@ -10,6 +10,10 @@ RUN chown -R node:node /app
 USER node
 
 RUN pnpm install --frozen-lockfile
+
+ARG VITE_API_ORIGIN=
+ENV VITE_API_ORIGIN=$VITE_API_ORIGIN
+
 RUN pnpm build
 
 FROM nginx:1.29-alpine

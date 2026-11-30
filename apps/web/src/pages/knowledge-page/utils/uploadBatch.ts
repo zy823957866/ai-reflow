@@ -5,37 +5,6 @@ import {
 } from './status'
 import type { KnowledgeDocument, UploadItem } from '../types'
 
-/** 允许上传的附件扩展名白名单 */
-const supportedExtensions = new Set([
-  'pdf',
-  'doc',
-  'docx',
-  'xls',
-  'xlsx',
-  'csv',
-  'md',
-  'markdown',
-  'txt',
-  'html',
-])
-/** 单文件大小上限（50 MB） */
-const maxUploadBytes = 50 * 1024 * 1024
-
-/**
- * 校验知识库附件格式与单文件大小。
- *
- * @param file 文件名和字节数。
- * @returns 校验失败原因；通过时返回 undefined。
- */
-export function getUploadValidationError(
-  file: Pick<File, 'name' | 'size'>,
-) {
-  const extension = file.name.split('.').pop()?.toLowerCase() ?? ''
-  if (!supportedExtensions.has(extension)) return '格式不支持'
-  if (file.size > maxUploadBytes) return '超过 50 MB'
-  return undefined
-}
-
 /**
  * 判断一批上传是否都已进入终态。
  *

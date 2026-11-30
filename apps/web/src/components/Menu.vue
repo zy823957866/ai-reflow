@@ -76,16 +76,6 @@
             {{ auth.user?.userNo ?? '—' }} · {{ auth.isAdmin ? '管理员' : '成员' }}
           </div>
         </div>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          title="退出登录"
-          aria-label="退出登录"
-          data-testid="logout-button"
-          @click="signOut"
-        >
-          <LogOut :size="16" />
-        </Button>
       </div>
     </footer>
   </aside>
@@ -93,7 +83,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { RouterLink, useRoute, useRouter } from 'vue-router'
+import { RouterLink, useRoute } from 'vue-router'
 import { Button } from '@ai-reflow/ui'
 import {
   Activity,
@@ -102,7 +92,6 @@ import {
   Boxes,
   KeyRound,
   LayoutGrid,
-  LogOut,
   Menu as MenuIcon,
   PackageOpen,
   Plug,
@@ -115,7 +104,6 @@ import BrandMark from './BrandMark.vue'
 const menuOpen = ref(false)
 const mcpIssueCount = ref<number | null>(null)
 const route = useRoute()
-const router = useRouter()
 const auth = useAuthStore()
 
 const primaryNav = computed(() => [
@@ -158,12 +146,6 @@ async function loadMcpIssueCount() {
 
 function isNavActive(item: { to: string }) {
   return item.to === '/' ? route.path === '/' : route.path.startsWith(item.to)
-}
-
-async function signOut() {
-  await auth.logout()
-  menuOpen.value = false
-  await router.push('/login')
 }
 
 onMounted(loadMcpIssueCount)

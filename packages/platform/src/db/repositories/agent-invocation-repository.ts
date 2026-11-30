@@ -191,6 +191,8 @@ export class AgentInvocationRepository {
     private readonly userId: string | null = null,
   ) {}
 
+  private lastRecoveryAt = 0
+
   /**
    * 读取已绑定的用户 ID，防止全局队列实例执行用户数据方法。
    *
@@ -261,60 +263,67 @@ export class AgentInvocationRepository {
    * 使用 SKIP LOCKED 领取排队或中断的调用。
    * @param workerId worker 实例 ID。
    * @param leaseMs 租约毫秒数。
+   * @param recoveryIntervalMs 过期租约恢复的最小间隔。
    * @returns 已领取调用或 null。
    */
   async claimNext(
     workerId: string,
     leaseMs = 60_000,
+    recoveryIntervalMs = 5_000,
   ): Promise<ClaimedAgentInvocation | null> {
+    const shouldRecover =
+      Date.now() - this.lastRecoveryAt >= recoveryIntervalMs
+    if (shouldRecover) this.lastRecoveryAt = Date.now()
     return this.sql.begin(async (transaction) => {
-      const expired = await transaction<Array<{
-        id: string
-        user_id: string
-        cancel_requested_at: Date | null
-      }>>`
-        select id, user_id, cancel_requested_at
-        from agent_invocations
-        where ${this.userId
-          ? transaction`user_id = ${this.userId}`
-          : transaction`true`}
-          and status = 'running'
-          and lease_expires_at is not null
-          and lease_expires_at < now()
-        for update skip locked
-      `
-      for (const row of expired) {
-        // 已请求取消的调用不能因为 worker 死亡而在租约过期后重新执行。
-        const cancelled = Boolean(row.cancel_requested_at)
-        await transaction`
-          update agent_invocations
-          set
-            status = ${cancelled ? 'cancelled' : 'interrupted'},
-            worker_id = null,
-            lease_expires_at = null,
-            finished_at = case
-              when ${cancelled} then now()
-              else finished_at
-            end,
-            updated_at = now()
-          where id = ${row.id}
+      if (shouldRecover) {
+        const expired = await transaction<Array<{
+          id: string
+          user_id: string
+          cancel_requested_at: Date | null
+        }>>`
+          select id, user_id, cancel_requested_at
+          from agent_invocations
+          where ${this.userId
+            ? transaction`user_id = ${this.userId}`
+            : transaction`true`}
+            and status = 'running'
+            and lease_expires_at is not null
+            and lease_expires_at < now()
+          for update skip locked
         `
-        if (cancelled) {
-          await markAssistantMessagesCancelled(
-            transaction,
-            row.user_id,
-            row.id,
-          )
-          await appendInvocationEventRecord(
-            transaction,
-            row.user_id,
-            row.id,
-            'invocation.cancelled',
-            {
-              code: 'INVOCATION_CANCELLED',
-              message: 'Agent 调用已取消。',
-            },
-          )
+        for (const row of expired) {
+          // 已请求取消的调用不能因为 worker 死亡而在租约过期后重新执行。
+          const cancelled = Boolean(row.cancel_requested_at)
+          await transaction`
+            update agent_invocations
+            set
+              status = ${cancelled ? 'cancelled' : 'interrupted'},
+              worker_id = null,
+              lease_expires_at = null,
+              finished_at = case
+                when ${cancelled} then now()
+                else finished_at
+              end,
+              updated_at = now()
+            where id = ${row.id}
+          `
+          if (cancelled) {
+            await markAssistantMessagesCancelled(
+              transaction,
+              row.user_id,
+              row.id,
+            )
+            await appendInvocationEventRecord(
+              transaction,
+              row.user_id,
+              row.id,
+              'invocation.cancelled',
+              {
+                code: 'INVOCATION_CANCELLED',
+                message: 'Agent 调用已取消。',
+              },
+            )
+          }
         }
       }
       const [candidate] = await transaction<Array<{

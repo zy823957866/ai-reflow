@@ -153,7 +153,7 @@ import { notifyError } from '@/shared/toast'
 import StatusBadge from '@/components/StatusBadge.vue'
 import { useKnowledgeBases } from '../composables/useKnowledgeBases'
 import type { SearchResult } from '../types'
-import { apiErrorText } from '../utils/errors'
+import { apiErrorText } from '../../../utils/errors'
 import { retrievalWarningLabel } from '../utils/status'
 
 const { activeKb, activeKbId } = useKnowledgeBases()

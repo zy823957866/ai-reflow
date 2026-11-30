@@ -25,6 +25,7 @@ import {
   createPostgresAgentCheckpointer,
 } from './agent-runtime-factory'
 import { createRuntimeServices } from './runtime-services'
+import { BoundedCache } from './execution-cache'
 import { executionForTask } from './execution-scope'
 import { runAgentRole } from './roles/agent-role'
 import {
@@ -35,7 +36,10 @@ import { runRolePool } from './roles/role-pool'
 
 const workerId = `worker_${randomUUID().slice(0, 8)}`
 const config = loadEnvironment()
-const database = createDatabase(config.DATABASE_URL)
+const database = createDatabase(
+  config.DATABASE_URL,
+  config.WORKER_DATABASE_POOL_MAX,
+)
 const runQueue = new RunRepository(database.sql)
 const executors = createCapabilityRegistry()
 const stopping = new AbortController()
@@ -55,11 +59,13 @@ interface UserExecution {
  * @param run 已领取运行。
  * @param services 运行所属用户的运行时服务。
  * @param runs 运行所属用户的仓库。
+ * @param heartbeatIntervalMs 运行心跳间隔。
  */
 async function executeClaimedRun(
   run: ClaimedRun,
   services: NodeRuntimeServices,
   runs: RunRepository,
+  heartbeatIntervalMs = 1_000,
 ) {
   const planResult = compileWorkflow(run.definition)
   if (!planResult.plan) {
@@ -90,7 +96,7 @@ async function executeClaimedRun(
     void runs.heartbeat(run.id, workerId).then((cancelled) => {
       if (cancelled) abortController.abort(new Error('运行已取消'))
     })
-  }, 1000)
+  }, heartbeatIntervalMs)
 
   await runs.startClaimedRun(run)
   const context: NodeExecutionContext = {
@@ -166,6 +172,8 @@ async function runWorkflowRole(
   await runRolePool({
     concurrency: config.WORKER_WORKFLOW_CONCURRENCY,
     pollIntervalMs: config.WORKER_POLL_INTERVAL_MS,
+    maxPollIntervalMs: config.WORKER_MAX_POLL_INTERVAL_MS,
+    jitterRatio: config.WORKER_POLL_JITTER_RATIO,
     signal: stopping.signal,
     async claim() {
       return runQueue.claimNext(workerId)
@@ -176,6 +184,7 @@ async function runWorkflowRole(
         run,
         execution.services,
         execution.runs,
+        config.WORKER_HEARTBEAT_INTERVAL_MS,
       )
     },
     onError(error, phase) {
@@ -196,7 +205,9 @@ async function bootstrap() {
     )
   }
 
-  const executionCache = new Map<string, UserExecution>()
+  const executionCache = new BoundedCache<string, UserExecution>(
+    config.WORKER_EXECUTION_CACHE_MAX,
+  )
   const userExecutionFor = (userId: string): UserExecution => {
     const cached = executionCache.get(userId)
     if (cached) return cached
@@ -254,19 +265,23 @@ async function bootstrap() {
         workerId,
         concurrency: config.WORKER_AGENT_CONCURRENCY,
         pollIntervalMs: config.WORKER_POLL_INTERVAL_MS,
+        maxPollIntervalMs: config.WORKER_MAX_POLL_INTERVAL_MS,
+        jitterRatio: config.WORKER_POLL_JITTER_RATIO,
+        heartbeatIntervalMs: config.WORKER_HEARTBEAT_INTERVAL_MS,
+        draftFlushIntervalMs: config.WORKER_DRAFT_FLUSH_INTERVAL_MS,
         signal: stopping.signal,
       }),
     )
   }
   if (config.WORKER_ROLES.includes('ingest')) {
     const storage = createObjectStorage()
-    const ingestCache = new Map<
+    const ingestCache = new BoundedCache<
       string,
       {
         jobs: KnowledgeIngestRepository
         process: ReturnType<typeof createKnowledgeIngestProcessor>
       }
-    >()
+    >(config.WORKER_EXECUTION_CACHE_MAX)
     const ingestExecutionFor = (userId: string) => {
       const cached = ingestCache.get(userId)
       if (cached) return cached
@@ -299,6 +314,9 @@ async function bootstrap() {
         workerId,
         concurrency: config.WORKER_INGEST_CONCURRENCY,
         pollIntervalMs: config.WORKER_POLL_INTERVAL_MS,
+        maxPollIntervalMs: config.WORKER_MAX_POLL_INTERVAL_MS,
+        jitterRatio: config.WORKER_POLL_JITTER_RATIO,
+        heartbeatIntervalMs: config.WORKER_HEARTBEAT_INTERVAL_MS,
         signal: stopping.signal,
       }),
     )
