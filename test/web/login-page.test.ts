@@ -25,6 +25,13 @@ test('login page uses the user number and a bounded password input', () => {
   assert.match(source, new RegExp(`maxlength="${LOGIN_PASSWORD_MAX}"`))
 })
 
+test('login errors are shown as toasts instead of inline page content', () => {
+  assert.doesNotMatch(source, /inlineError/)
+  assert.doesNotMatch(source, /role="alert"/)
+  assert.match(source, /notifyError\(\{/)
+  assert.match(source, /import \{ notifyError \} from '@\/shared\/toast'/)
+})
+
 test('login page keeps external providers and registration disabled', () => {
   assert.match(source, /data-testid="login-google"[\s\S]*?disabled/)
   assert.match(source, /data-testid="login-github"[\s\S]*?disabled/)

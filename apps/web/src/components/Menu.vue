@@ -90,11 +90,11 @@ import {
   BookOpen,
   Bot,
   Boxes,
-  KeyRound,
   LayoutGrid,
   Menu as MenuIcon,
   PackageOpen,
   Plug,
+  Settings2,
   UsersRound,
 } from 'lucide-vue-next'
 import { listMcpServers } from '@/services/reflowApi'
@@ -130,7 +130,7 @@ const adminNav = computed(() => [
   ...(auth.isAdmin
     ? [{ to: '/users', label: '用户管理', icon: UsersRound }]
     : []),
-  { to: '/models', label: '模型与密钥', icon: KeyRound },
+  { to: '/models', label: '系统设置', icon: Settings2 },
 ])
 
 async function loadMcpIssueCount() {

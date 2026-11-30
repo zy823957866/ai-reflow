@@ -73,7 +73,7 @@ export function createDemoWorkflowDefinitions(): Record<string, WorkflowDefiniti
           manifestVersion: '1.0.0',
           config: {
             mode: 'generate',
-            modelConnectionId: 'mc_openai_gpt4o',
+            modelConnectionId: '',
             temperature: 0.7,
             maxTokens: 2048,
             systemPrompt:
@@ -236,7 +236,7 @@ export function createDemoWorkflowDefinitions(): Record<string, WorkflowDefiniti
           manifestVersion: '1.0.0',
           config: {
             mode: 'structured',
-            modelConnectionId: 'mc_openai_gpt4o',
+            modelConnectionId: '',
             prompt: '分析线索并输出 BANT 评分：{{ $node.lead_tool.output.result }}',
             jsonSchema: {
               type: 'object',
@@ -339,7 +339,7 @@ export function createDemoWorkflowDefinitions(): Record<string, WorkflowDefiniti
           manifestVersion: '1.0.0',
           config: {
             mode: 'generate',
-            modelConnectionId: 'mc_openai_gpt4o',
+            modelConnectionId: '',
             prompt: '根据 {{ $input.data }} 生成团队周报',
           },
         },

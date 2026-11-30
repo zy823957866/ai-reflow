@@ -8,7 +8,7 @@ import RunDetailPage from '@/pages/RunDetailPage.vue'
 import KnowledgePage from '@/pages/knowledge-page/index.vue'
 import AgentsPage from '@/pages/agents-page/index.vue'
 import McpPage from '@/pages/McpPage.vue'
-import ModelsPage from '@/pages/ModelsPage.vue'
+import ModelsPage from '@/pages/models/index.vue'
 import TemplatesPage from '@/pages/TemplatesPage.vue'
 import PluginsPage from '@/pages/PluginsPage.vue'
 import LoginPage from '@/pages/LoginPage.vue'
@@ -30,7 +30,7 @@ export const router = createRouter({
     { path: '/agents', name: 'agents', component: AgentsPage, meta: { title: 'Agent 工作台', layout: 'standard' } },
     { path: '/agents/:id', name: 'agent-workbench', component: AgentsPage, meta: { title: 'Agent 工作台', layout: 'standard' } },
     { path: '/mcp', name: 'mcp', component: McpPage, meta: { title: 'MCP 调用', layout: 'standard' } },
-    { path: '/models', name: 'models', component: ModelsPage, meta: { title: '模型与密钥', layout: 'standard' } },
+    { path: '/models', name: 'models', component: ModelsPage, meta: { title: '系统设置', layout: 'standard' } },
     { path: '/templates', name: 'templates', component: TemplatesPage, meta: { title: '模板市场', layout: 'standard' } },
     { path: '/plugins', name: 'plugins', component: PluginsPage, meta: { title: '插件市场', layout: 'standard' } },
     { path: '/users', name: 'users', component: UsersPage, meta: { title: '用户管理', layout: 'standard', adminOnly: true } },

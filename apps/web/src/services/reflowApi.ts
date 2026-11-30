@@ -129,18 +129,25 @@ export interface ModelConnectionDto {
   latencyMs: number
   /** 模型上下文窗口大小（token 数） */
   contextWindow: number
-  /** 模型能力标签列表（如 vision、function-calling） */
-  capabilities: string[]
   /** 故障回退顺序（依次回退的连接或模型 ID） */
   fallbackOrder: string[]
   /** 凭据脱敏展示值 */
   credentialMask: string
   /** 凭据状态（有效 / 即将过期 / 缺失） */
   credentialStatus: 'valid' | 'expiring' | 'missing'
+  /** 是否已保存可用的 API Key */
+  hasApiKey: boolean
   /** 密钥引用（secret:// 路径） */
   secretRef?: string
   /** 最后更新时间 */
   updatedAt: string
+}
+
+export interface ModelConnectionSelector {
+  /** 供应商标识（如 openai / anthropic） */
+  provider: string
+  /** 可选连接 ID，用于同 Provider 多连接消歧 */
+  id?: string
 }
 
 export interface ModelTestResponse {
@@ -1331,13 +1338,13 @@ export function replayRun(runId: string) {
  * @returns 模型连接列表。
  */
 export function listModelConnections() {
-  return apiGet<ModelConnectionDto[]>('/api/model-connections')
+  return apiGet<ModelConnectionDto[]>('/api/model-connections/model_setting')
 }
 
 /**
  * 创建模型连接。
  *
- * @param input 连接配置与 secret_ref。
+ * @param input 连接配置、API Key 或 secret_ref。
  * @returns 新连接。
  */
 export function createModelConnection(input: {
@@ -1346,37 +1353,41 @@ export function createModelConnection(input: {
   baseUrl?: string | null
   defaultModel: string
   contextWindow: number
-  capabilities: string[]
-  secretRef: string
+  secretRef?: string
+  apiKey?: string
   fallbackOrder?: string[]
 }) {
-  return apiPost<ModelConnectionDto>('/api/model-connections', input)
+  return apiPost<ModelConnectionDto>(
+    '/api/model-connections/model_setting',
+    input,
+  )
 }
 
 /**
  * 更新模型连接。
  *
- * @param connectionId 模型连接 ID。
+ * @param selector Provider 与可选模型连接 ID。
  * @param input 修改字段。
  * @returns 更新后的连接。
  */
 export function updateModelConnection(
-  connectionId: string,
+  selector: ModelConnectionSelector,
   input: Partial<{
     name: string
     provider: string
     baseUrl: string | null
     defaultModel: string
     contextWindow: number
-    capabilities: string[]
     fallbackOrder: string[]
     isDefault: boolean
     enabled: boolean
     secretRef: string
+    apiKey: string
+    clearApiKey: boolean
   }>,
 ) {
   return apiPatch<ModelConnectionDto>(
-    `/api/model-connections/${connectionId}`,
+    modelSettingPath(selector),
     input,
   )
 }
@@ -1384,33 +1395,55 @@ export function updateModelConnection(
 /**
  * 删除模型连接。
  *
- * @param connectionId 模型连接 ID。
+ * @param selector Provider 与可选模型连接 ID。
  * @returns 删除确认。
  */
-export function deleteModelConnection(connectionId: string) {
-  return apiDelete<{ deleted: true }>(`/api/model-connections/${connectionId}`)
+export function deleteModelConnection(selector: ModelConnectionSelector) {
+  return apiDelete<{ deleted: true }>(modelSettingPath(selector))
 }
 
 /**
  * 测试模型连接。
  *
- * @param connectionId 模型连接 ID。
+ * @param selector Provider 与可选模型连接 ID。
  * @returns 延迟、模型和错误。
  */
-export function testModelConnection(connectionId: string) {
-  return apiPost<ModelTestResponse>(`/api/model-connections/${connectionId}/test`)
+export function testModelConnection(selector: ModelConnectionSelector) {
+  return apiPost<ModelTestResponse>(
+    '/api/model-connections/model_setting/test',
+    selector,
+  )
 }
 
 /**
- * 查询模型连接可用模型。
+ * 从供应商拉取可用模型列表。
  *
- * @param connectionId 模型连接 ID。
+ * @param input Provider、可选连接 ID、Base URL 与 API Key。
  * @returns 模型标识列表。
  */
-export function listConnectionModels(connectionId: string) {
-  return apiGet<Array<{ id: string; capabilities: string[] }>>(
-    `/api/model-connections/${connectionId}/models`,
+export function discoverModelConnection(input: {
+  provider: string
+  id?: string
+  baseUrl?: string | null
+  apiKey?: string
+}) {
+  return apiPost<{ models: string[] }>(
+    '/api/model-connections/model_setting/discover-models',
+    input,
   )
+}
+
+/**
+ * 构造固定模型设置资源地址。
+ *
+ * @param selector Provider 与可选模型连接 ID。
+ * @returns 带查询选择器的 API 路径。
+ */
+function modelSettingPath(selector: ModelConnectionSelector) {
+  return `/api/model-connections/model_setting?${new URLSearchParams({
+    provider: selector.provider,
+    ...(selector.id ? { id: selector.id } : {}),
+  })}`
 }
 
 /**

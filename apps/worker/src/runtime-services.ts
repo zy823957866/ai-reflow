@@ -9,6 +9,7 @@ import {
 } from '@ai-reflow/core'
 import {
   KnowledgeRepository,
+  readModelApiKey,
   type DatabaseClient,
 } from '@ai-reflow/platform'
 
@@ -38,11 +39,16 @@ export function createRuntimeServices(
         default_model: string
         provider: string
         enabled: boolean
+        credential_id: string | null
+        credential_metadata: { type?: string } | null
       }>>`
-        select base_url, default_model, provider, enabled
-        from model_connections
-        where user_id = ${userId}
-          and public_id = ${input.connectionId}
+        select
+          m.base_url, m.default_model, m.provider, m.enabled,
+          m.credential_id, c.metadata as credential_metadata
+        from model_connections m
+        left join credentials c on c.id = m.credential_id
+        where m.user_id = ${userId}
+          and m.public_id = ${input.connectionId}
         limit 1
       `
       if (!connection?.enabled) {
@@ -60,6 +66,10 @@ export function createRuntimeServices(
         })
       }
       const apiKey =
+        (connection.credential_id &&
+        connection.credential_metadata?.type === 'model-api-key'
+          ? await readModelApiKey(sql, userId, connection.credential_id)
+          : null) ??
         process.env.AI_REFLOW_MODEL_API_KEY ??
         process.env.OPENAI_API_KEY
       if (!apiKey) {

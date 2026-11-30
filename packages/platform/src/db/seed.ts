@@ -184,66 +184,6 @@ export async function seedDemoData(databaseUrl: string) {
       await seedDocuments(transaction)
 
       await transaction`
-        insert into model_connections (
-          id, public_id, user_id, name, provider, base_url,
-          default_model, capabilities, fallback_order, context_window,
-          status, latency_ms, is_default, enabled
-        )
-        values
-          (
-            ${'40000000-0000-7000-8000-000000000001'},
-            ${'mc_openai_gpt4o'},
-            ${USER_ID},
-            ${'GPT-4o'},
-            ${'openai'},
-            ${'https://api.openai.com/v1'},
-            ${'gpt-4o'},
-            ${jsonb(transaction, ['text', 'structured', 'vision', 'tools'])},
-            ${jsonb(transaction, ['mc_openai_mini', 'mc_claude'])},
-            ${128000},
-            ${'healthy'},
-            ${820},
-            ${true},
-            ${true}
-          ),
-          (
-            ${'40000000-0000-7000-8000-000000000002'},
-            ${'mc_openai_mini'},
-            ${USER_ID},
-            ${'GPT-4.1 mini'},
-            ${'openai'},
-            ${'https://api.openai.com/v1'},
-            ${'gpt-4.1-mini'},
-            ${jsonb(transaction, ['text', 'structured', 'tools'])},
-            ${jsonb(transaction, [])},
-            ${128000},
-            ${'healthy'},
-            ${430},
-            ${false},
-            ${true}
-          ),
-          (
-            ${'40000000-0000-7000-8000-000000000003'},
-            ${'mc_claude'},
-            ${USER_ID},
-            ${'Claude Sonnet'},
-            ${'anthropic'},
-            ${'https://api.anthropic.com'},
-            ${'claude-sonnet-4'},
-            ${jsonb(transaction, ['text', 'structured', 'tools'])},
-            ${jsonb(transaction, [])},
-            ${200000},
-            ${'healthy'},
-            ${960},
-            ${false},
-            ${true}
-          )
-        on conflict (id) do update
-          set context_window = excluded.context_window,
-              updated_at = now()
-      `
-
-      await transaction`
         insert into mcp_connections (
           id, public_id, user_id, name, slug, transport, endpoint,
           auth_type, allowed_hosts, tool_allowlist, timeouts, retry_policy,
@@ -575,7 +515,7 @@ async function seedMarketplace(
         ${'seed/templates/support.zip'},
         ${'1.0'},
         ${jsonb(transaction, [])},
-        ${jsonb(transaction, ['mc_openai_gpt4o'])},
+        ${jsonb(transaction, [])},
         ${jsonb(transaction, [])},
         ${jsonb(transaction, ['kb_product_docs'])}
       ),
@@ -589,7 +529,7 @@ async function seedMarketplace(
         ${'seed/templates/lead.zip'},
         ${'1.0'},
         ${jsonb(transaction, [])},
-        ${jsonb(transaction, ['mc_openai_gpt4o'])},
+        ${jsonb(transaction, [])},
         ${jsonb(transaction, ['CRM_API_KEY'])},
         ${jsonb(transaction, [])}
       ),
@@ -603,7 +543,7 @@ async function seedMarketplace(
         ${'seed/templates/report.zip'},
         ${'1.0'},
         ${jsonb(transaction, [])},
-        ${jsonb(transaction, ['mc_openai_gpt4o'])},
+        ${jsonb(transaction, [])},
         ${jsonb(transaction, [])},
         ${jsonb(transaction, [])}
       )

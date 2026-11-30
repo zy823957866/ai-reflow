@@ -52,6 +52,14 @@ export function useKnowledgeDocuments() {
   const reindexTarget = ref<KnowledgeDocument>()
   /** 重建索引请求进行中 */
   const reindexRunning = ref(false)
+  /** 删除文档确认弹框开关 */
+  const deleteDialogOpen = ref(false)
+  /** 待删除的文档 */
+  const deleteTarget = ref<KnowledgeDocument>()
+  /** 删除文档请求进行中 */
+  const deletePending = ref(false)
+  /** 删除文档失败提示 */
+  const deleteError = ref('')
   /** 切片预览抽屉开关 */
   const documentDrawerOpen = ref(false)
   /** 当前预览的文档 ID */
@@ -81,6 +89,12 @@ export function useKnowledgeDocuments() {
   const selectedDocument = computed(() =>
     documents.value.find((item) => item.id === selectedDocumentId.value),
   )
+  /** 删除确认弹窗的说明文案 */
+  const deleteDescription = computed(() => {
+    const document = deleteTarget.value
+    if (!document) return '删除后该文档的切片和预览也会被清理。'
+    return `确定删除“${document.name}”吗？删除后该文档的切片和预览也会被清理。`
+  })
 
   /**
    * 加载当前知识库的文档列表与统计信息。
@@ -308,21 +322,49 @@ export function useKnowledgeDocuments() {
   }
 
   /**
-   * 删除文档并清理切片、预览等相关状态。
+   * 打开删除文档确认弹框。
    *
    * @param document 目标文档。
    */
-  async function deleteDocument(document: KnowledgeDocument) {
-    if (!window.confirm(`删除“${document.name}”？切片和预览也会被清理。`)) return
+  function requestDeleteDocument(document: KnowledgeDocument) {
+    if (deletePending.value) return
+    deleteTarget.value = document
+    deleteError.value = ''
+    deleteDialogOpen.value = true
+  }
+
+  /**
+   * 更新删除确认弹框开关。
+   *
+   * @param open 目标开关状态。
+   */
+  function updateDeleteDialogOpen(open: boolean) {
+    if (!open && deletePending.value) return
+    deleteDialogOpen.value = open
+    if (!open) {
+      deleteTarget.value = undefined
+      deleteError.value = ''
+    }
+  }
+
+  /**
+   * 确认删除文档并清理切片、预览等相关状态。
+   */
+  async function submitDeleteDocument() {
+    const document = deleteTarget.value
+    if (!document || deletePending.value) return
+    deletePending.value = true
+    deleteError.value = ''
     try {
       await deleteKnowledgeDocument(document.id)
       if (selectedDocumentId.value === document.id) closeDocumentPreview()
+      deleteDialogOpen.value = false
+      deleteTarget.value = undefined
       await Promise.all([loadKnowledgeBases(true), load()])
     } catch (error) {
-      notifyError({
-        title: '删除文档失败',
-        description: apiErrorText(error),
-      })
+      deleteError.value = apiErrorText(error)
+    } finally {
+      deletePending.value = false
     }
   }
 
@@ -381,6 +423,10 @@ export function useKnowledgeDocuments() {
     chunksLoading.value = false
     reindexDialogOpen.value = false
     reindexTarget.value = undefined
+    deleteDialogOpen.value = false
+    deleteTarget.value = undefined
+    deletePending.value = false
+    deleteError.value = ''
     uploadDialogOpen.value = false
     uploadDialogItems.value = []
     uploadDialogRunning.value = false
@@ -437,6 +483,11 @@ export function useKnowledgeDocuments() {
     reindexDialogOpen,
     reindexTarget,
     reindexRunning,
+    deleteDialogOpen,
+    deleteTarget,
+    deletePending,
+    deleteError,
+    deleteDescription,
     documentDrawerOpen,
     selectedDocument,
     documentChunks,
@@ -450,7 +501,9 @@ export function useKnowledgeDocuments() {
     openDocument,
     retryDocument,
     requestRebuildDocument,
-    deleteDocument,
+    requestDeleteDocument,
+    updateDeleteDialogOpen,
+    submitDeleteDocument,
     showDocumentError,
   }
 }

@@ -28,14 +28,13 @@
         <div
           data-testid="app-content"
           class="mx-auto min-h-full w-full"
-          :class="route.name === 'knowledge' || route.name === 'users' ? '' : 'max-w-[1440px]'"
+          :class="route.name === 'knowledge' || route.name === 'users' || route.name === 'models' ? '' : 'max-w-[1440px]'"
         >
           <RouterView />
         </div>
       </main>
     </div>
   </div>
-  <AppToaster />
 </template>
 
 <script setup lang="ts">
@@ -44,7 +43,6 @@ import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import { Button } from '@ai-reflow/ui'
 import { ChevronRight, LogOut } from 'lucide-vue-next'
 import { useAuthStore } from '@/stores'
-import AppToaster from './AppToaster.vue'
 import Menu from './Menu.vue'
 
 const route = useRoute()
@@ -65,3 +63,9 @@ async function signOut() {
   }
 }
 </script>
+
+<style scoped>
+#page-header-actions:empty + span {
+  display: none;
+}
+</style>

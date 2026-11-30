@@ -31,9 +31,11 @@ import {
   createKnowledgeBaseSchema,
   createWorkflowSchema,
   createModelConnectionSchema,
+  discoverModelConnectionSchema,
   knowledgeSearchSchema,
   mcpAccessTokenCreateSchema,
   mcpToolCallSchema,
+  modelSettingSelectorSchema,
   previewRunSchema,
   pluginInstallPlanSchema,
   pluginInstallSchema,
@@ -1520,81 +1522,89 @@ class ApiController {
   }
 
   /**
-   * 查询模型连接列表。
+   * 查询模型连接列表，或按 Provider 查询单个连接。
    *
-   * @returns 模型连接 DTO 列表。
+   * @param query 可选的 Provider 与连接 ID。
+   * @returns 模型连接列表或单个模型连接 DTO。
    */
-  @Get('model-connections')
-  modelConnections() {
-    return this.modelsRepository().list()
+  @Get('model-connections/model_setting')
+  modelConnections(@Query() query: Record<string, string>) {
+    if (query.provider === undefined) return this.modelsRepository().list()
+    const selector = parseBody(modelSettingSelectorSchema, query)
+    return this.modelsRepository().resolve(selector)
   }
 
   /**
    * 创建模型连接。
    *
-   * @param body 连接配置与 secret_ref。
+   * @param body 连接配置、API Key 或 secret_ref。
    * @returns 新建模型连接 DTO。
    */
-  @Post('model-connections')
+  @Post('model-connections/model_setting')
   @HttpCode(201)
   async createModelConnection(@Body() body: unknown) {
     return this.modelsRepository().create(parseBody(createModelConnectionSchema, body))
   }
 
   /**
-   * 查询单个模型连接。
-   *
-   * @param id 外部模型连接 ID。
-   * @returns 模型连接 DTO。
-   */
-  @Get('model-connections/:id')
-  modelConnection(@Param('id') id: string) {
-    return this.modelsRepository().get(id)
-  }
-
-  /**
    * 更新模型连接。
    *
-   * @param id 外部模型连接 ID。
+   * @param query Provider 与可选连接 ID。
    * @param body 部分更新字段。
    * @returns 更新后的模型连接 DTO。
    */
-  @Patch('model-connections/:id')
-  async updateModelConnection(@Param('id') id: string, @Body() body: unknown) {
-    return this.modelsRepository().update(id, parseBody(updateModelConnectionSchema, body))
+  @Patch('model-connections/model_setting')
+  async updateModelConnection(
+    @Query() query: Record<string, string>,
+    @Body() body: unknown,
+  ) {
+    const selector = parseBody(modelSettingSelectorSchema, query)
+    const connection = await this.modelsRepository().resolve(selector)
+    return this.modelsRepository().update(
+      connection.id,
+      parseBody(updateModelConnectionSchema, body),
+    )
   }
 
   /**
    * 删除未被工作流引用的模型连接。
    *
-   * @param id 外部模型连接 ID。
+   * @param query Provider 与可选连接 ID。
    * @returns 删除确认。
    */
-  @Delete('model-connections/:id')
-  removeModelConnection(@Param('id') id: string) {
-    return this.modelsRepository().remove(id)
+  @Delete('model-connections/model_setting')
+  async removeModelConnection(@Query() query: Record<string, string>) {
+    const selector = parseBody(modelSettingSelectorSchema, query)
+    const connection = await this.modelsRepository().resolve(selector)
+    return this.modelsRepository().remove(connection.id)
   }
 
   /**
    * 使用真实供应商 endpoint 测试模型连接。
    *
-   * @param id 外部模型连接 ID。
+   * @param body Provider 与可选连接 ID。
    * @returns 延迟、模型列表和错误。
    */
-  @Post('model-connections/:id/test')
-  testModelConnection(@Param('id') id: string) {
-    return this.modelsRepository().test(id)
+  @Post('model-connections/model_setting/test')
+  async testModelConnection(@Body() body: unknown) {
+    const selector = parseBody(modelSettingSelectorSchema, body)
+    const connection = await this.modelsRepository().resolve(selector)
+    return this.modelsRepository().test(connection.id)
   }
 
   /**
-   * 查询模型连接可用模型。
+   * 从供应商拉取可用模型列表。
    *
-   * @param id 外部模型连接 ID。
-   * @returns 默认模型与能力。
+   * 支持已保存连接复用凭据，也支持新建表单直接传入 Base URL 与 API Key。
+   *
+   * @param body Provider、可选连接 ID、Base URL 与 API Key。
+   * @returns 可用模型标识列表。
    */
-  @Get('model-connections/:id/models')
-  connectionModels(@Param('id') id: string) {
-    return this.modelsRepository().models(id)
+  @Post('model-connections/model_setting/discover-models')
+  async discoverModelConnection(@Body() body: unknown) {
+    return this.modelsRepository().discover(
+      parseBody(discoverModelConnectionSchema, body),
+    )
   }
 
   /**

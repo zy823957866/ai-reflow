@@ -377,7 +377,6 @@ MCP 入站令牌复用 `credentials` 的加密字段，`metadata` 必须遵守�
 | `name` / `provider` | text | 展示与适配器 |
 | `base_url` | text | 可空 |
 | `default_model` | text | 默认模型 |
-| `capabilities` | jsonb | `string[]` |
 | `credential_id` | uuid | 可空 FK -> `credentials` |
 | `fallback_order` | jsonb | 模型顺序 |
 | `context_window` | integer | 默认模型上下文窗口；`0` 表示尚未配置 |
@@ -392,6 +391,8 @@ MCP 入站令牌复用 `credentials` 的加密字段，`metadata` 必须遵守�
 - `uq_model_connections_user_name(user_id, name)`。
 - 每个 user 最多一个 `is_default=true`，可用部分唯一索引表达。
 - `ix_model_connections_user_status(user_id, status)`。
+
+模型能力由 `default_model` 的模型标识推导，不存储在连接表中。
 
 ### 5.3 `knowledge_bases`
 
@@ -1105,7 +1106,7 @@ P0 seed 至少包含：
 | workflow | `wf_weekly_report` | 并行/模板节点 |
 | version | `ver_support_12` | `RUN-F58` 固定版本入口 |
 | knowledge base | `kb_product_docs` / `kb_policies` | 知识库页面与就绪检查 |
-| model connection | `mc_openai_gpt4o` / `mc_openai_mini` | 模型页面与节点引用 |
+| model connection | 不写入 | 模型连接由用户配置，seed 不再生成演示模型 |
 | MCP connection | `mcp_github` / `mcp_notion` | MCP 页面 |
 | template | `tpl_support` / `tpl_lead` / `tpl_report` | 模板市场 |
 | plugin | `plugin_jira` / `plugin_feishu` / `plugin_sql` | 插件市场 |
@@ -1114,6 +1115,7 @@ Seed 要求：
 
 - 使用固定 ID，确保前端书签与 smoke 路由稳定。
 - Demo 工作流的运行定义必须与前端 seed 结构一致。
+- 模型连接不写入 seed，避免演示模型覆盖或补回用户配置。
 - Seed 可重复执行；使用 `insert ... on conflict do nothing` 或显式幂等逻辑。
 - Seed 不写真实模型密钥、不写真实 OAuth token。
 

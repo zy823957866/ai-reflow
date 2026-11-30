@@ -65,15 +65,6 @@ export const productionRunSchema = z.object({
   options: runOptionsSchema.optional(),
 })
 
-const modelCapabilitySchema = z.enum([
-  'text',
-  'vision',
-  'tools',
-  'structured',
-  'embedding',
-  'rerank',
-])
-
 const secretRefSchema = z
   .string()
   .min(1)
@@ -85,9 +76,10 @@ export const createModelConnectionSchema = z.object({
   baseUrl: z.string().url().nullable().optional(),
   defaultModel: z.string().trim().min(1).max(200),
   contextWindow: z.number().int().min(0).max(10_000_000).optional().default(0),
-  capabilities: z.array(modelCapabilitySchema).max(12).optional().default([]),
   fallbackOrder: z.array(z.string().trim().min(1)).max(20).optional().default([]),
   secretRef: secretRefSchema.optional(),
+  apiKey: z.string().trim().min(1).max(4096).optional(),
+  clearApiKey: z.boolean().optional(),
   isDefault: z.boolean().optional().default(false),
   enabled: z.boolean().optional().default(true),
 })
@@ -98,11 +90,24 @@ export const updateModelConnectionSchema = z.object({
   baseUrl: z.string().url().nullable().optional(),
   defaultModel: z.string().trim().min(1).max(200).optional(),
   contextWindow: z.number().int().min(0).max(10_000_000).optional(),
-  capabilities: z.array(modelCapabilitySchema).max(12).optional(),
   fallbackOrder: z.array(z.string().trim().min(1)).max(20).optional(),
   secretRef: secretRefSchema.optional(),
+  apiKey: z.string().trim().min(1).max(4096).optional(),
+  clearApiKey: z.boolean().optional(),
   isDefault: z.boolean().optional(),
   enabled: z.boolean().optional(),
+})
+
+export const modelSettingSelectorSchema = z.object({
+  provider: z.string().trim().min(1).max(80),
+  id: z.string().trim().min(1).max(200).optional(),
+})
+
+export const discoverModelConnectionSchema = z.object({
+  provider: z.string().trim().min(1).max(80),
+  id: z.string().trim().min(1).max(200).optional(),
+  baseUrl: z.string().url().nullable().optional(),
+  apiKey: z.string().trim().min(1).max(4096).optional(),
 })
 
 export const createKnowledgeBaseSchema = z.object({

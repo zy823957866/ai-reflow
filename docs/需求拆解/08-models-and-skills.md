@@ -8,7 +8,7 @@
 
 包含：
 
-- 模型连接 CRUD、凭据掩码、模型列表、能力标签、默认模型、fallback、测试连接。
+- 模型连接 CRUD、凭据掩码、模型列表、默认模型、fallback、测试连接；能力由模型决定。
 - LLM/Agent/Quality-gate 节点中的模型选择与成本提示。
 - P1 Skills：可安装、可授权、可挂载到节点/工作流的能力包。
 
@@ -20,7 +20,7 @@
 
 不变量：
 
-- 模型密钥只在 worker 读取；前端只拿掩码/`secret_ref`。
+- 模型密钥只在服务端测试与 worker 调用时解密；前端只拿掩码。
 - 模型连接是 Workspace 级；P0 使用 demo workspace。
 - 节点可覆盖模型，但不能突破“允许的模型范围”。
 - 已发布工作流固定连接/模型版本；变更需显式提示。
@@ -36,12 +36,12 @@
 | 编号 | 功能点 | 交互与验收 |
 | --- | --- | --- |
 | `MODEL-F01` | 模型设置入口 | 侧边栏；显示连接异常数量 |
-| `MODEL-F02` | 连接卡片 | 名称、provider、默认模型、状态、延迟、上下文窗口、能力标签 |
-| `MODEL-F03` | 新建连接 | provider、baseUrl（可选）、默认模型、凭据 |
-| `MODEL-F04` | 编辑连接 | 修改配置；凭据不可回显，只能重新输入 |
+| `MODEL-F02` | 连接卡片 | 名称、provider、默认模型、状态、延迟、上下文窗口 |
+| `MODEL-F03` | 新建连接 | provider、baseUrl（可选）、默认模型、API Key（可选；AES-256-GCM 加密保存） |
+| `MODEL-F04` | 编辑连接 | 修改配置；API Key 不可回显，可替换或清除 |
 | `MODEL-F05` | 凭据掩码 | 只显示名称、类型、末四位/状态；不显示明文 |
 | `MODEL-F06` | 模型列表 | provider 返回或手动配置；支持设为默认 |
-| `MODEL-F07` | 能力标签 | text/vision/tools/structured/embedding/rerank |
+| `MODEL-F07` | 能力归属 | 由模型标识决定，只读展示，不提供连接级编辑 |
 | `MODEL-F08` | 测试连接 | 返回延迟、模型列表、最小调用结果/错误 |
 | `MODEL-F09` | 连接状态 | healthy/degraded/failed；不只靠颜色 |
 | `MODEL-F10` | 删除连接 | 提示被节点/工作流引用；不可静默删除 |
@@ -76,10 +76,10 @@
 | 编号 | 功能点 | 说明 |
 | --- | --- | --- |
 | `B-MODEL-01` | 连接 CRUD | workspace 隔离；provider 枚举 |
-| `B-MODEL-02` | 凭据加密 | AES-256-GCM；只返回掩码/`secret_ref` |
-| `B-MODEL-03` | 模型目录 | provider 模型/手填；能力校验 |
+| `B-MODEL-02` | 凭据加密 | API Key 与 `secret_ref` 均以 AES-256-GCM 保存；前端只返回掩码 |
+| `B-MODEL-03` | 模型目录 | provider 模型列表/手填；能力由模型决定 |
 | `B-MODEL-04` | 测试连接 | 最小调用、延迟、错误归一化 |
-| `B-MODEL-05` | 能力注册 | text/vision/tools/structured/embedding/rerank |
+| `B-MODEL-05` | 能力推导 | 由模型标识推导 text/vision/tools/structured/embedding/rerank，不写入连接表 |
 | `B-MODEL-06` | 默认与 fallback | 连接默认 + 节点覆盖；顺序/预算 |
 | `B-MODEL-07` | 路由执行 | worker 读取密钥并发起调用；失败切换 fallback |
 | `B-MODEL-08` | 版本 pin | 连接版本/模型名进入 snapshot |
@@ -99,10 +99,10 @@
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| `GET/POST` | `/api/model-connections` | 列表/新增 |
-| `GET/PATCH/DELETE` | `/api/model-connections/:id` | 详情/编辑/删除 |
-| `POST` | `/api/model-connections/:id/test` | 测试连接 |
-| `GET` | `/api/model-connections/:id/models` | 模型与能力 |
+| `GET/POST` | `/api/model-connections/model_setting` | 列表/新增 |
+| `GET/PATCH/DELETE` | `/api/model-connections/model_setting?provider=openai&id=mc_xxx` | 详情/编辑/删除；`id` 可省略，省略时使用该 Provider 的默认连接 |
+| `POST` | `/api/model-connections/model_setting/test` | 测试连接，请求体传 `provider` 与可选 `id` |
+| `POST` | `/api/model-connections/model_setting/discover-models` | 从供应商拉取可用模型；请求体传 `provider`、可选 `id`、`baseUrl`、`apiKey` |
 | `GET/POST` | `/api/skills` | P1 目录/已安装 |
 | `POST` | `/api/skill-installs` | 安装 |
 | `PATCH/DELETE` | `/api/skill-installs/:id` | 启用/禁用/卸载 |
@@ -112,7 +112,7 @@
 
 ### 3.2 Provider 适配
 
-Agent 和知识库通过同一套 Provider 端口接入模型，密钥只在 worker 内解析：
+Agent 和知识库通过同一套 Provider 端口接入模型；API Key 加密落库，只在 API 测试与 worker 调用时解密，未保存时回退服务端环境变量：
 
 | 能力 | Provider | 当前实现 |
 | --- | --- | --- |

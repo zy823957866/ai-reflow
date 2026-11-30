@@ -82,7 +82,7 @@
       <Button
         variant="ghost"
         class="h-8 flex-1 px-1.5 text-danger hover:bg-danger-soft hover:text-danger"
-        @click="removeKnowledgeBase(activeKb)"
+        @click="requestRemoveKnowledgeBase(activeKb)"
       >
         <Trash2 :size="13" /> 删除
       </Button>
@@ -102,11 +102,21 @@
       @update:open="chunkSettingsOpen = $event"
       @submit="submitChunkSettings"
     />
+    <ConfirmDeleteDialog
+      v-model:open="deleteDialogOpen"
+      title="删除知识库"
+      :description="deleteDescription"
+      :pending="deleting"
+      :error="deleteError"
+      confirm-test-id="confirm-delete-knowledge-base"
+      @confirm="submitRemoveKnowledgeBase"
+    />
   </section>
 </template>
 
 <script setup lang="ts">
 import { BookOpen, LoaderCircle, Pencil, Plus, Search, SlidersHorizontal, Trash2 } from 'lucide-vue-next'
+import ConfirmDeleteDialog from '@/components/ConfirmDeleteDialog.vue'
 import { notifyError } from '@/shared/toast'
 import { useKnowledgeBases } from '../composables/useKnowledgeBases'
 import type { KnowledgeBaseItem } from '../types'
@@ -146,6 +156,19 @@ const chunkSettingsOpen = ref(false)
 const chunkSettingsKnowledgeBase = ref<KnowledgeBaseItem>()
 /** 切片设置保存请求进行中 */
 const savingChunkSettings = ref(false)
+/** 删除确认弹窗开关 */
+const deleteDialogOpen = ref(false)
+/** 待删除的知识库 */
+const deletingKnowledgeBase = ref<KnowledgeBaseItem>()
+/** 删除请求进行中 */
+const deleting = ref(false)
+/** 删除失败提示 */
+const deleteError = ref('')
+const deleteDescription = computed(() => {
+  const knowledgeBase = deletingKnowledgeBase.value
+  if (!knowledgeBase) return '删除后该知识库将从列表中移除，服务端会检查工作流引用。'
+  return `确定删除“${knowledgeBase.name}”吗？删除后该知识库将从列表中移除，服务端会检查工作流引用。`
+})
 
 /** 打开“新建知识库”弹窗 */
 function openCreate() {
@@ -203,16 +226,30 @@ async function submitChunkSettings(value: {
   }
 }
 
-/** 删除知识库：前端确认后调用，失败时弹出错误提示 */
-async function removeKnowledgeBase(knowledgeBase: KnowledgeBaseItem) {
-  if (!window.confirm(`删除“${knowledgeBase.name}”？服务端会检查工作流引用。`)) return
+/** 打开删除知识库确认弹窗。 */
+function requestRemoveKnowledgeBase(knowledgeBase: KnowledgeBaseItem) {
+  if (deleting.value) return
+  deletingKnowledgeBase.value = knowledgeBase
+  deleteError.value = ''
+  deleteDialogOpen.value = true
+}
+
+/** 确认删除知识库，失败信息保留在确认弹窗内。 */
+async function submitRemoveKnowledgeBase() {
+  const knowledgeBase = deletingKnowledgeBase.value
+  if (!knowledgeBase || deleting.value) return
+  deleting.value = true
+  deleteError.value = ''
   try {
     await remove(knowledgeBase)
+    deleteDialogOpen.value = false
+    deletingKnowledgeBase.value = undefined
   } catch (error) {
-    notifyError({
-      title: '删除知识库失败',
-      description: apiErrorText(error),
-    })
+    deleteError.value = error instanceof Error && error.message
+      ? error.message
+      : '删除知识库失败，请稍后重试。'
+  } finally {
+    deleting.value = false
   }
 }
 

@@ -1,6 +1,12 @@
-import { createCipheriv, createHash, randomBytes } from 'node:crypto'
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHash,
+  randomBytes,
+} from 'node:crypto'
 import { AppError } from '@ai-reflow/core'
 import { loadEnvironment } from '../../config'
+import type { DatabaseClient } from '../client'
 import { jsonb, type Transaction } from './helpers'
 
 /**
@@ -39,7 +45,7 @@ export async function resolveSecretReference(
     limit 1
   `
   if (existing) return existing.id
-  const encrypted = encryptSecretReference(secretRef)
+  const encrypted = encryptSecret(secretRef)
   const [created] = await transaction<Array<{ id: string }>>`
     insert into credentials (
       user_id, name, kind, ciphertext, iv, auth_tag, key_version,
@@ -54,6 +60,78 @@ export async function resolveSecretReference(
     returning id
   `
   return created.id
+}
+
+/**
+ * 加密保存模型连接的真实 API Key，只返回掩码。
+ *
+ * 与 secret:// 引用不同，这里保存的是可直接用于供应商调用的明文密钥；
+ * 数据库只保留 AES-256-GCM 密文，前端只能读取掩码。
+ *
+ * @param transaction 当前数据库事务。
+ * @param userId 当前 workspace 内部 ID。
+ * @param apiKey 供应商 API Key。
+ * @param provider 供应商标识，用于掩码展示。
+ * @returns 凭据内部 ID 与掩码。
+ */
+export async function storeModelApiKey(
+  transaction: Transaction,
+  userId: string,
+  apiKey: string,
+  provider: string,
+) {
+  const name = `model-api-key-${randomBytes(6).toString('hex')}`
+  const encrypted = encryptSecret(apiKey)
+  const maskedHint = `${provider} · •••• ${maskTail(apiKey)}`
+  const [created] = await transaction<Array<{ id: string }>>`
+    insert into credentials (
+      user_id, name, kind, ciphertext, iv, auth_tag, key_version,
+      masked_hint, metadata
+    )
+    values (
+      ${userId}, ${name}, ${'api_key'}, ${encrypted.ciphertext},
+      ${encrypted.iv}, ${encrypted.authTag}, ${1}, ${maskedHint},
+      ${jsonb(transaction, {
+        external: false,
+        type: 'model-api-key',
+        provider,
+      })}
+    )
+    returning id
+  `
+  return { credentialId: created.id, maskedHint }
+}
+
+/**
+ * 读取模型连接保存的 API Key 明文。
+ *
+ * 只有 metadata.type 为 model-api-key 的凭据会被解密；secret:// 引用
+ * 仍然依赖 worker 环境变量解析，避免把引用字符串误当成 API Key 使用。
+ *
+ * @param sql 数据库连接或事务。
+ * @param userId 当前 workspace 内部 ID。
+ * @param credentialId 凭据内部 ID。
+ * @returns API Key 明文；不是模型 API Key 时返回 null。
+ */
+export async function readModelApiKey(
+  sql: DatabaseClient | Transaction,
+  userId: string,
+  credentialId: string,
+) {
+  const [row] = await sql<Array<{
+    ciphertext: string
+    iv: string
+    auth_tag: string
+    metadata: { type?: string } | null
+  }>>`
+    select ciphertext, iv, auth_tag, metadata
+    from credentials
+    where user_id = ${userId}
+      and id = ${credentialId}
+    limit 1
+  `
+  if (!row || row.metadata?.type !== 'model-api-key') return null
+  return decryptSecret(row)
 }
 
 /**
@@ -76,7 +154,7 @@ export async function storeInboundMcpToken(
 ) {
   const tokenHash = createHash('sha256').update(input.token).digest('hex')
   const name = `mcp-inbound-${input.exposurePublicId}-${randomBytes(4).toString('hex')}`
-  const encrypted = encryptSecretReference(input.token)
+  const encrypted = encryptSecret(input.token)
   const maskedHint = `AI Reflow MCP · •••• ${input.token.slice(-4).toUpperCase()}`
   const [created] = await transaction<Array<{ id: string }>>`
     insert into credentials (
@@ -107,19 +185,19 @@ export async function storeInboundMcpToken(
 }
 
 /**
- * 使用 AES-256-GCM 加密 secret_ref。
+ * 使用 AES-256-GCM 加密凭据值。
  *
- * @param secretRef 只描述外部密钥位置的引用。
+ * @param value 需要落库的密钥或 secret:// 引用。
  * @returns 数据库 ciphertext、iv 和 auth tag。
  */
-function encryptSecretReference(secretRef: string) {
+function encryptSecret(value: string) {
   const key = createHash('sha256')
     .update(loadEnvironment().ENCRYPTION_KEY)
     .digest()
   const iv = randomBytes(12)
   const cipher = createCipheriv('aes-256-gcm', key, iv)
   const ciphertext = Buffer.concat([
-    cipher.update(secretRef, 'utf8'),
+    cipher.update(value, 'utf8'),
     cipher.final(),
   ]).toString('base64')
   return {
@@ -127,4 +205,40 @@ function encryptSecretReference(secretRef: string) {
     iv: iv.toString('base64'),
     authTag: cipher.getAuthTag().toString('base64'),
   }
+}
+
+/**
+ * 解密加密凭据。
+ *
+ * @param row 数据库密文、iv 和 auth tag。
+ * @returns 凭据明文。
+ */
+function decryptSecret(row: {
+  ciphertext: string
+  iv: string
+  auth_tag: string
+}) {
+  const key = createHash('sha256')
+    .update(loadEnvironment().ENCRYPTION_KEY)
+    .digest()
+  const decipher = createDecipheriv(
+    'aes-256-gcm',
+    key,
+    Buffer.from(row.iv, 'base64'),
+  )
+  decipher.setAuthTag(Buffer.from(row.auth_tag, 'base64'))
+  return Buffer.concat([
+    decipher.update(Buffer.from(row.ciphertext, 'base64')),
+    decipher.final(),
+  ]).toString('utf8')
+}
+
+/**
+ * 取密钥末四位用于掩码展示。
+ *
+ * @param value 密钥值。
+ * @returns 大写末四位。
+ */
+function maskTail(value: string) {
+  return value.slice(-4).toUpperCase()
 }

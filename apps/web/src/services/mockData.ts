@@ -1,6 +1,10 @@
+/**
+ * 工作流设计器的内存演示数据。
+ *
+ * 仅由 mockPort 使用，数据存放在 localStorage，不会写入数据库。
+ */
 import {
   getNodeRegistration,
-  getNodeRegistrations,
 } from '@/shared/registry'
 import { registerBuiltinNodes } from '@/shared/nodes'
 import type {
@@ -133,7 +137,7 @@ const supportDefinition: WorkflowDefinition = {
     }),
     makeNode('llm', 'n_llm', '生成回答', 568, 216, {
       mode: 'generate',
-      modelConnectionId: 'mc_openai_gpt4o',
+      modelConnectionId: '',
       temperature: 0.7,
       maxTokens: 2048,
       systemPrompt: '你是 Acme 的资深客服，只依据资料回答用户。资料：{{ $node.n_kb.output.context }}',
@@ -198,7 +202,7 @@ const leadDefinition: WorkflowDefinition = {
     }),
     makeNode('llm', 'lead_llm', 'BANT 维度评分', 560, 150, {
       mode: 'structured',
-      modelConnectionId: 'mc_openai_gpt4o',
+      modelConnectionId: '',
       prompt: '分析线索并输出 BANT 评分：{{ $node.lead_tool.output.result }}',
     }),
     makeNode('variable', 'lead_var', '写入评分', 820, 150, {
@@ -239,7 +243,7 @@ const reportDefinition: WorkflowDefinition = {
     }),
     makeNode('llm', 'report_llm', '生成周报', 730, 180, {
       mode: 'generate',
-      modelConnectionId: 'mc_openai_gpt4o',
+      modelConnectionId: '',
       prompt: '根据 {{ $input.data }} 生成团队周报',
     }),
     makeNode('template', 'report_template', '排版', 960, 180),
@@ -1323,154 +1327,5 @@ export function replayRun(runId: string) {
     trigger: run.trigger,
     versionId: run.versionId,
     version: run.version,
-  })
-}
-
-export const knowledgeBases = [
-  {
-    id: 'kb_product_docs',
-    name: '产品文档',
-    description: 'Acme 产品帮助中心与版本说明',
-    documents: 640,
-    chunks: 2840,
-    status: 'ready',
-    updatedAt: iso(35 * 60 * 1000),
-  },
-  {
-    id: 'kb_policies',
-    name: '售后与政策',
-    description: '退款、退货、服务等级与合规政策',
-    documents: 48,
-    chunks: 391,
-    status: 'ready',
-    updatedAt: iso(7 * HOUR),
-  },
-  {
-    id: 'kb_sales',
-    name: '销售赋能',
-    description: '产品报价、竞品对比与销售话术',
-    documents: 126,
-    chunks: 882,
-    status: 'indexing',
-    updatedAt: iso(4 * HOUR),
-  },
-]
-
-export const modelConnections = [
-  {
-    id: 'mc_openai_gpt4o',
-    provider: 'OpenAI',
-    name: 'GPT-4o',
-    model: 'gpt-4o',
-    status: 'ready',
-    default: true,
-    usage: 0.68,
-    latencyMs: 820,
-  },
-  {
-    id: 'mc_openai_mini',
-    provider: 'OpenAI',
-    name: 'GPT-4.1 mini',
-    model: 'gpt-4.1-mini',
-    status: 'ready',
-    default: false,
-    usage: 0.21,
-    latencyMs: 430,
-  },
-  {
-    id: 'mc_claude',
-    provider: 'Anthropic',
-    name: 'Claude Sonnet',
-    model: 'claude-sonnet-4',
-    status: 'ready',
-    default: false,
-    usage: 0.11,
-    latencyMs: 960,
-  },
-]
-
-export const mcpServers = [
-  {
-    id: 'mcp_github',
-    name: 'GitHub',
-    endpoint: 'https://mcp.github.com',
-    status: 'online',
-    tools: 9,
-    calls: 1284,
-    latencyMs: 74,
-  },
-  {
-    id: 'mcp_notion',
-    name: 'Notion',
-    endpoint: 'stdio://notion-mcp',
-    status: 'online',
-    tools: 6,
-    calls: 328,
-    latencyMs: 112,
-  },
-  {
-    id: 'mcp_filesystem',
-    name: 'Filesystem',
-    endpoint: 'stdio://filesystem',
-    status: 'error',
-    tools: 4,
-    calls: 42,
-    latencyMs: 0,
-  },
-]
-
-export const workflowTools = [
-  { id: 'tool_support', workflowId: 'wf_support', name: 'run_support_knowledge', description: '客服知识问答', serverId: 'mcp_reflow', tokens: 2 },
-  { id: 'tool_lead', workflowId: 'wf_lead_scoring', name: 'run_lead_scoring', description: '销售线索评分', serverId: 'mcp_reflow', tokens: 1 },
-]
-
-export const templates = [
-  { id: 'tpl_support', name: '客服知识问答', description: '文档检索、引用与低置信度转人工。', category: '客服', nodes: 9, installs: 1284, featured: true },
-  { id: 'tpl_lead', name: '销售线索评分', description: 'HTTP 拉取 CRM 数据并通过 BANT 规则评分。', category: '销售', nodes: 5, installs: 866, featured: true },
-  { id: 'tpl_report', name: '团队周报生成', description: '并行取数、汇总并生成结构化周报。', category: '运营', nodes: 8, installs: 521, featured: false },
-  { id: 'tpl_ticket', name: '工单分类路由', description: '意图分类后路由到不同处理队列。', category: '客服', nodes: 7, installs: 704, featured: false },
-]
-
-export const plugins = [
-  { id: 'plugin_jira', name: 'Jira Connector', author: 'Reflow Labs', description: '查询、创建与更新 Jira Issue。', category: '工具连接', nodes: 3, installed: true, version: '1.4.2' },
-  { id: 'plugin_feishu', name: '飞书消息', author: 'Reflow Labs', description: '发送卡片、文档与多维表消息。', category: '通知', nodes: 2, installed: false, version: '1.2.0' },
-  { id: 'plugin_presidio', name: 'PII Guard', author: 'Community', description: '识别并脱敏常见个人信息。', category: '安全', nodes: 1, installed: true, version: '0.9.8' },
-  { id: 'plugin_sql', name: 'SQL Inspector', author: 'Reflow Labs', description: '只读 SQL 预览、风险与查询计划。', category: '数据', nodes: 2, installed: false, version: '1.1.5' },
-]
-
-export const recentRuns = getRuns
-export const nodeCount = getNodeRegistrations().length
-
-/** 清除浏览器中的演示数据并重新加载页面。 */
-export function resetDemoData() {
-  localStorage.removeItem(STORAGE_KEY)
-  window.location.reload()
-}
-
-/**
- * 将 ISO 时间转换为相对时间。
- * @param value ISO 时间字符串。
- * @returns 中文相对时间。
- */
-export function relativeTime(value: string) {
-  const diff = Date.now() - Date.parse(value)
-  if (diff < 60 * 1000) return '刚刚'
-  if (diff < HOUR) return `${Math.floor(diff / 60000)} 分钟前`
-  if (diff < 24 * HOUR) return `${Math.floor(diff / HOUR)} 小时前`
-  return `${Math.floor(diff / (24 * HOUR))} 天前`
-}
-
-/**
- * 格式化短日期时间。
- * @param value 可选 ISO 时间字符串。
- * @returns 中文日期时间。
- */
-export function formatDateTime(value?: string) {
-  if (!value) return '-'
-  return new Date(value).toLocaleString('zh-CN', {
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
   })
 }

@@ -23,7 +23,7 @@
       @open="openDocument"
       @retry="retryDocument"
       @reindex="requestRebuildDocument"
-      @remove="deleteDocument"
+      @remove="requestDeleteDocument"
       @show-error="showDocumentError"
     />
   </section>
@@ -53,10 +53,21 @@
     @rebuild="requestRebuildDocument"
     @show-error="showDocumentError"
   />
+  <ConfirmDeleteDialog
+    :open="deleteDialogOpen"
+    title="删除文档"
+    :description="deleteDescription"
+    :pending="deletePending"
+    :error="deleteError"
+    confirm-test-id="confirm-delete-knowledge-document"
+    @update:open="updateDeleteDialogOpen"
+    @confirm="submitDeleteDocument"
+  />
 </template>
 
 <script setup lang="ts">
 import { Plus } from 'lucide-vue-next'
+import ConfirmDeleteDialog from '@/components/ConfirmDeleteDialog.vue'
 import { useKnowledgeDocuments } from '../composables/useKnowledgeDocuments'
 import DocumentPreviewDrawer from './DocumentPreviewDrawer.vue'
 import KnowledgeDocumentTable from './KnowledgeDocumentTable.vue'
@@ -75,6 +86,10 @@ const {
   reindexDialogOpen,
   reindexTarget,
   reindexRunning,
+  deleteDialogOpen,
+  deletePending,
+  deleteError,
+  deleteDescription,
   documentDrawerOpen,
   selectedDocument,
   documentChunks,
@@ -88,7 +103,9 @@ const {
   openDocument,
   retryDocument,
   requestRebuildDocument,
-  deleteDocument,
+  requestDeleteDocument,
+  updateDeleteDialogOpen,
+  submitDeleteDocument,
   showDocumentError,
 } = useKnowledgeDocuments()
 </script>

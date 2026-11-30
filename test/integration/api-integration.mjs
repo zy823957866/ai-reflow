@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
 import { createAgentRuntime } from '@ai-reflow/capabilities'
 import {
   AgentConversationRepository,
@@ -6,6 +7,10 @@ import {
   KnowledgeRepository,
   createDatabase,
 } from '@ai-reflow/platform'
+import {
+  SESSION_COOKIE_NAME,
+  signSessionToken,
+} from '../../apps/server/src/auth.ts'
 import { createPostgresAgentCheckpointer } from '../../apps/worker/src/agent-runtime-factory.ts'
 
 const apiBaseUrl = process.env.API_BASE_URL
@@ -16,6 +21,33 @@ const integrationPluginId = 'com.ai-reflow.integration.fixture'
 const integrationPluginVersions = ['1.0.0', '1.1.0']
 const integrationToolName = 'run_support_integration'
 const results = []
+let integrationSessionCookie = ''
+let integrationModelId = ''
+
+/**
+ * 使用服务端会话签名建立集成测试管理员会话。
+ *
+ * @param sql 数据库连接。
+ * @returns {Promise<void>}
+ */
+async function initializeIntegrationSession(sql) {
+  const [admin] = await sql`
+    select id, role
+    from users
+    where role = 'admin' and status = 1
+    order by created_at
+    limit 1
+  `
+  if (!admin) throw new Error('缺少启用的管理员用户，无法建立集成测试会话。')
+  const secret = process.env.SESSION_SECRET ?? process.env.ENCRYPTION_KEY
+  if (!secret) throw new Error('缺少 SESSION_SECRET/ENCRYPTION_KEY。')
+  const token = signSessionToken({
+    userId: admin.id,
+    role: admin.role,
+    secret,
+  })
+  integrationSessionCookie = `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`
+}
 
 /**
  * 等待异步任务完成并返回结果。
@@ -108,6 +140,7 @@ async function api(path, options = {}) {
     headers: {
       Accept: 'application/json',
       ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+      ...(integrationSessionCookie ? { Cookie: integrationSessionCookie } : {}),
       ...headers,
     },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -272,47 +305,399 @@ async function preparePluginFixture(sql) {
 }
 
 /**
- * 验证模型连接 CRUD 与模型元数据读取。
+ * 启动本地 OpenAI-compatible mock，验证模型连接测试的真实请求。
+ *
+ * @returns {Promise<{
+ *   origin: string,
+ *   requests: {
+ *     models: Array<{ path: string, authorization: string | null }>,
+ *     chat: Array<{
+ *       path: string,
+ *       authorization: string | null,
+ *       body: Record<string, unknown>
+ *     }>
+ *   },
+ *   close: () => Promise<void>
+ * }>} mock 服务信息。
  */
-async function testModels() {
-  const listed = await api('/api/model-connections')
-  assert.ok(Array.isArray(listed.data), '模型连接列表必须是数组。')
-  assert.ok(listed.data.length > 0, 'seed 后模型连接列表不能为空。')
+async function startMockOpenAIServer() {
+  const requests = { models: [], chat: [] }
+  const server = createServer((request, response) => {
+    const chunks = []
+    request.on('data', (chunk) => chunks.push(chunk))
+    request.on('end', () => {
+      const send = (status, body) => {
+        response.writeHead(status, { 'content-type': 'application/json' })
+        response.end(JSON.stringify(body))
+      }
+      const path = new URL(request.url ?? '/', 'http://127.0.0.1').pathname
+      const authorization = request.headers.authorization ?? null
+      if (path.endsWith('/models')) {
+        requests.models.push({ path, authorization })
+        if (path === '/v1/models') {
+          if (!authorization) {
+            send(401, { error: { message: 'missing authorization' } })
+            return
+          }
+          send(200, {
+            object: 'list',
+            data: [{ id: 'mock-chat-model', object: 'model' }],
+          })
+          return
+        }
+        if (path === '/v1/models-405/models') {
+          send(405, { error: { message: 'method not allowed' } })
+          return
+        }
+        send(404, { error: { message: 'models endpoint unsupported' } })
+        return
+      }
+      if (path.endsWith('/chat/completions')) {
+        const body = chunks.length
+          ? JSON.parse(Buffer.concat(chunks).toString('utf8'))
+          : {}
+        requests.chat.push({ path, authorization, body })
+        if (!authorization) {
+          send(401, { error: { message: 'missing authorization' } })
+          return
+        }
+        if (path === '/v1/chat-auth-fail/chat/completions') {
+          send(401, { error: { message: 'invalid api key' } })
+          return
+        }
+        if (path === '/v1/chat-rate-limited/chat/completions') {
+          send(429, { error: { message: 'rate limited' } })
+          return
+        }
+        if (path === '/v1/chat-unavailable/chat/completions') {
+          send(503, { error: { message: 'provider unavailable' } })
+          return
+        }
+        if (path === '/v1/chat-request-failed/chat/completions') {
+          send(400, { error: { message: 'invalid request' } })
+          return
+        }
+        send(200, {
+          id: 'chatcmpl-integration',
+          object: 'chat.completion',
+          model: body.model,
+          choices: [{
+            index: 0,
+            message: { role: 'assistant', content: '' },
+            finish_reason: 'length',
+          }],
+          usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+        })
+        return
+      }
+      send(404, { error: { message: 'not found' } })
+    })
+  })
+  await new Promise((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', resolve)
+  })
+  const address = server.address()
+  if (!address || typeof address === 'string') {
+    server.close()
+    throw new Error('无法启动本地模型 mock 服务。')
+  }
+  return {
+    origin: `http://127.0.0.1:${address.port}`,
+    requests,
+    close: () => new Promise((resolve, reject) => {
+      server.close((error) => error ? reject(error) : resolve())
+    }),
+  }
+}
 
-  const created = await api('/api/model-connections', {
+/**
+ * 构造固定模型设置资源路径。
+ *
+ * @param {string} provider 供应商标识。
+ * @param {string} [id] 可选连接 ID，用于同 Provider 多连接消歧。
+ * @returns {string} 带选择器查询参数的模型设置路径。
+ */
+function modelSettingPath(provider, id) {
+  const query = new URLSearchParams({ provider })
+  if (id) query.set('id', id)
+  return `/api/model-connections/model_setting?${query}`
+}
+
+/**
+ * 确保集成测试至少有一个启用的模型连接。
+ *
+ * 已有连接时复用；没有连接时临时创建一个，并在测试结束时清理。
+ *
+ * @returns {Promise<object>} 可用于后续测试的模型连接。
+ */
+async function ensureIntegrationModel() {
+  const settingPath = '/api/model-connections/model_setting'
+  const listed = await api(settingPath)
+  assert.ok(Array.isArray(listed.data), '模型连接列表必须是数组。')
+  const existing = listed.data.find((item) => item.enabled && item.isDefault)
+    ?? listed.data.find((item) => item.enabled)
+  if (existing) return existing
+  const created = await api(settingPath, {
+    method: 'POST',
+    expectedStatus: [201],
+    body: {
+      name: `集成基线模型 ${runStamp}`,
+      provider: 'openai',
+      defaultModel: 'baseline-model',
+      contextWindow: 8192,
+      isDefault: true,
+      enabled: true,
+    },
+  })
+  integrationModelId = created.data.id
+  return created.data
+}
+
+/**
+ * 验证模型连接 CRUD 与模型元数据读取。
+ *
+ * @param sql 数据库连接，用于验证凭据真实落库。
+ */
+async function testModels(sql, baselineModel) {
+  const settingPath = '/api/model-connections/model_setting'
+  const listed = await api(settingPath)
+  assert.ok(Array.isArray(listed.data), '模型连接列表必须是数组。')
+  assert.ok(listed.data.length > 0, '集成测试需要至少一个模型连接。')
+  const providerDefault = await api(modelSettingPath(baselineModel.provider))
+  assert.equal(providerDefault.data.provider, baselineModel.provider)
+  assert.equal(providerDefault.data.isDefault, true, '仅传 provider 时应选择该 Provider 的默认连接。')
+  const exactConnection = await api(
+    modelSettingPath(baselineModel.provider, baselineModel.id),
+  )
+  assert.equal(exactConnection.data.id, baselineModel.id)
+
+  const mock = await startMockOpenAIServer()
+  const apiKey = `sk-integration-${runStamp}`
+  const replacementKey = `sk-replacement-${runStamp}`
+  let modelId
+  try {
+  const created = await api(settingPath, {
     method: 'POST',
     expectedStatus: [201],
     body: {
       name: `集成模型 ${runStamp}`,
       provider: 'openai',
-      baseUrl: 'https://api.openai.com/v1',
-      defaultModel: 'gpt-4.1-mini',
+      baseUrl: `${mock.origin}/v1`,
+      defaultModel: 'mock-chat-model',
       contextWindow: 8192,
-      capabilities: ['text', 'structured'],
-      fallbackOrder: ['gpt-4.1-mini'],
-      secretRef: `secret://workspace/integration-model-${runStamp}`,
+      fallbackOrder: ['mock-chat-model'],
+      apiKey,
       enabled: false,
     },
   })
-  const modelId = created.data.id
+  modelId = created.data.id
   assert.ok(modelId)
+  assert.equal(created.data.hasApiKey, true, '新建连接应保存 API Key。')
+  assert.match(created.data.credentialMask, /••••/, 'API Key 只能返回掩码。')
+  assert.equal(created.data.secretRef, undefined, 'API Key 不应伪装成 secret:// 引用。')
 
-  const fetched = await api(`/api/model-connections/${modelId}`)
+  const [storedCredential] = await sql`
+    select m.credential_id, c.metadata
+    from model_connections m
+    left join credentials c on c.id = m.credential_id
+    where m.public_id = ${modelId}
+  `
+  assert.ok(storedCredential?.credential_id, 'API Key 必须真实引用 credentials 记录。')
+  assert.equal(storedCredential.metadata?.type, 'model-api-key')
+  const initialCredentialId = storedCredential.credential_id
+
+  const tested = await api(`${settingPath}/test`, {
+    method: 'POST',
+    expectedStatus: [201],
+    body: { provider: 'openai', id: modelId },
+  })
+  assert.equal(tested.data.ok, true)
+  assert.ok(tested.data.latencyMs >= 0)
+  assert.deepEqual(tested.data.models, ['mock-chat-model'])
+  const firstChat = mock.requests.chat.at(-1)
+  assert.equal(firstChat?.authorization, `Bearer ${apiKey}`)
+  assert.equal(firstChat?.body.model, 'mock-chat-model')
+  assert.deepEqual(firstChat?.body.messages, [{ role: 'user', content: 'ping' }])
+  assert.equal(firstChat?.body.max_tokens, 1)
+  assert.equal(firstChat?.body.temperature, 0)
+  assert.equal(firstChat?.body.stream, false)
+
+  const discoveredFromForm = await api(`${settingPath}/discover-models`, {
+    method: 'POST',
+    expectedStatus: [201],
+    body: {
+      provider: 'openai',
+      baseUrl: `${mock.origin}/v1`,
+      apiKey,
+    },
+  })
+  assert.deepEqual(
+    discoveredFromForm.data.models,
+    ['mock-chat-model'],
+    '新建表单应能直接拉取供应商模型列表。',
+  )
+  const discoveredFromStored = await api(`${settingPath}/discover-models`, {
+    method: 'POST',
+    expectedStatus: [201],
+    body: { provider: 'openai', id: modelId },
+  })
+  assert.deepEqual(
+    discoveredFromStored.data.models,
+    ['mock-chat-model'],
+    '已保存连接应复用加密凭据拉取模型列表。',
+  )
+
+  const fetched = await api(modelSettingPath('openai', modelId))
   assert.equal(fetched.data.id, modelId)
-  const updated = await api(`/api/model-connections/${modelId}`, {
+  const wrongProvider = await api(modelSettingPath('anthropic', modelId), {
+    expectedStatus: [404],
+  })
+  assert.equal(wrongProvider.data.error?.code, 'NOT_FOUND')
+  const updated = await api(modelSettingPath('openai', modelId), {
     method: 'PATCH',
-    body: { contextWindow: 16384, enabled: true },
+    body: { contextWindow: 16384, enabled: true, apiKey: replacementKey },
   })
   assert.equal(updated.data.contextWindow, 16384)
   assert.equal(updated.data.enabled, true)
-  const models = await api(`/api/model-connections/${modelId}/models`)
-  assert.ok(Array.isArray(models.data), '模型元数据必须返回数组。')
-  assert.ok(models.data.some((model) => model.id === 'gpt-4.1-mini'))
+  assert.equal(updated.data.hasApiKey, true)
+  const retested = await api(`${settingPath}/test`, {
+    method: 'POST',
+    expectedStatus: [201],
+    body: { provider: 'openai', id: modelId },
+  })
+  assert.equal(retested.data.ok, true)
+  assert.equal(
+    mock.requests.chat.at(-1)?.authorization,
+    `Bearer ${replacementKey}`,
+    '替换后的 API Key 必须用于真实测试。',
+  )
+  const [replacementCredential] = await sql`
+    select m.credential_id
+    from model_connections m
+    where m.public_id = ${modelId}
+  `
+  assert.ok(replacementCredential?.credential_id)
+  assert.notEqual(replacementCredential.credential_id, initialCredentialId)
+  const [staleCredential] = await sql`
+    select id
+    from credentials
+    where id = ${initialCredentialId}
+  `
+  assert.equal(staleCredential, undefined, '替换 API Key 后应删除旧凭据。')
 
-  const removed = await api(`/api/model-connections/${modelId}`, {
+  const fallbackUpdated = await api(modelSettingPath('openai', modelId), {
+    method: 'PATCH',
+    body: {
+      baseUrl: `${mock.origin}/v1/no-models`,
+      defaultModel: 'mock-fallback-model',
+    },
+  })
+  assert.equal(fallbackUpdated.data.model, 'mock-fallback-model')
+  const fallbackTested = await api(`${settingPath}/test`, {
+    method: 'POST',
+    expectedStatus: [201],
+    body: { provider: 'openai', id: modelId },
+  })
+  assert.equal(fallbackTested.data.ok, true)
+  assert.deepEqual(fallbackTested.data.models, ['mock-fallback-model'])
+
+  await api(modelSettingPath('openai', modelId), {
+    method: 'PATCH',
+    body: {
+      baseUrl: `${mock.origin}/v1/models-405`,
+      defaultModel: 'mock-method-fallback',
+    },
+  })
+  const methodFallbackTested = await api(`${settingPath}/test`, {
+    method: 'POST',
+    expectedStatus: [201],
+    body: { provider: 'openai', id: modelId },
+  })
+  assert.equal(methodFallbackTested.data.ok, true)
+  assert.deepEqual(methodFallbackTested.data.models, ['mock-method-fallback'])
+
+  await api(modelSettingPath('openai', modelId), {
+    method: 'PATCH',
+    body: { baseUrl: `${mock.origin}/v1/chat-auth-fail` },
+  })
+  const unauthorized = await api(`${settingPath}/test`, {
+    method: 'POST',
+    expectedStatus: [422],
+    body: { provider: 'openai', id: modelId },
+  })
+  assert.equal(unauthorized.data.error?.code, 'MODEL_AUTH_FAILED')
+  const authFailed = await api(modelSettingPath('openai', modelId))
+  assert.equal(authFailed.data.status, 'failed')
+
+  await api(modelSettingPath('openai', modelId), {
+    method: 'PATCH',
+    body: { baseUrl: `${mock.origin}/v1/chat-rate-limited` },
+  })
+  const rateLimited = await api(`${settingPath}/test`, {
+    method: 'POST',
+    expectedStatus: [429],
+    body: { provider: 'openai', id: modelId },
+  })
+  assert.equal(rateLimited.data.error?.code, 'MODEL_RATE_LIMITED')
+  const degraded = await api(modelSettingPath('openai', modelId))
+  assert.equal(degraded.data.status, 'degraded')
+
+  await api(modelSettingPath('openai', modelId), {
+    method: 'PATCH',
+    body: { baseUrl: `${mock.origin}/v1/chat-unavailable` },
+  })
+  const unavailable = await api(`${settingPath}/test`, {
+    method: 'POST',
+    expectedStatus: [502],
+    body: { provider: 'openai', id: modelId },
+  })
+  assert.equal(unavailable.data.error?.code, 'MODEL_UNAVAILABLE')
+
+  await api(modelSettingPath('openai', modelId), {
+    method: 'PATCH',
+    body: { baseUrl: `${mock.origin}/v1/chat-request-failed` },
+  })
+  const requestFailed = await api(`${settingPath}/test`, {
+    method: 'POST',
+    expectedStatus: [422],
+    body: { provider: 'openai', id: modelId },
+  })
+  assert.equal(requestFailed.data.error?.code, 'MODEL_REQUEST_FAILED')
+
+  const cleared = await api(modelSettingPath('openai', modelId), {
+    method: 'PATCH',
+    body: { clearApiKey: true },
+  })
+  assert.equal(cleared.data.hasApiKey, false, 'clearApiKey 应删除已保存的 API Key。')
+  const [clearedRow] = await sql`
+    select m.credential_id
+    from model_connections m
+    where m.public_id = ${modelId}
+  `
+  assert.equal(clearedRow?.credential_id, null)
+  const [removedCredential] = await sql`
+    select id
+    from credentials
+    where id = ${replacementCredential.credential_id}
+  `
+  assert.equal(removedCredential, undefined, '清除 API Key 后应删除凭据。')
+
+  const removed = await api(modelSettingPath('openai', modelId), {
     method: 'DELETE',
   })
   assert.equal(removed.data.deleted, true)
+  modelId = undefined
+  } finally {
+    if (modelId) {
+      await api(modelSettingPath('openai', modelId), {
+        method: 'DELETE',
+      }).catch((error) => {
+        console.warn(`模型测试清理失败：${error instanceof Error ? error.message : error}`)
+      })
+    }
+    await mock.close()
+  }
 }
 
 /**
@@ -363,7 +748,7 @@ async function testKnowledge() {
  * 验证 Agent 会话发送的幂等重放，包括同一 key 的并发请求。
  */
 async function testAgentIdempotency() {
-  const models = await api('/api/model-connections')
+  const models = await api('/api/model-connections/model_setting')
   const model = models.data.find((item) => item.enabled)
   assert.ok(model?.id, '幂等测试需要至少一个启用的模型连接。')
   const agent = await api('/api/agents', {
@@ -1166,12 +1551,14 @@ async function runIntegrationSuite() {
   if (!databaseUrl) throw new Error('缺少 DATABASE_URL，无法准备插件 registry 夹具。')
   const { sql } = createDatabase(databaseUrl)
   try {
+    await initializeIntegrationSession(sql)
+    const baselineModel = await ensureIntegrationModel()
     await test('API health', async () => {
       const health = await api('/api/health')
       assert.equal(health.data.ok, true)
       assert.equal(health.data.database, 'up')
     })
-    await test('模型连接闭环', testModels)
+    await test('模型连接闭环', () => testModels(sql, baselineModel))
     await test('知识库闭环', testKnowledge)
     await test('Agent 消息幂等闭环', testAgentIdempotency)
     await test('Postgres checkpoint 恢复', testPostgresCheckpointResume)
@@ -1181,6 +1568,13 @@ async function runIntegrationSuite() {
     await test('入站 MCP 协议闭环', testInboundMcp)
     await test('运行时租约与 reindex 保护', () => testRuntimeFencing(sql))
   } finally {
+    if (integrationModelId) {
+      await api(modelSettingPath('openai', integrationModelId), {
+        method: 'DELETE',
+      }).catch((error) => {
+        console.warn(`清理集成基线模型失败：${error instanceof Error ? error.message : error}`)
+      })
+    }
     await sql.end()
   }
   const total = results.reduce((sum, result) => sum + result.duration, 0)

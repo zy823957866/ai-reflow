@@ -330,6 +330,14 @@
           </DialogFooter>
         </DialogContent>
     </Dialog>
+
+    <ConfirmDeleteDialog
+      v-model:open="nodeDeleteDialogOpen"
+      title="删除节点"
+      :description="nodeDeleteDescription"
+      confirm-test-id="confirm-delete-workflow-nodes"
+      @confirm="confirmDeleteNodes"
+    />
   </div>
 </template>
 
@@ -380,6 +388,7 @@ import {
   X,
 } from 'lucide-vue-next'
 import BrandMark from '@/components/BrandMark.vue'
+import ConfirmDeleteDialog from '@/components/ConfirmDeleteDialog.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import { getNodeRegistration, getDefaultNodeConfig } from '@/shared/registry'
 import { clonePlain } from '@/shared/clone'
@@ -434,6 +443,8 @@ const runEvents = ref<RunEvent[]>([])
 const nodeRunStatuses = ref<Record<string, NodeRunStatus>>({})
 const unsubscribeRun = ref<() => void>()
 const clipboard = ref<{ nodes: WorkflowNode[]; edges: WorkflowEdge[] }>()
+const nodeDeleteDialogOpen = ref(false)
+const nodeDeleteIds = ref<string[]>([])
 let notificationTimer: number | undefined
 let runStart = 0
 let elapsedTimer: number | undefined
@@ -441,6 +452,9 @@ const elapsedLabel = ref('0.0s')
 
 const readonlyMode = computed(() => props.mode !== 'edit')
 const services = computed(() => props.services)
+const nodeDeleteDescription = computed(
+  () => `删除 ${nodeDeleteIds.value.length} 个节点会同时移除关联连线，是否继续？`,
+)
 const definition = computed<WorkflowDefinition>(
   () =>
     designerStore.value?.definition.value ?? {
@@ -839,20 +853,24 @@ function handleModeUpdate(nodeId: string, key: string, value: string) {
 }
 
 /**
- * 确认后删除节点及关联连线。
+ * 打开删除节点确认弹窗。
  * @param nodeIds 待删除节点 ID。
  */
-async function deleteNodes(nodeIds: string[]) {
+function deleteNodes(nodeIds: string[]) {
   if (readonlyMode.value || !designerStore.value || !nodeIds.length) return
-  if (props.services?.confirm) {
-    const confirmed = await props.services.confirm(
-      `删除 ${nodeIds.length} 个节点会同时移除关联连线，是否继续？`,
-    )
-    if (!confirmed) return
-  }
+  nodeDeleteIds.value = [...nodeIds]
+  nodeDeleteDialogOpen.value = true
+}
+
+/** 确认删除节点及关联连线。 */
+function confirmDeleteNodes() {
+  const nodeIds = nodeDeleteIds.value
+  if (readonlyMode.value || !designerStore.value || !nodeIds.length) return
   designerStore.value.removeNodes(nodeIds)
   clearSelection()
   notify('info', `已删除 ${nodeIds.length} 个节点`)
+  nodeDeleteDialogOpen.value = false
+  nodeDeleteIds.value = []
 }
 
 /**

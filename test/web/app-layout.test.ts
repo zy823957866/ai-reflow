@@ -6,6 +6,10 @@ const appLayoutSource = readFileSync(
   new URL('../../apps/web/src/components/AppLayout.vue', import.meta.url),
   'utf8',
 )
+const appSource = readFileSync(
+  new URL('../../apps/web/src/App.vue', import.meta.url),
+  'utf8',
+)
 const menuSource = readFileSync(
   new URL('../../apps/web/src/components/Menu.vue', import.meta.url),
   'utf8',
@@ -22,6 +26,12 @@ test('application header exposes the global logout action', () => {
   )
   assert.match(appLayoutSource, /await auth\.logout\(\)/)
   assert.match(appLayoutSource, /router\.replace\('\/login'\)/)
+})
+
+test('the toast container is mounted once for every layout', () => {
+  assert.match(appSource, /<AppToaster \/>/)
+  assert.match(appSource, /import AppToaster from '@\/components\/AppToaster\.vue'/)
+  assert.doesNotMatch(appLayoutSource, /<AppToaster \/>/)
 })
 
 test('logout button is icon only', () => {

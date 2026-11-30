@@ -40,6 +40,7 @@ export {
   ModelRepository,
   type ModelConnectionInput,
 } from './db/repositories/model-repository'
+export { readModelApiKey } from './db/repositories/credential-store'
 export {
   KnowledgeRepository,
   type KnowledgeDocumentQuery,

@@ -827,6 +827,18 @@
         </div>
       </DialogContent>
   </Dialog>
+
+  <ConfirmDeleteDialog
+    v-model:open="uninstallDialogOpen"
+    title="卸载插件"
+    :description="uninstallDescription"
+    :pending="uninstallPending"
+    :error="uninstallError"
+    confirm-text="确认卸载"
+    pending-text="卸载中"
+    confirm-test-id="confirm-uninstall-plugin"
+    @confirm="confirmUninstall"
+  />
 </template>
 
 <script setup lang="ts">
@@ -880,6 +892,7 @@ import {
   SelectValue,
   Textarea,
 } from '@ai-reflow/ui'
+import ConfirmDeleteDialog from '@/components/ConfirmDeleteDialog.vue'
 import PageHeaderActions from '@/components/PageHeaderActions.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import {
@@ -942,6 +955,10 @@ const detailAudit = ref<Awaited<ReturnType<typeof listPluginAudit>>>([])
 const syncStatus = ref<RegistrySyncStatus | null>(null)
 const workflowNames = ref<Record<string, string>>({})
 const loading = ref(false)
+const uninstallDialogOpen = ref(false)
+const uninstallInstallId = ref('')
+const uninstallPending = ref(false)
+const uninstallError = ref('')
 let searchTimer: number | undefined
 
 const pluginKinds: Array<{ value: PluginKind; label: string }> = [
@@ -993,6 +1010,16 @@ const selectedCredential = computed(() =>
 const planExpired = computed(
   () => Boolean(activePlan.value && Date.parse(activePlan.value.expiresAt) <= Date.now()),
 )
+const uninstallTarget = computed(() => {
+  const install = uninstallInstallId.value ? installById(uninstallInstallId.value) : undefined
+  const entry = install ? getEntry(install.entryId) : undefined
+  return install && entry ? { install, entry } : undefined
+})
+const uninstallDescription = computed(() => {
+  const target = uninstallTarget.value
+  if (!target) return '卸载后运行历史、凭据 secret_ref 和审计记录将保留。'
+  return `确定卸载「${target.entry.name}」吗？会影响 ${target.install.affectedWorkflows.length} 个工作流。运行历史、凭据 secret_ref 和审计记录将保留。`
+})
 
 /** 按搜索、类别、次级筛选和排序生成目录列表。 */
 const filteredPlugins = computed(() => {
@@ -1418,25 +1445,37 @@ async function togglePlugin(installId: string, enabled: boolean) {
 }
 
 /**
- * 卸载前展示引用工作流与历史保留说明。
+ * 打开卸载确认弹窗，展示引用工作流与历史保留说明。
  *
  * @param installId 外部安装 ID。
  */
-async function uninstall(installId: string) {
+function uninstall(installId: string) {
   const install = installById(installId)
   const entry = install ? getEntry(install.entryId) : undefined
   if (!install || !entry) return
-  const confirmed = window.confirm(
-    `卸载「${entry.name}」会影响 ${install.affectedWorkflows.length} 个工作流。\n运行历史、凭据 secret_ref 和审计记录将保留，是否继续？`,
-  )
-  if (!confirmed) return
-  pluginError.value = ''
+  uninstallInstallId.value = installId
+  uninstallError.value = ''
+  uninstallDialogOpen.value = true
+}
+
+/**
+ * 确认卸载插件并刷新安装列表。
+ */
+async function confirmUninstall() {
+  const target = uninstallTarget.value
+  if (!target || uninstallPending.value) return
+  uninstallPending.value = true
+  uninstallError.value = ''
   try {
-    await uninstallPlugin(installId)
+    await uninstallPlugin(target.install.installId)
     await reloadInstalls()
     detailEntry.value = null
+    uninstallDialogOpen.value = false
+    uninstallInstallId.value = ''
   } catch (error) {
-    pluginError.value = error instanceof Error ? error.message : '插件卸载失败。'
+    uninstallError.value = error instanceof Error ? error.message : '插件卸载失败。'
+  } finally {
+    uninstallPending.value = false
   }
 }
 

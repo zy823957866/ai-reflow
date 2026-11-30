@@ -1,26 +1,4 @@
 <template>
-  <PageHeaderActions>
-    <div class="control-shell flex h-[34px] w-[200px] items-center gap-2 rounded-[7px] bg-surface px-2.5 text-subtle max-lg:w-[170px] max-sm:w-[140px] max-[380px]:w-[112px]">
-      <Search :size="14" class="shrink-0" />
-      <Input
-        v-model="searchQuery"
-        data-testid="users-search"
-        class="h-full min-w-0 flex-1 border-0 bg-transparent p-0 text-[12px] shadow-none"
-        placeholder="搜索用户姓名或工号"
-        aria-label="搜索用户"
-      />
-    </div>
-    <Button
-      class="h-[34px] shrink-0 max-sm:w-[34px] max-sm:px-0"
-      aria-label="添加用户"
-      title="添加用户"
-      @click="openCreate"
-    >
-      <Plus :size="14" />
-      <span class="max-sm:hidden">添加用户</span>
-    </Button>
-  </PageHeaderActions>
-
   <main class="flex h-[calc(100vh-62px)] min-h-0 flex-col overflow-hidden bg-[#f8f8fb] px-4 py-4 max-md:px-4 max-md:py-3">
     <div
       v-if="actionError"
@@ -34,6 +12,35 @@
     </div>
 
     <section class="surface flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div class="flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-line px-4 py-2.5">
+        <div class="min-w-0 flex-1">
+          <h2 class="m-0 text-[14px]">用户列表</h2>
+          <p class="mb-0 mt-1 text-[12px] text-subtle max-[620px]:hidden">管理工作区成员账号、角色与登录状态</p>
+        </div>
+        <div class="flex shrink-0 items-center gap-2 max-[620px]:w-full">
+          <div class="control-shell flex h-[34px] w-[200px] min-w-0 items-center gap-2 rounded-[7px] bg-surface px-2.5 text-subtle max-[620px]:w-auto max-[620px]:flex-1">
+            <Search :size="14" class="shrink-0" />
+            <Input
+              v-model="searchQuery"
+              data-testid="users-search"
+              class="h-full min-w-0 flex-1 border-0 bg-transparent p-0 text-[12px] shadow-none"
+              placeholder="搜索用户姓名或工号"
+              aria-label="搜索用户"
+            />
+          </div>
+          <Button
+            size="sm"
+            class="shrink-0"
+            aria-label="添加用户"
+            title="添加用户"
+            @click="openCreate"
+          >
+            <Plus :size="14" />
+            添加用户
+          </Button>
+        </div>
+      </div>
+
       <div class="min-h-0 flex-1 overflow-auto">
         <table class="data-table min-w-[980px]">
           <thead class="sticky top-0 z-10">
@@ -175,11 +182,13 @@
     @submit="submitForm"
   />
 
-  <UserDeleteConfirm
+  <ConfirmDeleteDialog
     v-model:open="deleteOpen"
-    :user="deletingUser"
-    :deleting="deleting"
+    title="删除用户"
+    :description="deleteDescription"
+    :pending="deleting"
     :error="deleteError"
+    confirm-test-id="confirm-delete-user"
     @confirm="submitDelete"
   />
 
@@ -206,10 +215,9 @@ import {
   Trash2,
   X,
 } from 'lucide-vue-next'
-import PageHeaderActions from '@/components/PageHeaderActions.vue'
 import { notifySuccess } from '@/shared/toast'
 import { useAuthStore } from '@/stores'
-import UserDeleteConfirm from './components/UserDeleteConfirm.vue'
+import ConfirmDeleteDialog from '@/components/ConfirmDeleteDialog.vue'
 import UserFormDialog from './components/UserFormDialog.vue'
 import UserPasswordDialog from './components/UserPasswordDialog.vue'
 import {
@@ -255,6 +263,11 @@ const deleting = ref(false)
 const deleteError = ref('')
 
 const filteredUsers = computed(() => filterUsers(users.value, searchQuery.value))
+const deleteDescription = computed(() => {
+  const user = deletingUser.value
+  if (!user) return '删除后该账号将无法登录，并从用户列表中移除。'
+  return `确定删除 ${user.username}（${user.userNo}）吗？删除后该账号将无法登录，并从用户列表中移除。`
+})
 
 function isCurrentUser(user: AuthUser) {
   return auth.user?.id === user.id

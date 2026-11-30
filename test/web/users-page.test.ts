@@ -21,7 +21,7 @@ const formDialogSource = readFileSync(
   'utf8',
 )
 const deleteConfirmSource = readFileSync(
-  new URL('../../apps/web/src/pages/user/components/UserDeleteConfirm.vue', import.meta.url),
+  new URL('../../apps/web/src/components/ConfirmDeleteDialog.vue', import.meta.url),
   'utf8',
 )
 const passwordDialogSource = readFileSync(
@@ -115,13 +115,12 @@ test('create and edit share one form dialog', () => {
 
 test('delete uses the shared alert dialog with a second confirmation', () => {
   assert.match(usersSource, /user-delete-/)
-  assert.match(usersSource, /<UserDeleteConfirm/)
+  assert.match(usersSource, /<ConfirmDeleteDialog/)
   assert.match(deleteConfirmSource, /<AlertDialog/)
   assert.match(deleteConfirmSource, /<AlertDialogContent/)
   assert.match(deleteConfirmSource, /<AlertDialogCancel/)
-  assert.match(deleteConfirmSource, /删除用户/)
-  assert.match(deleteConfirmSource, /删除后该账号将无法登录/)
-  assert.match(deleteConfirmSource, /data-testid="confirm-delete-user"/)
+  assert.match(usersSource, /删除后该账号将无法登录/)
+  assert.match(usersSource, /confirm-test-id="confirm-delete-user"/)
   assert.match(deleteConfirmSource, /variant="destructive"/)
   assert.doesNotMatch(deleteConfirmSource, /<Dialog[\s>]/)
   assert.match(usersSource, /@confirm="submitDelete"/)
@@ -130,8 +129,8 @@ test('delete uses the shared alert dialog with a second confirmation', () => {
   assert.match(alertDialogIndexSource, /export \{ default as AlertDialog \}/)
 })
 
-test('members can change passwords while administrator actions stay hidden', () => {
-  assert.match(usersSource, /v-if="user\.role !== 'admin'"/)
+test('members can change passwords through the shared password dialog', () => {
+  assert.match(usersSource, /:disabled="!canDelete\(user\)"/)
   assert.match(usersSource, /user-password-/)
   assert.match(usersSource, /<UserPasswordDialog/)
   assert.match(usersSource, /updateUserPassword\(target\.id, password\)/)

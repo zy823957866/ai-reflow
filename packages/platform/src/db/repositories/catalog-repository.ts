@@ -168,7 +168,6 @@ export class CatalogRepository {
       provider: string
       base_url: string | null
       default_model: string
-      capabilities: string[]
       fallback_order: string[]
       status: string
       latency_ms: number | null
@@ -178,7 +177,7 @@ export class CatalogRepository {
     }>>`
       select
         m.public_id, m.name, m.provider, m.base_url, m.default_model,
-        m.capabilities, m.fallback_order, m.status, m.latency_ms,
+        m.fallback_order, m.status, m.latency_ms,
         m.is_default, m.enabled, c.masked_hint as credential_hint
       from model_connections m
       left join credentials c on c.id = m.credential_id
@@ -196,7 +195,6 @@ export class CatalogRepository {
       isDefault: row.is_default,
       usage: 0,
       latencyMs: row.latency_ms ?? 0,
-      capabilities: row.capabilities,
       fallbackOrder: row.fallback_order,
       credentialMask: row.credential_hint ?? '未配置',
       credentialStatus: row.credential_hint ? 'valid' : 'expiring',

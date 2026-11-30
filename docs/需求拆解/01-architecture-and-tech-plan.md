@@ -627,7 +627,7 @@ sequenceDiagram
 | `GET/POST` | `/api/mcp/access-tokens` | 入站凭证元数据；不返回明文 |
 | `GET` | `/api/mcp/calls` | MCP 调用审计 |
 | `POST` | `/mcp` | MCP Streamable HTTP endpoint |
-| `GET/POST/PATCH` | `/api/model-connections` | 模型连接 |
+| `GET/POST/PATCH/DELETE` | `/api/model-connections/model_setting` | 模型连接，按 `provider` 与可选 `id` 定位 |
 | `GET/POST` | `/api/skills`、`/api/skill-installs` | P1 Skills |
 | `GET/POST` | `/api/registry/entries` | 市场目录 |
 | `POST` | `/api/registry/install-plan` | 安装计划 |

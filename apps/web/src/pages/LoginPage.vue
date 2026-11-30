@@ -91,14 +91,6 @@
               <span class="text-[11px] text-subtle">忘记密码请联系管理员</span>
             </div>
 
-            <p
-              v-if="inlineError"
-              role="alert"
-              class="m-0 rounded-[6px] border border-[#efbfc1] bg-danger-soft px-3 py-2 text-[12px] leading-5 text-danger"
-            >
-              {{ inlineError }}
-            </p>
-
             <Button type="submit" class="mt-1 h-11 w-full justify-center" :disabled="submitting">
               <LoaderCircle v-if="submitting" :size="15" class="animate-spin" />
               <span>{{ submitting ? '登录中' : '登录' }}</span>
@@ -156,7 +148,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Button, Checkbox, Input, Label } from '@ai-reflow/ui'
 import {
@@ -169,6 +161,7 @@ import {
   UserRound,
 } from 'lucide-vue-next'
 import { useAuthStore } from '@/stores'
+import { notifyError } from '@/shared/toast'
 import {
   loginErrorMessage,
   passwordValidationMessage,
@@ -184,9 +177,6 @@ const password = ref('')
 const passwordVisible = ref(false)
 const rememberMe = ref(false)
 const submitting = ref(false)
-const error = ref('')
-
-const inlineError = computed(() => error.value)
 
 const REMEMBERED_USER_NO_KEY = 'reflow.login.userNo'
 const LEGACY_USERNAME_KEY = 'reflow.login.username'
@@ -201,14 +191,19 @@ onMounted(() => {
 })
 
 async function submit() {
-  error.value = ''
   if (!userNo.value.trim()) {
-    error.value = '请输入工号。'
+    notifyError({
+      title: '请检查登录信息',
+      description: '请输入工号。',
+    })
     return
   }
   const passwordError = passwordValidationMessage(password.value)
   if (passwordError) {
-    error.value = passwordError
+    notifyError({
+      title: '请检查登录信息',
+      description: passwordError,
+    })
     return
   }
 
@@ -222,7 +217,10 @@ async function submit() {
     }
     await router.replace(safeRedirect(route.query.redirect))
   } catch (loginError) {
-    error.value = loginErrorMessage(loginError)
+    notifyError({
+      title: '登录失败',
+      description: loginErrorMessage(loginError),
+    })
   } finally {
     submitting.value = false
   }

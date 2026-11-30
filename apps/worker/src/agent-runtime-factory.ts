@@ -12,6 +12,7 @@ import type {
 } from '@ai-reflow/core'
 import {
   AgentInvocationRepository,
+  readModelApiKey,
   type DatabaseClient,
 } from '@ai-reflow/platform'
 import { PostgresSaver } from '@langchain/langgraph-checkpoint-postgres'
@@ -125,11 +126,16 @@ export function createAgentRuntimeFactory(
         default_model: string
         base_url: string | null
         enabled: boolean
+        credential_id: string | null
+        credential_metadata: { type?: string } | null
       }>>`
-        select provider, default_model, base_url, enabled
-        from model_connections
-        where user_id = ${input.userId}
-          and public_id = ${connectionId}
+        select
+          m.provider, m.default_model, m.base_url, m.enabled,
+          m.credential_id, c.metadata as credential_metadata
+        from model_connections m
+        left join credentials c on c.id = m.credential_id
+        where m.user_id = ${input.userId}
+          and m.public_id = ${connectionId}
         limit 1
       `
       if (!connection?.enabled) {
@@ -138,10 +144,20 @@ export function createAgentRuntimeFactory(
           `模型连接 ${connectionId} 不可用。`,
         )
       }
+      const apiKey =
+        connection.credential_id &&
+        connection.credential_metadata?.type === 'model-api-key'
+          ? await readModelApiKey(
+              input.sql,
+              input.userId,
+              connection.credential_id,
+            )
+          : null
       return {
         provider: connection.provider,
         model: connection.default_model,
         baseUrl: connection.base_url ?? undefined,
+        apiKey: apiKey ?? undefined,
       }
     },
   })

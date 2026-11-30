@@ -221,7 +221,6 @@ export const modelConnections = pgTable('model_connections', {
   provider: text('provider').notNull(),
   baseUrl: text('base_url'),
   defaultModel: text('default_model').notNull(),
-  capabilities: jsonb('capabilities').notNull().default([]),
   credentialId: uuid('credential_id'),
   fallbackOrder: jsonb('fallback_order').notNull().default([]),
   contextWindow: integer('context_window').notNull().default(0),

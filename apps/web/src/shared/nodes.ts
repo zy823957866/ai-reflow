@@ -95,7 +95,7 @@ const fields = {
       widget: 'model-picker',
       required: true,
       group: '模型参数',
-      defaultValue: 'mc_openai_gpt4o',
+      defaultValue: '',
     },
     {
       key: 'temperature',
@@ -444,7 +444,7 @@ const fields = {
       widget: 'model-picker',
       required: true,
       group: '模型与指令',
-      defaultValue: 'mc_openai_gpt4o',
+      defaultValue: '',
     },
     {
       key: 'instructions',

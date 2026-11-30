@@ -68,7 +68,9 @@ const workflowId = computed(() => String(route.params.id))
 
 const designerServices: DesignerServices = {
   async loadModelOptions(): Promise<SelectOption[]> {
-    const connections = await apiGet<ModelConnectionOption[]>('/api/model-connections')
+    const connections = await apiGet<ModelConnectionOption[]>(
+      '/api/model-connections/model_setting',
+    )
     return connections
       .filter((item) => item.enabled)
       .map((item) => ({
