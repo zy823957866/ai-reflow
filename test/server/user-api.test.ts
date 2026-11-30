@@ -4,9 +4,13 @@ import { AppError } from '@ai-reflow/core'
 import {
   assertAdmin,
   assertCanChangeUserStatus,
+  assertCanDeleteUser,
+  assertMemberAccount,
   isPublicApiPath,
   parseCreateUserBody,
   parseLoginBody,
+  parseUpdateUserBody,
+  parseUserPasswordBody,
   parseUserStatusBody,
 } from '../../apps/server/src/user-api'
 
@@ -115,15 +119,19 @@ test('new user passwords must contain 6 to 16 characters', () => {
 
 test('login passwords must contain 6 to 16 characters', () => {
   assert.deepEqual(
-    parseLoginBody({ username: ' admin ', password: '123456' }),
-    { username: 'admin', password: '123456' },
+    parseLoginBody({ userNo: ' ADMIN001 ', password: '123456' }),
+    { userNo: 'ADMIN001', password: '123456' },
   )
   for (const password of ['12345', '12345678901234567']) {
     assert.throws(
-      () => parseLoginBody({ username: 'admin', password }),
+      () => parseLoginBody({ userNo: 'ADMIN001', password }),
       isAppError('USER_INPUT_INVALID', 422),
     )
   }
+  assert.throws(
+    () => parseLoginBody({ username: 'admin', password: '123456' }),
+    isAppError('USER_INPUT_INVALID', 422),
+  )
 })
 
 test('new users cannot be created with the admin role', () => {
@@ -144,5 +152,71 @@ test('an administrator cannot disable the current account', () => {
   assert.throws(
     () => assertCanChangeUserStatus(admin, admin.id, 0),
     isAppError('USER_SELF_DISABLE', 422),
+  )
+})
+
+test('user profile updates trim account fields and validate status', () => {
+  assert.deepEqual(
+    parseUpdateUserBody({
+      username: ' lisi ',
+      userNo: ' E1002 ',
+      status: 0,
+    }),
+    {
+      username: 'lisi',
+      userNo: 'E1002',
+      status: 0,
+    },
+  )
+  assert.throws(
+    () =>
+      parseUpdateUserBody({
+        username: '',
+        userNo: 'E1002',
+        status: 1,
+      }),
+    isAppError('USER_INPUT_INVALID', 422),
+  )
+  assert.throws(
+    () =>
+      parseUpdateUserBody({
+        username: 'lisi',
+        userNo: 'E1002',
+        status: 2,
+      }),
+    isAppError('USER_INPUT_INVALID', 422),
+  )
+})
+
+test('an administrator cannot delete the current account', () => {
+  assert.doesNotThrow(() => assertCanDeleteUser(admin, member.id))
+  assert.throws(
+    () => assertCanDeleteUser(admin, admin.id),
+    isAppError('USER_SELF_DELETE', 422),
+  )
+})
+
+test('member passwords must contain 6 to 16 characters', () => {
+  assert.equal(
+    parseUserPasswordBody({ password: 'newpass123' }),
+    'newpass123',
+  )
+  for (const password of ['12345', '12345678901234567']) {
+    assert.throws(
+      () => parseUserPasswordBody({ password }),
+      isAppError('USER_INPUT_INVALID', 422),
+    )
+  }
+})
+
+test('administrator accounts are protected from management mutations', () => {
+  assert.throws(
+    () => assertMemberAccount(admin),
+    isAppError('USER_ADMIN_IMMUTABLE', 422),
+  )
+  assert.doesNotThrow(() => assertMemberAccount(member))
+  assert.throws(
+    () => assertMemberAccount(null),
+    isAppError('USER_NOT_FOUND', 404),
   )
 })

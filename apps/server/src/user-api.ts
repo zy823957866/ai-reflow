@@ -21,7 +21,7 @@ const createUserSchema = z.object({
 })
 
 const loginSchema = z.object({
-  username: z.string().trim().min(1, '请输入用户名。').max(64, '用户名不能超过 64 个字符。'),
+  userNo: z.string().trim().min(1, '请输入工号。').max(64, '工号不能超过 64 个字符。'),
   password: z
     .string()
     .min(6, '密码至少 6 位。')
@@ -30,6 +30,19 @@ const loginSchema = z.object({
 
 const userStatusSchema = z.object({
   status: z.union([z.literal(0), z.literal(1)]),
+})
+
+const updateUserSchema = z.object({
+  username: z.string().trim().min(1, '请输入用户名。').max(64, '用户名不能超过 64 个字符。'),
+  userNo: z.string().trim().min(1, '请输入工号。').max(64, '工号不能超过 64 个字符。'),
+  status: z.union([z.literal(0), z.literal(1)]),
+})
+
+const userPasswordSchema = z.object({
+  password: z
+    .string()
+    .min(6, '密码至少 6 位。')
+    .max(16, '密码最多 16 位。'),
 })
 
 /**
@@ -72,12 +85,12 @@ export function assertAdmin(user: UserDto | undefined): asserts user is UserDto 
  * 校验登录请求。
  *
  * @param value 请求体。
- * @returns 规范化后的用户名和原始密码。
+ * @returns 规范化后的工号和原始密码。
  */
 export function parseLoginBody(value: unknown) {
   const parsed = loginSchema.safeParse(value)
   if (!parsed.success) {
-    throw invalidInput('用户名或密码未通过校验。', parsed.error)
+    throw invalidInput('工号或密码未通过校验。', parsed.error)
   }
   return parsed.data
 }
@@ -133,6 +146,34 @@ export function parseUserStatusBody(value: unknown): UserStatus {
 }
 
 /**
+ * 校验用户资料更新请求。
+ *
+ * @param value 请求体。
+ * @returns 规范化后的用户名、工号和状态。
+ */
+export function parseUpdateUserBody(value: unknown) {
+  const parsed = updateUserSchema.safeParse(value)
+  if (!parsed.success) {
+    throw invalidInput('用户信息未通过校验。', parsed.error)
+  }
+  return parsed.data
+}
+
+/**
+ * 校验修改用户密码请求。
+ *
+ * @param value 请求体。
+ * @returns 新密码。
+ */
+export function parseUserPasswordBody(value: unknown) {
+  const parsed = userPasswordSchema.safeParse(value)
+  if (!parsed.success) {
+    throw invalidInput('密码未通过校验。', parsed.error)
+  }
+  return parsed.data.password
+}
+
+/**
  * 阻止管理员停用自己的当前账号。
  *
  * @param actor 当前登录管理员。
@@ -148,6 +189,44 @@ export function assertCanChangeUserStatus(
     throw new AppError({
       code: 'USER_SELF_DISABLE',
       message: '不能停用当前登录账号。',
+      status: 422,
+    })
+  }
+}
+
+/**
+ * 阻止管理员删除自己的当前账号。
+ *
+ * @param actor 当前登录管理员。
+ * @param targetId 目标用户 ID。
+ */
+export function assertCanDeleteUser(actor: UserDto, targetId: string) {
+  if (actor.id === targetId) {
+    throw new AppError({
+      code: 'USER_SELF_DELETE',
+      message: '不能删除当前登录账号。',
+      status: 422,
+    })
+  }
+}
+
+/**
+ * 仅允许编辑、删除或重置成员账号。
+ *
+ * @param target 目标用户。
+ */
+export function assertMemberAccount(target: UserDto | null): asserts target is UserDto {
+  if (!target) {
+    throw new AppError({
+      code: 'USER_NOT_FOUND',
+      message: '用户不存在。',
+      status: 404,
+    })
+  }
+  if (target.role === 'admin') {
+    throw new AppError({
+      code: 'USER_ADMIN_IMMUTABLE',
+      message: '管理员账号不支持编辑、删除或修改密码。',
       status: 422,
     })
   }

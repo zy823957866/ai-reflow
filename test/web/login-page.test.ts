@@ -13,8 +13,11 @@ const source = readFileSync(
   'utf8',
 )
 
-test('login page exposes username and password fields with bounded password input', () => {
-  assert.match(source, /data-testid="login-username"/)
+test('login page uses the user number and a bounded password input', () => {
+  assert.match(source, /data-testid="login-user-no"/)
+  assert.match(source, />工号</)
+  assert.match(source, /placeholder="请输入工号/)
+  assert.doesNotMatch(source, /data-testid="login-username"/)
   assert.match(source, /autocomplete="username"/)
   assert.match(source, /data-testid="login-password"/)
   assert.match(source, /autocomplete="current-password"/)

@@ -57,6 +57,17 @@ export function canToggleUser(actor: AuthUser, target: AuthUser) {
 }
 
 /**
+ * 判断当前管理员是否可以删除目标用户。
+ *
+ * @param actor 当前登录用户。
+ * @param target 目标用户。
+ * @returns 是否允许删除。
+ */
+export function canDeleteUser(actor: AuthUser, target: AuthUser) {
+  return actor.role === 'admin' && actor.id !== target.id
+}
+
+/**
  * 按用户名或用户编号筛选账号。
  *
  * @param users 完整用户列表。

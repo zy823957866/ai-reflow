@@ -34,6 +34,12 @@ export interface CreateUserInput {
   status?: UserStatus
 }
 
+export interface UpdateUserInput {
+  username: string
+  userNo: string
+  status: UserStatus
+}
+
 /**
  * 用户账号、密码与启停状态的数据访问层。
  */
@@ -46,16 +52,16 @@ export class UserRepository {
   constructor(private readonly sql: DatabaseClient) {}
 
   /**
-   * 按规范化用户名查找登录用户。
+   * 按规范化工号查找登录用户。
    *
-   * @param username 登录用户名。
+   * @param userNo 登录工号。
    * @returns 包含密码摘要的内部用户行。
    */
-  async findByUsername(username: string) {
+  async findByUserNo(userNo: string) {
     const [row] = await this.sql<UserRow[]>`
       select *
       from users
-      where lower(username) = lower(${username.trim()})
+      where lower(user_no) = lower(${userNo.trim()})
         and deleted_at is null
       limit 1
     `
@@ -125,15 +131,82 @@ export class UserRepository {
       `
       return toUserDto(row)
     } catch (error) {
-      if (isUniqueViolation(error)) {
-        throw new AppError({
-          code: 'USER_ALREADY_EXISTS',
-          message: '用户名或工号已存在。',
-          status: 409,
-        })
-      }
-      throw error
+      rethrowUserWriteError(error)
     }
+  }
+
+  /**
+   * 更新用户资料与状态。
+   *
+   * @param id 用户 ID。
+   * @param input 用户名、工号和状态。
+   * @returns 更新后的用户 DTO。
+   */
+  async update(id: string, input: UpdateUserInput) {
+    const status = normalizeStatus(input.status)
+    try {
+      const [row] = await this.sql<UserRow[]>`
+        update users
+        set
+          username = ${input.username.trim()},
+          user_no = ${input.userNo.trim()},
+          status = ${status},
+          updated_at = now()
+        where id = ${id}
+          and role = ${'member'}
+          and deleted_at is null
+        returning *
+      `
+      if (!row) {
+        throw userNotFound()
+      }
+      return toUserDto(row)
+    } catch (error) {
+      rethrowUserWriteError(error)
+    }
+  }
+
+  /**
+   * 修改成员账号密码。
+   *
+   * @param id 用户 ID。
+   * @param password 新密码。
+   * @returns 更新后的用户 DTO。
+   */
+  async updatePassword(id: string, password: string) {
+    const [row] = await this.sql<UserRow[]>`
+      update users
+      set password = ${hashPassword(password)}, updated_at = now()
+      where id = ${id}
+        and role = ${'member'}
+        and deleted_at is null
+      returning *
+    `
+    if (!row) {
+      throw userNotFound()
+    }
+    return toUserDto(row)
+  }
+
+  /**
+   * 软删除用户账号。
+   *
+   * @param id 用户 ID。
+   * @returns 删除确认。
+   */
+  async remove(id: string) {
+    const [row] = await this.sql<{ id: string }[]>`
+      update users
+      set deleted_at = now(), updated_at = now()
+      where id = ${id}
+        and role = ${'member'}
+        and deleted_at is null
+      returning id
+    `
+    if (!row) {
+      throw userNotFound()
+    }
+    return { deleted: true as const }
   }
 
   /**
@@ -153,11 +226,7 @@ export class UserRepository {
       returning *
     `
     if (!row) {
-      throw new AppError({
-        code: 'USER_NOT_FOUND',
-        message: '用户不存在。',
-        status: 404,
-      })
+      throw userNotFound()
     }
     return toUserDto(row)
   }
@@ -211,4 +280,33 @@ function isUniqueViolation(error: unknown) {
       'code' in error &&
       (error as { code?: unknown }).code === '23505',
   )
+}
+
+/**
+ * 将用户写入异常转换为稳定的业务错误。
+ *
+ * @param error 数据库异常。
+ */
+function rethrowUserWriteError(error: unknown): never {
+  if (isUniqueViolation(error)) {
+    throw new AppError({
+      code: 'USER_ALREADY_EXISTS',
+      message: '用户名或工号已存在。',
+      status: 409,
+    })
+  }
+  throw error
+}
+
+/**
+ * 创建用户不存在错误。
+ *
+ * @returns 404 业务错误。
+ */
+function userNotFound() {
+  return new AppError({
+    code: 'USER_NOT_FOUND',
+    message: '用户不存在。',
+    status: 404,
+  })
 }

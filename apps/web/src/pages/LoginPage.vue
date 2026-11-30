@@ -41,15 +41,15 @@
 
           <form class="flex flex-col gap-5" @submit.prevent="submit">
             <div class="flex flex-col gap-2">
-              <Label for="login-username">用户名</Label>
+              <Label for="login-user-no">工号</Label>
               <div class="relative">
                 <UserRound :size="15" class="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-subtle" />
                 <Input
-                  id="login-username"
-                  v-model="username"
-                  data-testid="login-username"
+                  id="login-user-no"
+                  v-model="userNo"
+                  data-testid="login-user-no"
                   autocomplete="username"
-                  placeholder="请输入用户名"
+                  placeholder="请输入工号，例如 E1001"
                   class="h-11 pl-10"
                   :disabled="submitting"
                 />
@@ -179,7 +179,7 @@ const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
 
-const username = ref('')
+const userNo = ref('')
 const password = ref('')
 const passwordVisible = ref(false)
 const rememberMe = ref(false)
@@ -188,20 +188,22 @@ const error = ref('')
 
 const inlineError = computed(() => error.value)
 
-const REMEMBERED_USERNAME_KEY = 'reflow.login.username'
+const REMEMBERED_USER_NO_KEY = 'reflow.login.userNo'
+const LEGACY_USERNAME_KEY = 'reflow.login.username'
 
 onMounted(() => {
-  const remembered = localStorage.getItem(REMEMBERED_USERNAME_KEY)
+  localStorage.removeItem(LEGACY_USERNAME_KEY)
+  const remembered = localStorage.getItem(REMEMBERED_USER_NO_KEY)
   if (remembered) {
-    username.value = remembered
+    userNo.value = remembered
     rememberMe.value = true
   }
 })
 
 async function submit() {
   error.value = ''
-  if (!username.value.trim()) {
-    error.value = '请输入用户名。'
+  if (!userNo.value.trim()) {
+    error.value = '请输入工号。'
     return
   }
   const passwordError = passwordValidationMessage(password.value)
@@ -212,11 +214,11 @@ async function submit() {
 
   submitting.value = true
   try {
-    await auth.login(username.value.trim(), password.value)
+    await auth.login(userNo.value.trim(), password.value)
     if (rememberMe.value) {
-      localStorage.setItem(REMEMBERED_USERNAME_KEY, username.value.trim())
+      localStorage.setItem(REMEMBERED_USER_NO_KEY, userNo.value.trim())
     } else {
-      localStorage.removeItem(REMEMBERED_USERNAME_KEY)
+      localStorage.removeItem(REMEMBERED_USER_NO_KEY)
     }
     await router.replace(safeRedirect(route.query.redirect))
   } catch (loginError) {

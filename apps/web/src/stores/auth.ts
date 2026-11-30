@@ -46,14 +46,14 @@ export const useAuthStore = defineStore('auth', () => {
   /**
    * 登录并保存当前用户。
    *
-   * @param username 用户名。
+   * @param userNo 工号。
    * @param password 密码。
    * @returns 登录用户。
    */
-  async function login(username: string, password: string) {
+  async function login(userNo: string, password: string) {
     loading.value = true
     try {
-      user.value = await loginUser(username, password)
+      user.value = await loginUser(userNo, password)
       initialized.value = true
       return user.value
     } finally {

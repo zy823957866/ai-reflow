@@ -12,7 +12,7 @@ import ModelsPage from '@/pages/ModelsPage.vue'
 import TemplatesPage from '@/pages/TemplatesPage.vue'
 import PluginsPage from '@/pages/PluginsPage.vue'
 import LoginPage from '@/pages/LoginPage.vue'
-import UsersPage from '@/pages/UsersPage.vue'
+import UsersPage from '@/pages/user/index.vue'
 import { useAuthStore } from '@/stores'
 import { resolveAuthNavigation } from './auth-guard'
 

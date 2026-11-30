@@ -57,6 +57,55 @@ test('user status only accepts 0 or 1', async () => {
   )
 })
 
+test('user profile updates return a safe DTO without the password', async () => {
+  const captured: unknown[][] = []
+  const repository = new UserRepository(createUserSql(captured))
+
+  const user = await repository.update(userId, {
+    username: ' lisi ',
+    userNo: ' E1003 ',
+    status: 0,
+  })
+
+  assert.equal(user.username, 'lisi')
+  assert.equal(user.userNo, 'E1003')
+  assert.equal(user.status, 0)
+  assert.equal('password' in user, false)
+  assert.ok(captured.flat().includes('lisi'))
+  assert.ok(captured.flat().includes('E1003'))
+})
+
+test('user deletion is a soft delete that returns a confirmation', async () => {
+  const repository = new UserRepository(createUserSql([]))
+
+  await assert.doesNotReject(() => repository.remove(userId))
+  assert.deepEqual(await repository.remove(userId), { deleted: true })
+})
+
+test('login lookup uses the user number and trims its value', async () => {
+  const captured: unknown[][] = []
+  const repository = new UserRepository(createUserSql(captured))
+
+  const row = await repository.findByUserNo(' e1002 ')
+
+  assert.equal(row?.user_no, 'E1002')
+  assert.ok(captured.flat().includes('e1002'))
+})
+
+test('password changes hash the new password and return a safe DTO', async () => {
+  const captured: unknown[][] = []
+  const repository = new UserRepository(createUserSql(captured))
+
+  const user = await repository.updatePassword(userId, 'newpass123')
+
+  assert.equal(user.username, 'zhangsan')
+  assert.equal('password' in user, false)
+  const storedPassword = captured.flat().find(
+    (value) => typeof value === 'string' && value.startsWith('scrypt$'),
+  )
+  assert.equal(typeof storedPassword, 'string')
+})
+
 function createUserSql(captured: unknown[][]) {
   const row = {
     id: userId,
@@ -71,7 +120,18 @@ function createUserSql(captured: unknown[][]) {
   const tag = (strings: TemplateStringsArray, ...values: unknown[]) => {
     const query = strings.join('?')
     captured.push(values)
+    if (query.includes('from users') && query.includes('lower(user_no)')) return [row]
     if (query.includes('insert into users')) return [row]
+    if (query.includes('set') && query.includes('username =')) {
+      return [{
+        ...row,
+        username: values[0],
+        user_no: values[1],
+        status: values[2],
+      }]
+    }
+    if (query.includes('set password =')) return [row]
+    if (query.includes('deleted_at = now()')) return [{ id: userId }]
     return []
   }
   return tag as never

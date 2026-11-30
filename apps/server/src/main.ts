@@ -93,9 +93,13 @@ import {
 import {
   assertAdmin,
   assertCanChangeUserStatus,
+  assertCanDeleteUser,
+  assertMemberAccount,
   isPublicApiPath,
   parseCreateUserBody,
   parseLoginBody,
+  parseUpdateUserBody,
+  parseUserPasswordBody,
   parseUserStatusBody,
 } from './user-api'
 import {
@@ -301,7 +305,7 @@ class AuthController {
   }
 
   /**
-   * 校验用户名和密码并写入 HttpOnly 会话 Cookie。
+   * 校验工号和密码并写入 HttpOnly 会话 Cookie。
    *
    * @param body 登录凭据。
    * @param response 用于设置 Cookie 的响应。
@@ -315,11 +319,11 @@ class AuthController {
   ) {
     const input = parseLoginBody(body)
     const repository = new UserRepository(this.database.sql)
-    const row = await repository.findByUsername(input.username)
+    const row = await repository.findByUserNo(input.userNo)
     if (!row || !verifyPassword(input.password, row.password)) {
       throw new AppError({
         code: 'INVALID_CREDENTIALS',
-        message: '用户名或密码错误。',
+        message: '工号或密码错误。',
         status: 401,
       })
     }
@@ -421,6 +425,53 @@ class UsersController {
     const status = parseUserStatusBody(body)
     assertCanChangeUserStatus(actor, id, status)
     return this.users().updateStatus(id, status)
+  }
+
+  /**
+   * 更新用户资料与状态。
+   *
+   * @param id 用户 ID。
+   * @param body 用户名、工号和状态。
+   * @returns 更新后的用户。
+   */
+  @Patch(':id')
+  async update(@Param('id') id: string, @Body() body: unknown) {
+    const actor = this.request.authUser
+    assertAdmin(actor)
+    const input = parseUpdateUserBody(body)
+    assertCanChangeUserStatus(actor, id, input.status)
+    assertMemberAccount(await this.users().findById(id))
+    return this.users().update(id, input)
+  }
+
+  /**
+   * 修改成员账号密码。
+   *
+   * @param id 用户 ID。
+   * @param body 新密码。
+   * @returns 更新后的用户。
+   */
+  @Patch(':id/password')
+  async updatePassword(@Param('id') id: string, @Body() body: unknown) {
+    assertAdmin(this.request.authUser)
+    assertMemberAccount(await this.users().findById(id))
+    return this.users().updatePassword(id, parseUserPasswordBody(body))
+  }
+
+  /**
+   * 软删除用户账号。
+   *
+   * @param id 用户 ID。
+   * @returns 删除确认。
+   */
+  @Delete(':id')
+  @HttpCode(200)
+  async remove(@Param('id') id: string) {
+    const actor = this.request.authUser
+    assertAdmin(actor)
+    assertCanDeleteUser(actor, id)
+    assertMemberAccount(await this.users().findById(id))
+    return this.users().remove(id)
   }
 
   /**

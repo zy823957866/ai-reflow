@@ -28,6 +28,7 @@ export {
   type UserRole,
   type UserStatus,
   type CreateUserInput,
+  type UpdateUserInput,
 } from './db/repositories/user-repository'
 export {
   RunRepository,

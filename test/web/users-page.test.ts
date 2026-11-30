@@ -3,16 +3,41 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import {
   USER_CREATE_DEFAULTS,
+  canDeleteUser,
   canToggleUser,
   filterUsers,
   formatUserDate,
   statusForSwitch,
   userRoleLabel,
-} from '../../apps/web/src/pages/usersPage'
+} from '../../apps/web/src/pages/user/utils'
 import type { AuthUser } from '../../apps/web/src/services/reflowApi'
 
 const usersSource = readFileSync(
-  new URL('../../apps/web/src/pages/UsersPage.vue', import.meta.url),
+  new URL('../../apps/web/src/pages/user/index.vue', import.meta.url),
+  'utf8',
+)
+const formDialogSource = readFileSync(
+  new URL('../../apps/web/src/pages/user/components/UserFormDialog.vue', import.meta.url),
+  'utf8',
+)
+const deleteConfirmSource = readFileSync(
+  new URL('../../apps/web/src/pages/user/components/UserDeleteConfirm.vue', import.meta.url),
+  'utf8',
+)
+const passwordDialogSource = readFileSync(
+  new URL('../../apps/web/src/pages/user/components/UserPasswordDialog.vue', import.meta.url),
+  'utf8',
+)
+const userApiSource = readFileSync(
+  new URL('../../apps/web/src/pages/user/api/index.ts', import.meta.url),
+  'utf8',
+)
+const uiIndexSource = readFileSync(
+  new URL('../../packages/ui/src/index.ts', import.meta.url),
+  'utf8',
+)
+const alertDialogIndexSource = readFileSync(
+  new URL('../../packages/ui/src/components/alert-dialog/index.ts', import.meta.url),
   'utf8',
 )
 const loginSource = readFileSync(
@@ -45,9 +70,9 @@ test('users table exposes every required column', () => {
 })
 
 test('the create dialog fixes the role to member and uses the default password', () => {
-  assert.match(usersSource, /data-testid="create-user-role"/)
-  assert.match(usersSource, /<Select[\s\S]{0,120}?disabled/)
-  assert.match(usersSource, /<Switch/)
+  assert.match(formDialogSource, /data-testid="user-form-role"/)
+  assert.match(formDialogSource, /<Select[\s\S]{0,120}?disabled/)
+  assert.match(formDialogSource, /<Switch/)
   assert.deepEqual(USER_CREATE_DEFAULTS, {
     password: '123456',
     role: 'member',
@@ -56,9 +81,9 @@ test('the create dialog fixes the role to member and uses the default password',
 })
 
 test('the create password field can be revealed and hidden', () => {
-  assert.match(usersSource, /data-testid="create-password-toggle"/)
-  assert.match(usersSource, /createPasswordVisible \? 'text' : 'password'/)
-  assert.match(usersSource, /<EyeOff[\s\S]*?<Eye /)
+  assert.match(formDialogSource, /data-testid="user-form-password-toggle"/)
+  assert.match(formDialogSource, /passwordVisible \? 'text' : 'password'/)
+  assert.match(formDialogSource, /<EyeOff[\s\S]*?<Eye /)
 })
 
 test('user status switches map directly to 0 and 1', () => {
@@ -73,7 +98,54 @@ test('only another user can be disabled from the current admin session', () => {
   assert.equal(canToggleUser(admin, member), true)
   assert.equal(canToggleUser(admin, admin), false)
   assert.equal(canToggleUser(member, admin), false)
+  assert.equal(canDeleteUser(admin, member), true)
+  assert.equal(canDeleteUser(admin, admin), false)
+  assert.equal(canDeleteUser(member, admin), false)
   assert.match(usersSource, /isCurrentUser\(user\)/)
+})
+
+test('create and edit share one form dialog', () => {
+  assert.match(usersSource, /user-edit-/)
+  assert.match(usersSource, /<UserFormDialog/)
+  assert.doesNotMatch(usersSource, /UserCreateDialog|UserEditDialog/)
+  assert.match(formDialogSource, /mode: 'create' \| 'edit'/)
+  assert.match(formDialogSource, /v-if="mode === 'create'"/)
+  assert.match(formDialogSource, /const title = computed/)
+})
+
+test('delete uses the shared alert dialog with a second confirmation', () => {
+  assert.match(usersSource, /user-delete-/)
+  assert.match(usersSource, /<UserDeleteConfirm/)
+  assert.match(deleteConfirmSource, /<AlertDialog/)
+  assert.match(deleteConfirmSource, /<AlertDialogContent/)
+  assert.match(deleteConfirmSource, /<AlertDialogCancel/)
+  assert.match(deleteConfirmSource, /删除用户/)
+  assert.match(deleteConfirmSource, /删除后该账号将无法登录/)
+  assert.match(deleteConfirmSource, /data-testid="confirm-delete-user"/)
+  assert.match(deleteConfirmSource, /variant="destructive"/)
+  assert.doesNotMatch(deleteConfirmSource, /<Dialog[\s>]/)
+  assert.match(usersSource, /@confirm="submitDelete"/)
+  assert.match(usersSource, /deleteUser\(target\.id\)/)
+  assert.match(uiIndexSource, /components\/alert-dialog/)
+  assert.match(alertDialogIndexSource, /export \{ default as AlertDialog \}/)
+})
+
+test('members can change passwords while administrator actions stay hidden', () => {
+  assert.match(usersSource, /v-if="user\.role !== 'admin'"/)
+  assert.match(usersSource, /user-password-/)
+  assert.match(usersSource, /<UserPasswordDialog/)
+  assert.match(usersSource, /updateUserPassword\(target\.id, password\)/)
+  assert.match(passwordDialogSource, /data-testid="user-password-new"/)
+  assert.match(passwordDialogSource, /data-testid="user-password-confirm"/)
+  assert.match(passwordDialogSource, /两次输入的密码不一致/)
+  assert.match(userApiSource, /\/password/)
+})
+
+test('the user module owns its request layer', () => {
+  assert.match(userApiSource, /apiDelete/)
+  assert.match(userApiSource, /apiPatch/)
+  assert.match(userApiSource, /\/api\/users\//)
+  assert.match(usersSource, /from '\.\/api'/)
 })
 
 test('user search matches username or user number case-insensitively', () => {

@@ -10,13 +10,18 @@
         aria-label="搜索用户"
       />
     </div>
-    <Button class="h-[34px] shrink-0 max-sm:w-[34px] max-sm:px-0" @click="openCreate">
+    <Button
+      class="h-[34px] shrink-0 max-sm:w-[34px] max-sm:px-0"
+      aria-label="添加用户"
+      title="添加用户"
+      @click="openCreate"
+    >
       <Plus :size="14" />
       <span class="max-sm:hidden">添加用户</span>
     </Button>
   </PageHeaderActions>
 
-  <main class="flex h-[calc(100vh-62px)] min-h-0 flex-col overflow-hidden bg-[#f8f8fb] px-7 py-4 max-md:px-4 max-md:py-3">
+  <main class="flex h-[calc(100vh-62px)] min-h-0 flex-col overflow-hidden bg-[#f8f8fb] px-4 py-4 max-md:px-4 max-md:py-3">
     <div
       v-if="actionError"
       class="mb-3 flex shrink-0 items-start gap-2 rounded-[7px] border border-[#efbfc1] bg-danger-soft px-3 py-2.5 text-[12px] leading-[1.5] text-danger"
@@ -30,7 +35,7 @@
 
     <section class="surface flex min-h-0 flex-1 flex-col overflow-hidden">
       <div class="min-h-0 flex-1 overflow-auto">
-        <table class="data-table min-w-[860px]">
+        <table class="data-table min-w-[980px]">
           <thead class="sticky top-0 z-10">
             <tr>
               <th class="w-[32%]">用户姓名</th>
@@ -38,17 +43,18 @@
               <th>角色</th>
               <th>状态</th>
               <th>创建时间</th>
+              <th class="w-[120px] text-right">操作</th>
             </tr>
           </thead>
           <tbody>
             <tr v-if="loading">
-              <td colspan="5" class="h-[150px] text-center text-subtle">
+              <td colspan="6" class="h-[150px] text-center text-subtle">
                 <RefreshCw :size="15" class="mr-1 inline animate-spin" />
                 正在同步账号
               </td>
             </tr>
             <tr v-else-if="!filteredUsers.length">
-              <td colspan="5" class="h-[150px]">
+              <td colspan="6" class="h-[150px]">
                 <div class="flex flex-col items-center justify-center gap-2 text-center">
                   <SearchX :size="22" class="text-subtle" />
                   <strong class="text-[12px] text-ink">没有匹配的用户</strong>
@@ -102,6 +108,46 @@
               <td>
                 <span class="text-[12px] text-muted">{{ formatUserDate(user.createdAt) }}</span>
               </td>
+              <td>
+                <div class="flex justify-end gap-1">
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    class="!h-7 !w-7 text-subtle hover:text-ink"
+                    :disabled="!canDelete(user)"
+                    :aria-label="`编辑 ${user.username}`"
+                    :data-testid="`user-edit-${user.username}`"
+                    title="编辑用户"
+                    @click="openEdit(user)"
+                  >
+                    <Pencil :size="14" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    class="!h-7 !w-7 text-subtle hover:text-ink"
+                    :disabled="!canDelete(user)"
+                    :aria-label="`修改 ${user.username} 的密码`"
+                    :data-testid="`user-password-${user.username}`"
+                    title="修改密码"
+                    @click="openPassword(user)"
+                  >
+                    <KeyRound :size="14" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    class="!h-7 !w-7 text-subtle hover:text-danger"
+                    :disabled="!canDelete(user)"
+                    :aria-label="`删除 ${user.username}`"
+                    :data-testid="`user-delete-${user.username}`"
+                    :title="isCurrentUser(user) ? '不能删除当前登录账号' : '删除用户'"
+                    @click="openDelete(user)"
+                  >
+                    <Trash2 :size="14" />
+                  </Button>
+                </div>
+              </td>
             </tr>
           </tbody>
         </table>
@@ -119,169 +165,103 @@
     </section>
   </main>
 
-  <Dialog v-model:open="createOpen">
-    <DialogContent class="w-[min(440px,calc(100vw-28px))]">
-      <DialogTitle class="m-0 text-[17px] font-700">新增用户</DialogTitle>
-      <DialogDescription class="mb-4 mt-1.5 text-[12px] leading-[1.6] text-subtle">
-        新账号固定为成员角色，默认密码为 123456。
-      </DialogDescription>
-      <form class="flex flex-col gap-3" @submit.prevent="submitCreate">
-        <div class="flex flex-col gap-1.5">
-          <Label for="create-user-username">用户姓名</Label>
-          <Input
-            id="create-user-username"
-            v-model="createForm.username"
-            data-testid="create-user-username"
-            placeholder="例如 zhangsan"
-            autocomplete="off"
-            :disabled="creating"
-          />
-        </div>
-        <div class="flex flex-col gap-1.5">
-          <Label for="create-user-no">工号</Label>
-          <Input
-            id="create-user-no"
-            v-model="createForm.userNo"
-            data-testid="create-user-no"
-            placeholder="例如 E1001"
-            autocomplete="off"
-            :disabled="creating"
-          />
-        </div>
-        <div class="flex flex-col gap-1.5">
-          <Label for="create-user-password">密码</Label>
-          <div class="relative">
-            <Input
-              id="create-user-password"
-              v-model="createForm.password"
-              data-testid="create-user-password"
-              :type="createPasswordVisible ? 'text' : 'password'"
-              minlength="6"
-              maxlength="16"
-              autocomplete="new-password"
-              class="pr-10"
-              :disabled="creating"
-            />
-            <button
-              type="button"
-              class="absolute right-2 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-[5px] text-subtle transition-colors hover:bg-[var(--surface-3)] hover:text-ink"
-              :aria-label="createPasswordVisible ? '隐藏密码' : '显示密码'"
-              data-testid="create-password-toggle"
-              @click="createPasswordVisible = !createPasswordVisible"
-            >
-              <EyeOff v-if="createPasswordVisible" :size="15" />
-              <Eye v-else :size="15" />
-            </button>
-          </div>
-        </div>
-        <div class="flex flex-col gap-1.5">
-          <Label for="create-user-role">角色</Label>
-          <Select :model-value="USER_CREATE_DEFAULTS.role" disabled>
-            <SelectTrigger id="create-user-role" data-testid="create-user-role" aria-label="角色">
-              <SelectValue placeholder="选择角色" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="admin">管理员</SelectItem>
-              <SelectItem value="member">成员</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-        <div class="flex items-center justify-between rounded-[6px] border border-line px-3 py-2.5">
-          <div>
-            <div class="text-[12px] font-600">账号状态</div>
-            <div class="mt-0.5 text-[11px] text-subtle">{{ createForm.status ? '创建后即可登录' : '创建后暂不允许登录' }}</div>
-          </div>
-          <Switch
-            :model-value="createForm.status"
-            data-testid="create-user-status"
-            aria-label="新用户账号状态"
-            @update:model-value="createForm.status = $event"
-          />
-        </div>
-        <p v-if="createError" role="alert" class="text-[12px] text-danger">{{ createError }}</p>
-        <DialogFooter class="mt-2">
-          <DialogClose as-child>
-            <Button variant="outline" type="button" :disabled="creating">取消</Button>
-          </DialogClose>
-          <Button type="submit" :disabled="creating">
-            <LoaderCircle v-if="creating" :size="14" class="animate-spin" />
-            {{ creating ? '创建中' : '创建用户' }}
-          </Button>
-        </DialogFooter>
-      </form>
-    </DialogContent>
-  </Dialog>
+  <UserFormDialog
+    v-model:open="formOpen"
+    :mode="formMode"
+    :user="editingUser"
+    :submitting="formSubmitting"
+    :error="formError"
+    :lock-status="Boolean(editingUser && isCurrentUser(editingUser))"
+    @submit="submitForm"
+  />
+
+  <UserDeleteConfirm
+    v-model:open="deleteOpen"
+    :user="deletingUser"
+    :deleting="deleting"
+    :error="deleteError"
+    @confirm="submitDelete"
+  />
+
+  <UserPasswordDialog
+    v-model:open="passwordOpen"
+    :user="passwordUser"
+    :submitting="passwordSubmitting"
+    :error="passwordError"
+    @submit="submitPassword"
+  />
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
-import {
-  Button,
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogTitle,
-  Input,
-  Label,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-  Switch,
-} from '@ai-reflow/ui'
+import { computed, onMounted, ref } from 'vue'
+import { Button, Input, Switch } from '@ai-reflow/ui'
 import {
   CircleAlert,
-  Eye,
-  EyeOff,
-  LoaderCircle,
+  KeyRound,
+  Pencil,
   Plus,
   RefreshCw,
   Search,
   SearchX,
+  Trash2,
   X,
 } from 'lucide-vue-next'
 import PageHeaderActions from '@/components/PageHeaderActions.vue'
-import {
-  createUser,
-  listUsers,
-  updateUserStatus,
-  type AuthUser,
-} from '@/services/reflowApi'
 import { notifySuccess } from '@/shared/toast'
 import { useAuthStore } from '@/stores'
+import UserDeleteConfirm from './components/UserDeleteConfirm.vue'
+import UserFormDialog from './components/UserFormDialog.vue'
+import UserPasswordDialog from './components/UserPasswordDialog.vue'
+import {
+  createUser,
+  deleteUser,
+  listUsers,
+  updateUser,
+  updateUserPassword,
+  updateUserStatus,
+  type AuthUser,
+} from './api'
 import {
   USER_CREATE_DEFAULTS,
+  canDeleteUser,
   canToggleUser,
   filterUsers,
   formatUserDate,
   statusForSwitch,
   userRoleLabel,
-} from './usersPage'
+} from './utils'
 
 const auth = useAuthStore()
 const users = ref<AuthUser[]>([])
 const loading = ref(false)
 const actionError = ref('')
 const searchQuery = ref('')
-const createOpen = ref(false)
-const creating = ref(false)
-const createError = ref('')
-const createPasswordVisible = ref(false)
 const toggling = ref(new Set<string>())
-const createForm = reactive({
-  username: '',
-  userNo: '',
-  password: USER_CREATE_DEFAULTS.password,
-  status: true,
-})
+
+const formOpen = ref(false)
+const formMode = ref<'create' | 'edit'>('create')
+const editingUser = ref<AuthUser | null>(null)
+const formSubmitting = ref(false)
+const formError = ref('')
+
+const passwordOpen = ref(false)
+const passwordUser = ref<AuthUser | null>(null)
+const passwordSubmitting = ref(false)
+const passwordError = ref('')
+
+const deleteOpen = ref(false)
+const deletingUser = ref<AuthUser | null>(null)
+const deleting = ref(false)
+const deleteError = ref('')
 
 const filteredUsers = computed(() => filterUsers(users.value, searchQuery.value))
 
 function isCurrentUser(user: AuthUser) {
   return auth.user?.id === user.id
+}
+
+function canDelete(user: AuthUser) {
+  return Boolean(auth.user && canDeleteUser(auth.user, user))
 }
 
 function errorMessage(error: unknown) {
@@ -303,48 +283,115 @@ async function loadUsers() {
 }
 
 function openCreate() {
-  createError.value = ''
-  createForm.username = ''
-  createForm.userNo = ''
-  createForm.password = USER_CREATE_DEFAULTS.password
-  createForm.status = USER_CREATE_DEFAULTS.status === 1
-  createPasswordVisible.value = false
-  createOpen.value = true
+  formMode.value = 'create'
+  editingUser.value = null
+  formError.value = ''
+  formOpen.value = true
 }
 
-async function submitCreate() {
-  createError.value = ''
-  const username = createForm.username.trim()
-  const userNo = createForm.userNo.trim()
-  if (!username) {
-    createError.value = '请输入用户名。'
-    return
-  }
-  if (!userNo) {
-    createError.value = '请输入工号。'
-    return
-  }
-  if (createForm.password.length < 6 || createForm.password.length > 16) {
-    createError.value = '密码长度必须为 6 至 16 位。'
-    return
-  }
+function openEdit(user: AuthUser) {
+  formMode.value = 'edit'
+  editingUser.value = user
+  formError.value = ''
+  formOpen.value = true
+}
 
-  creating.value = true
+function openPassword(user: AuthUser) {
+  if (user.role === 'admin') return
+  passwordUser.value = user
+  passwordError.value = ''
+  passwordOpen.value = true
+}
+
+async function submitPassword(password: string) {
+  const target = passwordUser.value
+  if (!target || target.role === 'admin') return
+  passwordError.value = ''
+  passwordSubmitting.value = true
   try {
-    const created = await createUser({
-      username,
-      userNo,
-      password: createForm.password,
-      role: USER_CREATE_DEFAULTS.role,
-      status: statusForSwitch(createForm.status),
-    })
-    users.value = [created, ...users.value]
-    createOpen.value = false
-    notifySuccess('用户已创建', `${created.username}（${created.userNo}）`)
+    await updateUserPassword(target.id, password)
+    passwordOpen.value = false
+    notifySuccess('密码已更新', `${target.username}（${target.userNo}）`)
   } catch (error) {
-    createError.value = errorMessage(error)
+    passwordError.value = errorMessage(error)
   } finally {
-    creating.value = false
+    passwordSubmitting.value = false
+  }
+}
+
+async function submitForm(input: {
+  username: string
+  userNo: string
+  status: 0 | 1
+  password?: string
+}) {
+  formError.value = ''
+  formSubmitting.value = true
+  try {
+    if (formMode.value === 'create') {
+      if (!input.password) {
+        formError.value = '请输入密码。'
+        return
+      }
+      const created = await createUser({
+        username: input.username,
+        userNo: input.userNo,
+        password: input.password,
+        role: USER_CREATE_DEFAULTS.role,
+        status: input.status,
+      })
+      users.value = [created, ...users.value]
+      formOpen.value = false
+      notifySuccess('用户已创建', `${created.username}（${created.userNo}）`)
+      return
+    }
+
+    if (!editingUser.value) return
+    const updated = await updateUser(editingUser.value.id, {
+      username: input.username,
+      userNo: input.userNo,
+      status: input.status,
+    })
+    const index = users.value.findIndex((item) => item.id === updated.id)
+    if (index >= 0) users.value[index] = updated
+    formOpen.value = false
+    if (auth.user?.id === updated.id) await auth.loadMe(true)
+    notifySuccess('用户已更新', `${updated.username}（${updated.userNo}）`)
+  } catch (error) {
+    formError.value = errorMessage(error)
+  } finally {
+    formSubmitting.value = false
+  }
+}
+
+function openDelete(user: AuthUser) {
+  if (!canDelete(user)) {
+    actionError.value = '不能删除当前登录账号。'
+    return
+  }
+  deletingUser.value = user
+  deleteError.value = ''
+  deleteOpen.value = true
+}
+
+async function submitDelete() {
+  const target = deletingUser.value
+  if (!target) return
+  if (!auth.user || !canDeleteUser(auth.user, target)) {
+    deleteError.value = '不能删除当前登录账号。'
+    return
+  }
+  deleteError.value = ''
+  deleting.value = true
+  try {
+    await deleteUser(target.id)
+    users.value = users.value.filter((user) => user.id !== target.id)
+    deleteOpen.value = false
+    notifySuccess('用户已删除', `${target.username}（${target.userNo}）`)
+  } catch (error) {
+    deleteError.value = errorMessage(error)
+  } finally {
+    deleting.value = false
   }
 }
 

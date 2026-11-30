@@ -25,7 +25,11 @@
         </div>
       </header>
       <main class="min-h-0 flex-1 overflow-y-auto">
-        <div data-testid="app-content" class="mx-auto min-h-full w-full" :class="route.name === 'knowledge' ? '' : 'max-w-[1440px]'">
+        <div
+          data-testid="app-content"
+          class="mx-auto min-h-full w-full"
+          :class="route.name === 'knowledge' || route.name === 'users' ? '' : 'max-w-[1440px]'"
+        >
           <RouterView />
         </div>
       </main>

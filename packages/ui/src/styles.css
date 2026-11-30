@@ -407,7 +407,7 @@
   transform: translateX(16px);
 }
 
-:where(.ui-dialog-overlay) {
+:where(.ui-dialog-overlay, .ui-alert-dialog-overlay) {
   position: fixed;
   inset: 0;
   z-index: 80;
@@ -416,7 +416,7 @@
   animation: ui-fade-in 0.09s ease-out;
 }
 
-:where(.ui-dialog-content) {
+:where(.ui-dialog-content, .ui-alert-dialog-content) {
   position: fixed;
   left: 50%;
   top: 50%;
@@ -436,7 +436,7 @@
   animation: ui-fade-in 0.09s ease-out;
 }
 
-:where(.ui-dialog-title) {
+:where(.ui-dialog-title, .ui-alert-dialog-title) {
   margin: 0;
   color: var(--ink);
   font-size: 17px;
@@ -448,7 +448,7 @@
   padding-right: 28px;
 }
 
-:where(.ui-dialog-description) {
+:where(.ui-dialog-description, .ui-alert-dialog-description) {
   margin: 0;
   color: var(--ink-3);
   font-size: 12px;
@@ -477,14 +477,14 @@
   color: var(--ink);
 }
 
-:where(.ui-dialog-header) {
+:where(.ui-dialog-header, .ui-alert-dialog-header) {
   display: flex;
   flex-direction: column;
   gap: 6px;
   padding-right: 28px;
 }
 
-:where(.ui-dialog-footer) {
+:where(.ui-dialog-footer, .ui-alert-dialog-footer) {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
