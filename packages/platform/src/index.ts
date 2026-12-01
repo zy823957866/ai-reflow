@@ -140,3 +140,22 @@ export {
 } from './db/repositories/mcp-exposure-repository'
 export { TemplateRepository } from './db/repositories/template-repository'
 export { PluginRepository } from './db/repositories/plugin-repository'
+export {
+  CURATED_MCP_MARKET,
+} from './mcp-market/curated'
+export {
+  normalizeRegistryServer,
+  sanitizeEndpoint,
+  type CuratedMcpEntry,
+  type CuratedMcpTemplate,
+  type McpMarketAuthType,
+  type McpMarketRiskLevel,
+  type McpMarketStatus,
+  type McpTransportKind,
+  type NormalizedRegistryEntry,
+  type NormalizedRegistryPackage,
+  type NormalizedRegistryRemote,
+  type NormalizedToolPreview,
+  type RegistryServerItem,
+  type SanitizedEndpoint,
+} from './mcp-market/normalize'
