@@ -17,7 +17,12 @@ export function isPublicRoute(path: string) {
  * @returns 是否要求管理员角色。
  */
 export function isAdminRoute(path: string) {
-  return path === '/users' || path.startsWith('/users/')
+  return (
+    path === '/users'
+    || path.startsWith('/users/')
+    || path === '/plugins/dify'
+    || path.startsWith('/plugins/dify/')
+  )
 }
 
 /**

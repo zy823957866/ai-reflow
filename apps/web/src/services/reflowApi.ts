@@ -390,6 +390,21 @@ export interface AgentMcpToolConfig {
   parameters?: Record<string, unknown>
 }
 
+export interface AgentPluginMethodConfig {
+  /** 插件 registry 条目 ID */
+  entryId: string
+  /** 插件方法 ID */
+  methodId: string
+  /** 覆盖方法原生描述的自定义说明 */
+  description?: string
+  /** 添加时固化的输入 Schema 快照 */
+  inputSchema?: Record<string, unknown>
+  /** 执行前注入的默认参数 */
+  defaultArguments?: Record<string, unknown>
+  /** 不暴露给模型的参数名 */
+  hiddenArguments?: string[]
+}
+
 export interface AgentDefinitionDto {
   /** 系统提示词（Agent 的核心指令） */
   instructions: string
@@ -407,6 +422,8 @@ export interface AgentDefinitionDto {
   knowledge?: AgentKnowledgeConfig
   /** 允许调用的 MCP 工具列表 */
   mcpTools: AgentMcpToolConfig[]
+  /** 允许调用的插件方法列表 */
+  pluginMethods: AgentPluginMethodConfig[]
   /** 单次执行的最大步数 */
   maxSteps: number
   /** 执行超时时间（毫秒） */
@@ -629,8 +646,14 @@ export interface McpServerDto {
   latencyMs: number
   /** 凭据引用（secret:// 路径） */
   secretRef?: string
+  /** 认证方式 */
+  authType?: string
+  /** 自定义请求头；值可以是 secret:// 引用 */
+  headers?: Record<string, string>
   /** 允许调用的工具白名单 */
   allowlist: string[]
+  /** 工具白名单（MCP 调用级） */
+  toolAllowlist?: string[]
   /** 最近一次健康检查时间 */
   lastCheckedAt?: string
 }
@@ -959,6 +982,8 @@ export interface RegistryEntryDto {
   icon: string
   /** 主题强调色 */
   accent: string
+  /** 插件市场分类 */
+  category?: string
   /** 可见性范围 */
   visibility?: string
   /** 是否通过官方认证 */
@@ -982,6 +1007,8 @@ export interface RegistryEntryDto {
     /** 工具对应的节点类型 */
     nodeType?: string
   }>
+  /** 可独立添加的插件方法 */
+  methods: PluginMethodDescriptorDto[]
   /** 附加元数据 */
   metadata?: Record<string, unknown>
   /** 全部可用版本列表 */
@@ -997,6 +1024,54 @@ export interface RegistryEntryDto {
     /** 安装状态 */
     status: string
   }
+}
+
+export interface PluginImportResultDto {
+  /** created 表示新增版本，unchanged 表示相同 checksum 已存在 */
+  status: 'created' | 'unchanged'
+  /** 导入后的插件条目 */
+  entry: RegistryEntryDto
+  /** 导入或命中的不可变版本 */
+  version: RegistryVersionDto
+}
+
+export type PluginMethodCredentialState =
+  | 'not_installed'
+  | 'missing'
+  | 'ready'
+
+export interface PluginMethodDescriptorDto {
+  /** 插件 registry 条目 ID */
+  pluginEntryId: string
+  /** 插件显示名称 */
+  pluginName: string
+  /** 当前 workspace 安装 ID */
+  installId?: string
+  /** 方法 ID */
+  methodId: string
+  /** 方法显示名称 */
+  name: string
+  /** 方法说明 */
+  description: string
+  /** 工作流节点类型 */
+  nodeType: string
+  /** 参数 JSON Schema */
+  inputSchema: Record<string, unknown>
+  /** 输出 JSON Schema */
+  outputSchema: Record<string, unknown>
+  /** 只读、危险和开放网络注解 */
+  annotations: {
+    readOnly: boolean
+    destructive: boolean
+    idempotent: boolean
+    openWorld: boolean
+  }
+  /** 凭据状态 */
+  credentialState: PluginMethodCredentialState
+  /** 运行时协议 */
+  protocol: 'http' | 'mcp' | 'unavailable'
+  /** 当前是否可以添加并执行 */
+  available: boolean
 }
 
 export type PluginKindDto =
@@ -1685,6 +1760,98 @@ export function listMcpServers() {
   return apiGet<McpServerDto[]>('/api/mcp/servers')
 }
 
+export interface McpServerPage {
+  /** 当前页 Server */
+  items: McpServerDto[]
+  /** 下一页游标 */
+  nextCursor?: string
+  /** 满足筛选条件的总数 */
+  total: number
+}
+
+/**
+ * 游标分页查询 MCP 出站连接。
+ *
+ * @param query 搜索、筛选、游标与条数。
+ * @returns 当前页与下一页游标。
+ */
+export function listMcpServersPage(query: {
+  search?: string
+  status?: string
+  transport?: string
+  cursor?: string
+  limit?: number
+} = {}) {
+  return apiGet<McpServerPage>('/api/mcp/servers/page', query)
+}
+
+export interface McpCatalogImportResult {
+  /** 每个插件的导入结果 */
+  items: Array<{
+    mcpId: string
+    status: 'created' | 'skipped' | 'failed'
+    serverId?: string
+    code?: string
+    message?: string
+  }>
+}
+
+export interface McpCatalogItem {
+  /** 插件 id */
+  mcpId: string
+  /** 插件名称 */
+  name: string
+  /** 插件说明 */
+  description: string
+  /** 插件版本 */
+  version: string
+  /** 搜索标签 */
+  tags: string[]
+  /** 工具数量 */
+  toolCount: number
+}
+
+export interface McpCatalogPage {
+  /** 当前页插件 */
+  items: McpCatalogItem[]
+  /** 下一页游标 */
+  nextCursor?: string
+  /** 匹配总数 */
+  total: number
+}
+
+/**
+ * 通过服务端代理查询插件目录，规避浏览器 CORS。
+ *
+ * @param query 目录地址、关键词、游标与条数。
+ * @returns 目录分页结果。
+ */
+export function searchMcpCatalog(query: {
+  catalogUrl: string
+  q?: string
+  cursor?: string
+  limit?: number
+}) {
+  return apiGet<McpCatalogPage>('/api/mcp/servers/catalog', query)
+}
+
+/**
+ * 从插件目录批量导入 MCP Server。
+ *
+ * @param input 目录地址、插件 id 与可选凭据引用。
+ * @returns 每个插件的导入结果。
+ */
+export function importMcpServersFromCatalog(input: {
+  catalogUrl: string
+  mcpIds: string[]
+  secretRef?: string
+}) {
+  return apiPost<McpCatalogImportResult>(
+    '/api/mcp/servers/from-catalog',
+    input,
+  )
+}
+
 /**
  * 创建 MCP Server。
  *
@@ -1698,6 +1865,8 @@ export function createMcpServer(input: {
   endpoint?: string
   command?: string
   secretRef?: string
+  authType?: 'none' | 'bearer' | 'api-key' | 'basic' | 'custom-header' | 'oauth2'
+  headers?: Record<string, string>
   allowlist?: string[]
 }) {
   return apiPost<McpServerDto>('/api/mcp/servers', input)
@@ -1718,6 +1887,8 @@ export function updateMcpServer(
     transport: McpServerDto['transport']
     endpoint: string
     secretRef: string
+    authType: 'none' | 'bearer' | 'api-key' | 'basic' | 'custom-header' | 'oauth2'
+    headers: Record<string, string>
     allowlist: string[]
     enabled: boolean
   }>,
@@ -1987,12 +2158,146 @@ export function getRegistryEntry(entryId: string) {
 }
 
 /**
+ * 导入经过校验的插件 JSON 快照。
+ *
+ * @param snapshot 插件条目、版本、权限和逐方法执行定义。
+ * @returns 导入状态与不可变版本。
+ */
+export function importPluginSnapshot(snapshot: unknown) {
+  return apiPost<PluginImportResultDto>('/api/plugins/import', { snapshot })
+}
+
+export interface DifyMarketItemDto {
+  pluginId: string
+  name: string
+  publisher: string
+  brief: string
+  iconUrl: string
+  version: string
+  installCount: number
+  tags: string[]
+  updatedAt?: string
+}
+
+export interface DifyMarketPageDto {
+  items: DifyMarketItemDto[]
+  total: number
+  page: number
+  pageSize: number
+}
+
+export interface DifyToolPreviewDto {
+  id: string
+  title: string
+  description: string
+  status: 'ready' | 'needs_manual'
+  reason?: string
+  inputSchema: Record<string, unknown>
+}
+
+export interface DifyCredentialPreviewDto {
+  key: string
+  envName: string
+  required: boolean
+  label: string
+}
+
+export interface DifyPluginPreviewDto {
+  pluginId: string
+  name: string
+  publisher: string
+  description: string
+  version: string
+  category: string
+  iconUrl: string
+  tools: DifyToolPreviewDto[]
+  credentials: DifyCredentialPreviewDto[]
+  network: string[]
+  warnings: string[]
+  snapshot?: Record<string, unknown>
+}
+
+/**
+ * 搜索 Dify Marketplace 的工具插件。
+ *
+ * @param input 关键词、页码、页大小和排序。
+ * @returns Dify 工具插件分页。
+ */
+export function listDifyMarketPlugins(input: {
+  q?: string
+  page: number
+  pageSize: number
+  sort: 'install_count' | 'updated_at'
+}) {
+  return apiGet<DifyMarketPageDto>('/api/plugins/dify/market', input)
+}
+
+/**
+ * 下载并解析一个 Dify 插件包。
+ *
+ * @param input Dify 插件 ID 和可选版本。
+ * @returns 工具状态、凭据、网络权限和服务端生成的快照。
+ */
+export function previewDifyPlugin(input: {
+  pluginId: string
+  version?: string
+}) {
+  return apiGet<DifyPluginPreviewDto>('/api/plugins/dify/preview', input)
+}
+
+/**
+ * 把选中的 Dify 工具方法导入本地 registry。
+ *
+ * @param input Dify 插件 ID、可选版本和 ready 方法 ID。
+ * @returns 与 JSON 快照导入一致的结果。
+ */
+export function importDifyPlugin(input: {
+  pluginId: string
+  version?: string
+  methodIds: string[]
+}) {
+  return apiPost<PluginImportResultDto>('/api/plugins/import/dify', input)
+}
+
+/**
  * 查询当前 workspace 的插件安装。
  *
  * @returns 安装记录、凭据和权限快照。
  */
 export function listPluginInstalls() {
   return apiGet<PluginInstallDto[]>('/api/plugin-installs')
+}
+
+/**
+ * 查询当前 workspace 可用的插件方法。
+ *
+ * @param input 是否包含禁用插件。
+ * @returns 方法描述符列表。
+ */
+export function listPluginMethods(input: { enabledOnly?: boolean } = {}) {
+  const query = input.enabledOnly === false ? '?enabledOnly=false' : ''
+  return apiGet<PluginMethodDescriptorDto[]>(`/api/plugin-methods${query}`)
+}
+
+/**
+ * 查询插件方法，并在旧服务端缺少专用路由时从 registry 条目回退。
+ *
+ * registry 条目的 methods 已经包含安装与凭据投影，适合在服务端尚未重启到
+ * 新版本时保持市场、工作流面板和 Agent 选择器可用。
+ *
+ * @param input 是否包含禁用插件。
+ * @returns 方法描述符列表。
+ */
+export async function listPluginMethodsCompat(
+  input: { enabledOnly?: boolean } = {},
+) {
+  try {
+    return await listPluginMethods(input)
+  } catch (cause) {
+    if (!(cause instanceof ApiError) || cause.status !== 404) throw cause
+    const entries = await listRegistryEntries({ limit: 100 })
+    return entries.flatMap((entry) => entry.methods)
+  }
 }
 
 /**
@@ -2146,6 +2451,34 @@ export function syncRegistry() {
  */
 export function uninstallPlugin(installId: string) {
   return apiDelete<{ deleted: true }>(`/api/plugin-installs/${installId}`)
+}
+
+export interface PluginMethodDebugDto {
+  /** 实际使用的执行协议 */
+  protocol: 'http' | 'mcp'
+  /** 从校验到返回的总耗时（毫秒） */
+  durationMs: number
+  /** 归一化后的方法返回值 */
+  result: unknown
+}
+
+/**
+ * 直接调试一个已安装插件方法。
+ *
+ * @param entryId 插件 registry 条目 ID。
+ * @param methodId 方法 ID。
+ * @param args 方法参数。
+ * @returns 协议、耗时和执行结果。
+ */
+export function debugPluginMethod(
+  entryId: string,
+  methodId: string,
+  args: Record<string, unknown>,
+) {
+  return apiPost<PluginMethodDebugDto>(
+    `/api/plugins/${encodeURIComponent(entryId)}/methods/${encodeURIComponent(methodId)}/debug`,
+    { arguments: args },
+  )
 }
 
 /**

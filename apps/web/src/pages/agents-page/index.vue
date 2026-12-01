@@ -73,7 +73,7 @@
           </span>
           <span class="inline-flex h-5 items-center gap-1 rounded-[4px] border border-line bg-surface px-1.5 text-[12px] text-muted">
             <Wrench :size="10" />
-            {{ agent.config.mcpTools?.length ?? 0 }}
+            {{ (agent.config.pluginMethods?.length ?? 0) + (agent.config.mcpTools?.length ?? 0) }}
           </span>
           <span class="ml-auto text-[12px] text-subtle">{{ formatDate(agent.updatedAt) }}</span>
         </span>
@@ -1174,6 +1174,7 @@ async function submitCreate() {
         instructions: createDraft.instructions.trim(),
         modelConnectionId: createDraft.modelConnectionId,
         mcpTools: [],
+        pluginMethods: [],
         maxSteps: 8,
         timeoutMs: 120_000,
         memory: { mode: 'run' },

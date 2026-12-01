@@ -38,6 +38,7 @@ import {
   createAgentTools,
   toolIdempotencyKey,
   type AgentMcpPort,
+  type AgentPluginPort,
   type AgentRunnableTool,
   type AgentToolHistoryPort,
 } from './tools'
@@ -48,6 +49,7 @@ export interface AgentRuntimeDependencies {
   chat: AgentChatProvider
   knowledge?: AgentKnowledgePort
   mcp?: AgentMcpPort
+  plugins?: AgentPluginPort
   toolHistory?:
     | AgentToolHistoryPort
     | ((input: AgentInvokeInput) => AgentToolHistoryPort | undefined)
@@ -129,7 +131,11 @@ export function createAgentRuntime(
         internal.abort(new Error('Agent invocation timed out'))
       }, input.definition.timeoutMs)
       const progress: InvocationProgress = { partialText: '' }
-      const tools = createAgentTools(input.definition, dependencies.mcp)
+      const tools = createAgentTools(
+        input.definition,
+        dependencies.mcp,
+        dependencies.plugins,
+      )
       const toolHistory =
         typeof dependencies.toolHistory === 'function'
           ? dependencies.toolHistory(input)

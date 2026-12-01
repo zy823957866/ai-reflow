@@ -57,7 +57,9 @@ test('all user-facing delete actions use the shared confirmation dialog', () => 
 })
 
 test('destructive uninstall and canvas node deletion use the same confirmation', () => {
-  const pluginSource = readSource('apps/web/src/pages/PluginsPage.vue')
+  const pluginSource = readSource(
+    'apps/web/src/pages/plugins/components/PluginUninstallDialog.vue',
+  )
   const designerSource = readSource('apps/web/src/workflow/WorkflowDesigner.vue')
 
   assert.match(pluginSource, /<ConfirmDeleteDialog/)

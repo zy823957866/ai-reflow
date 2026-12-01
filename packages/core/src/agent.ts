@@ -16,6 +16,15 @@ export interface AgentMcpToolConfig {
   parameters?: Record<string, unknown>
 }
 
+export interface AgentPluginMethodConfig {
+  entryId: string
+  methodId: string
+  description?: string
+  inputSchema?: Record<string, unknown>
+  defaultArguments?: Record<string, unknown>
+  hiddenArguments?: string[]
+}
+
 export interface AgentDefinition {
   instructions: string
   inputExpression?: string
@@ -25,6 +34,7 @@ export interface AgentDefinition {
   maxTokens?: number
   knowledge?: AgentKnowledgeConfig
   mcpTools: AgentMcpToolConfig[]
+  pluginMethods?: AgentPluginMethodConfig[]
   maxSteps: number
   timeoutMs: number
   outputSchema?: Record<string, unknown>
@@ -159,6 +169,15 @@ const agentMcpToolSchema = z.object({
   parameters: z.record(z.string(), z.unknown()).optional(),
 })
 
+const agentPluginMethodSchema = z.object({
+  entryId: z.string().trim().min(1).max(200),
+  methodId: z.string().trim().min(1).max(200),
+  description: z.string().max(2000).optional(),
+  inputSchema: z.record(z.string(), z.unknown()).optional(),
+  defaultArguments: z.record(z.string(), z.unknown()).optional(),
+  hiddenArguments: z.array(z.string().trim().min(1).max(200)).max(100).optional(),
+})
+
 export const agentDefinitionSchema = z.object({
   instructions: z.string().trim().min(1).max(20_000),
   inputExpression: z.string().trim().max(5000).optional(),
@@ -168,6 +187,11 @@ export const agentDefinitionSchema = z.object({
   maxTokens: z.number().int().min(1).max(1_000_000).optional(),
   knowledge: agentKnowledgeSchema.optional(),
   mcpTools: z.array(agentMcpToolSchema).max(20).optional().default([]),
+  pluginMethods: z
+    .array(agentPluginMethodSchema)
+    .max(20)
+    .optional()
+    .default([]),
   maxSteps: z.number().int().min(1).max(32).default(8),
   timeoutMs: z.number().int().min(1000).max(3_600_000).default(120_000),
   outputSchema: z.record(z.string(), z.unknown()).optional(),

@@ -45,6 +45,74 @@ function resolveConfig<T>(context: NodeExecutionContext, value: T): T {
   return resolveVariables(value, scopeOf(context), { missingStrategy: 'keep' })
 }
 
+const SECRET_REF_PATTERN = /^secret:\/\/[A-Za-z0-9._/-]+$/
+const SECRET_REF_TOKEN_PATTERN = /secret:\/\/[A-Za-z0-9._/-]+/g
+
+/**
+ * 递归解析配置中的 secret:// 引用。
+ *
+ * 整串引用保留解析后的原始值；内联引用替换为字符串片段。
+ *
+ * @param value 待解析配置。
+ * @param resolver 凭据解析函数。
+ * @param nodeType 节点类型，用于错误码。
+ * @returns 已解析配置。
+ */
+async function resolveSecretValues<T>(
+  value: T,
+  resolver: ((ref: string) => Promise<string>) | undefined,
+  nodeType: string,
+): Promise<T> {
+  if (typeof value === 'string') {
+    if (!value.includes('secret://')) return value
+    if (!resolver) {
+      throw new NodeExecutionError({
+        code: 'SECRET_SOURCE_UNSUPPORTED',
+        message: '运行环境未提供凭据解析服务，无法解析 secret:// 引用。',
+        nodeType,
+      })
+    }
+    if (SECRET_REF_PATTERN.test(value)) {
+      return await resolver(value) as unknown as T
+    }
+    let resolved = ''
+    let cursor = 0
+    for (const match of value.matchAll(SECRET_REF_TOKEN_PATTERN)) {
+      const index = match.index ?? cursor
+      resolved += value.slice(cursor, index)
+      resolved += await resolver(match[0])
+      cursor = index + match[0].length
+    }
+    return `${resolved}${value.slice(cursor)}` as unknown as T
+  }
+  if (Array.isArray(value)) {
+    const items = await Promise.all(
+      value.map((item) => resolveSecretValues(item, resolver, nodeType)),
+    )
+    return items as unknown as T
+  }
+  if (value && typeof value === 'object') {
+    const entries = await Promise.all(
+      Object.entries(value as Record<string, unknown>).map(async ([key, item]) => [
+        key,
+        await resolveSecretValues(item, resolver, nodeType),
+      ] as const),
+    )
+    return Object.fromEntries(entries) as T
+  }
+  return value
+}
+
+/**
+ * 判断是否通过环境变量放开了私有地址访问。
+ *
+ * @returns 是否允许访问内网与回环地址。
+ */
+function allowPrivateByEnv() {
+  const raw = String(process.env.AI_REFLOW_ALLOW_PRIVATE ?? '').trim().toLowerCase()
+  return raw === '1' || raw === 'true' || raw === 'yes' || raw === 'on'
+}
+
 /**
  * 读取必填字符串配置。
  * @param config 节点配置。
@@ -66,6 +134,23 @@ function requiredString(
     })
   }
   return value
+}
+
+/**
+ * 从方法节点扁平配置中提取参数，兼容显式 arguments 对象。
+ *
+ * @param config 插件方法节点配置。
+ * @returns 仅包含方法参数的对象。
+ */
+function pluginArguments(config: NodeConfig) {
+  const keys = Array.isArray(config.argumentKeys)
+    ? config.argumentKeys.filter((key): key is string => typeof key === 'string')
+    : []
+  return Object.fromEntries(
+    keys
+      .filter((key) => config[key] !== undefined)
+      .map((key) => [key, config[key]]),
+  )
 }
 
 /**
@@ -208,6 +293,7 @@ export class ToolExecutor extends BaseNodeExecutor<NodeConfig> {
   protected async doExecute(context: NodeExecutionContext, config: NodeConfig) {
     const resolved = resolveConfig(context, config)
     const kind = String(resolved.kind ?? 'http')
+    if (kind === 'plugin') return this.callPlugin(context, resolved)
     if (kind === 'mcp') return this.callMcp(context, resolved)
     if (kind === 'http') return this.callHttp(context, resolved)
     throw new NodeExecutionError({
@@ -219,14 +305,62 @@ export class ToolExecutor extends BaseNodeExecutor<NodeConfig> {
   }
 
   /**
+   * 通过 worker 注入的插件服务调用已安装方法。
+   *
+   * @param context 运行上下文。
+   * @param config 已解析配置。
+   * @returns 统一插件输出。
+   */
+  private async callPlugin(context: NodeExecutionContext, config: NodeConfig) {
+    if (!context.services?.plugins) {
+      throw new NodeExecutionError({
+        code: 'PLUGIN_SERVICE_NOT_CONFIGURED',
+        message: '插件方法执行服务未启用。',
+        nodeType: this.type,
+      })
+    }
+    const entryId = requiredString(config, 'entryId', this.type)
+    const methodId = requiredString(config, 'methodId', this.type)
+    const args =
+      config.arguments && typeof config.arguments === 'object'
+        ? config.arguments as Record<string, unknown>
+        : pluginArguments(config)
+    const result = await context.services.plugins.call({
+      entryId,
+      methodId,
+      arguments: args,
+      timeoutMs:
+        typeof config.timeoutMs === 'number' ? config.timeoutMs : undefined,
+      signal: context.signal,
+    })
+    return {
+      output: {
+        result: result.result,
+        structuredContent:
+          result.result && typeof result.result === 'object'
+            ? result.result
+            : undefined,
+        isError: false,
+        kind: 'plugin',
+        source: result.source,
+        methodId,
+        protocol: result.protocol,
+      },
+    }
+  }
+
+  /**
    * 执行真实 HTTP 请求。
    * @param context 运行上下文。
    * @param config 已解析配置。
    * @returns HTTP 响应封装。
    */
   private async callHttp(context: NodeExecutionContext, config: NodeConfig) {
+    const resolver = context.services?.secrets
+      ? (ref: string) => context.services!.secrets!.resolve(ref)
+      : undefined
     const rawUrl = requiredString(config, 'url', this.type)
-    const url = new URL(rawUrl)
+    const url = new URL(await resolveSecretValues(rawUrl, resolver, this.type))
     if (!['http:', 'https:'].includes(url.protocol)) {
       throw new NodeExecutionError({
         code: 'HTTP_PROTOCOL_INVALID',
@@ -234,7 +368,7 @@ export class ToolExecutor extends BaseNodeExecutor<NodeConfig> {
         nodeType: this.type,
       })
     }
-    if (!config.allowPrivate && isPrivateHost(url.hostname)) {
+    if (!config.allowPrivate && !allowPrivateByEnv() && isPrivateHost(url.hostname)) {
       throw new NodeExecutionError({
         code: 'HTTP_PRIVATE_HOST_BLOCKED',
         message: `HTTP 工具默认禁止访问私有地址：${url.hostname}`,
@@ -242,11 +376,16 @@ export class ToolExecutor extends BaseNodeExecutor<NodeConfig> {
       })
     }
     const method = String(config.method ?? 'GET').toUpperCase()
-    const headers = normalizeHeaders(config.headers)
+    const headers = normalizeHttpAuthHeader(await resolveSecretValues(
+      normalizeHeaders(config.headers),
+      resolver,
+      this.type,
+    ))
+    const resolvedBody = await resolveSecretValues(config.body, resolver, this.type)
     const body =
-      method === 'GET' || method === 'HEAD' || config.body === undefined
+      method === 'GET' || method === 'HEAD' || resolvedBody === undefined
         ? undefined
-        : JSON.stringify(config.body)
+        : JSON.stringify(resolvedBody)
     const response = await fetch(url, {
       method,
       headers,
@@ -838,6 +977,24 @@ function normalizeHeaders(value: unknown): Record<string, string> {
     )
   }
   return {}
+}
+
+/**
+ * 为 HTTP Authorization 裸令牌补标准 Bearer 方案。
+ *
+ * @param headers 已解析凭据的请求头。
+ * @returns 可直接发送的请求头。
+ */
+function normalizeHttpAuthHeader(headers: Record<string, string>) {
+  const authorization = Object.keys(headers).find(
+    (key) => key.toLowerCase() === 'authorization',
+  )
+  if (!authorization) return headers
+  const value = headers[authorization]!
+  if (!/^[A-Za-z][A-Za-z0-9-]*\s/.test(value)) {
+    headers[authorization] = `Bearer ${value}`
+  }
+  return headers
 }
 
 /**

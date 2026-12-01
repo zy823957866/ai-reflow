@@ -1,4 +1,11 @@
-import { AppError } from '@ai-reflow/core'
+import {
+  AppError,
+  normalizePluginMethods,
+  projectPluginMethod,
+  type PluginMethodDefinition,
+  type PluginMethodDescriptor,
+  type PluginSnapshotImport,
+} from '@ai-reflow/core'
 import type { DatabaseClient } from '../client'
 import { resolveSecretReference } from './credential-store'
 import { iso } from './dto'
@@ -151,6 +158,20 @@ interface PluginInstallPatch {
   }>
 }
 
+export interface PluginExecutableMethod {
+  entryId: string
+  installId: string
+  pluginName: string
+  method: PluginMethodDefinition
+  credentials: Array<{
+    key: string
+    credentialId: string
+  }>
+  permissions: {
+    network: string[]
+  }
+}
+
 const LICENSE_BLOCKLIST = new Set(['AGPL-3.0', 'GPL-3.0', 'SSPL-1.0'])
 const PLAN_COOLDOWN_MS = 5 * 60 * 1000
 
@@ -185,7 +206,7 @@ export class PluginRepository {
     const keyword = query.search?.trim().toLowerCase()
     const installs = await this.installRows()
     const installed = new Map(installs.map((row) => [row.entry_id, row]))
-    return entries
+    return Promise.all(entries
       .filter((entry) => {
         const pluginKind = pluginMetadata(entry).kind
         if (query.kind && query.kind !== 'all' && pluginKind !== query.kind) return false
@@ -203,7 +224,7 @@ export class PluginRepository {
         entry,
         versions.filter((version) => version.entry_id === entry.id),
         installed.get(entry.id),
-      ))
+      )))
   }
 
   /**
@@ -271,6 +292,118 @@ export class PluginRepository {
   async listInstalls() {
     const rows = await this.installRows()
     return Promise.all(rows.map((row) => this.toInstallDto(row)))
+  }
+
+  /**
+   * 查询当前 workspace 已安装插件暴露的方法。
+   *
+   * 默认只返回已启用插件的方法，供工作流节点面板和 Agent 选择器使用。
+   *
+   * @param query 是否包含禁用但未卸载的插件。
+   * @returns 可独立添加的方法描述符。
+   */
+  async listMethods(query: { enabledOnly?: boolean } = {}) {
+    const rows = await this.installRows()
+    const selected = query.enabledOnly === false
+      ? rows
+      : rows.filter((row) => row.enabled)
+    const methods: PluginMethodDescriptor[] = []
+    for (const row of selected) {
+      const credentials = await this.credentialRows(this.sql, row.id)
+      const configuredKeys = credentials
+        .filter((credential) => Boolean(credential.credential_id))
+        .map((credential) => credential.key)
+      const requiredKeys = stringArray(manifestPermissions(row.manifest_snapshot).secrets)
+      for (const method of normalizePluginMethods(row.manifest_snapshot)) {
+        methods.push(projectPluginMethod({
+          pluginEntryId: row.entry_id,
+          pluginName: row.entry_name,
+          installId: row.public_id,
+          installEnabled: row.enabled,
+          requiredCredentialKeys: requiredKeys,
+          configuredCredentialKeys: configuredKeys,
+          method,
+        }))
+      }
+    }
+    return methods.sort((left, right) =>
+      left.pluginEntryId.localeCompare(right.pluginEntryId)
+      || left.name.localeCompare(right.name, 'zh-CN'),
+    )
+  }
+
+  /**
+   * 解析可执行方法并重新校验插件启停、方法声明与凭据完整性。
+   *
+   * 该方法只返回凭据内部 ID，不读取或返回明文密钥。
+   *
+   * @param entryId 插件 registry 条目 ID。
+   * @param methodId 方法 ID。
+   * @returns 执行所需的受控方法定义与凭据引用 ID。
+   */
+  async getExecutableMethod(
+    entryId: string,
+    methodId: string,
+  ): Promise<PluginExecutableMethod> {
+    const [install] = await this.installRows(entryId)
+    if (!install) {
+      throw new AppError({
+        code: 'PLUGIN_METHOD_NOT_INSTALLED',
+        message: `插件 ${entryId} 尚未安装。`,
+        status: 404,
+      })
+    }
+    if (!install.enabled) {
+      throw new AppError({
+        code: 'PLUGIN_METHOD_DISABLED',
+        message: `插件 ${entryId} 当前未启用。`,
+        status: 409,
+      })
+    }
+    const method = normalizePluginMethods(install.manifest_snapshot)
+      .find((item) => item.id === methodId)
+    if (!method) {
+      throw new AppError({
+        code: 'PLUGIN_METHOD_NOT_FOUND',
+        message: `插件 ${entryId} 未声明方法 ${methodId}。`,
+        status: 404,
+      })
+    }
+    if (!method.execution) {
+      throw new AppError({
+        code: 'PLUGIN_METHOD_EXECUTION_MISSING',
+        message: `插件方法 ${methodId} 尚未声明执行适配器。`,
+        status: 501,
+      })
+    }
+    const credentials = await this.credentialRows(this.sql, install.id)
+    const requiredKeys = stringArray(manifestPermissions(install.manifest_snapshot).secrets)
+    const missing = requiredKeys.filter((key) =>
+      !credentials.some((credential) => credential.key === key && credential.credential_id),
+    )
+    if (missing.length) {
+      throw new AppError({
+        code: 'PLUGIN_CREDENTIAL_REQUIRED',
+        message: '插件方法所需凭据尚未配置。',
+        status: 409,
+        details: { missing },
+      })
+    }
+    return {
+      entryId,
+      installId: install.public_id,
+      pluginName: install.entry_name,
+      method,
+      credentials: credentials
+        .filter((credential) => Boolean(credential.credential_id))
+        .map((credential) => ({
+          key: credential.key,
+          credentialId: credential.credential_id!,
+        })),
+      permissions: {
+        network: stringArray(manifestPermissions(install.manifest_snapshot).network),
+      },
+    }
   }
 
   /**
@@ -547,6 +680,102 @@ export class PluginRepository {
       entries: row?.entries ?? 0,
       versions: row?.versions ?? 0,
       syncedAt: iso(row?.updated_at),
+    }
+  }
+
+  /**
+   * 将校验后的插件快照写入本地 registry。
+   *
+   * 相同 checksum 的重复导入保持幂等；同一版本内容发生变化时拒绝覆盖
+   * 不可变版本，必须提升版本号后重新导入。
+   *
+   * @param snapshot 已校验的插件条目和版本 manifest。
+   * @returns 导入状态与最新条目 DTO。
+   */
+  async importSnapshot(snapshot: PluginSnapshotImport) {
+    const result = await this.sql.begin(async (transaction) => {
+      const [existingEntry] = await transaction<Array<{ kind: string }>>`
+        select kind
+        from registry_entries
+        where id = ${snapshot.entry.id}
+        limit 1
+      `
+      if (existingEntry && existingEntry.kind !== 'plugin') {
+        throw new AppError({
+          code: 'PLUGIN_IMPORT_ID_CONFLICT',
+          message: `registry 已存在同 ID 的 ${existingEntry.kind} 条目。`,
+          status: 409,
+        })
+      }
+      const [existingVersion] = await transaction<Array<{ checksum: string }>>`
+        select checksum
+        from registry_versions
+        where entry_id = ${snapshot.entry.id}
+          and version = ${snapshot.version}
+        limit 1
+      `
+      if (existingVersion) {
+        if (existingVersion.checksum === snapshot.checksum) {
+          return { status: 'unchanged' as const }
+        }
+        throw new AppError({
+          code: 'PLUGIN_VERSION_IMMUTABLE',
+          message: `插件 ${snapshot.entry.id} 的 ${snapshot.version} 已存在且内容不同，请提升版本号。`,
+          status: 409,
+        })
+      }
+      await transaction`
+        insert into registry_entries (
+          id, kind, name, publisher, summary, visibility, verified, metadata
+        )
+        values (
+          ${snapshot.entry.id}, ${'plugin'}, ${snapshot.entry.name},
+          ${snapshot.entry.publisher}, ${snapshot.entry.summary},
+          ${'community'}, ${false},
+          ${jsonb(transaction, {
+            kind: 'tool',
+            category: snapshot.entry.category,
+            description: snapshot.entry.description,
+            icon: snapshot.entry.icon,
+            accent: snapshot.entry.accent,
+            capabilities: snapshot.entry.capabilities,
+            importSource: 'snapshot',
+          })}
+        )
+        on conflict (id) do update
+        set
+          name = excluded.name,
+          publisher = excluded.publisher,
+          summary = excluded.summary,
+          metadata = excluded.metadata,
+          updated_at = now()
+        where registry_entries.kind = 'plugin'
+      `
+      await transaction`
+        insert into registry_versions (
+          entry_id, version, manifest, tarball_key, checksum,
+          signature, license, compatibility
+        )
+        values (
+          ${snapshot.entry.id}, ${snapshot.version},
+          ${jsonb(transaction, snapshot.manifest)},
+          ${`snapshot:${snapshot.entry.id}@${snapshot.version}`},
+          ${snapshot.checksum},
+          ${`import:verified:${snapshot.entry.id}:${snapshot.version}`},
+          ${snapshot.license},
+          ${jsonb(transaction, {
+            app: '>=0.1.0',
+            engine: 'reflow-engine >=0.9',
+            schemaVersion: '1.0',
+          })}
+        )
+      `
+      return { status: 'created' as const }
+    })
+    return {
+      ...result,
+      entry: await this.getEntry(snapshot.entry.id),
+      version: await this.getVersion(snapshot.entry.id, snapshot.version),
     }
   }
 
@@ -1155,13 +1384,23 @@ export class PluginRepository {
    * @param install 当前安装。
    * @returns 插件目录 DTO。
    */
-  private toEntryDto(
+  private async toEntryDto(
     entry: RegistryEntryRow,
     versions: RegistryVersionRow[],
     install?: PluginInstallRow,
   ) {
     const metadata = pluginMetadata(entry)
     const latest = versions[0]
+    const activeManifest = install?.manifest_snapshot ?? latest?.manifest
+    const credentials = install
+      ? await this.credentialRows(this.sql, install.id)
+      : []
+    const configuredKeys = credentials
+      .filter((credential) => Boolean(credential.credential_id))
+      .map((credential) => credential.key)
+    const requiredKeys = activeManifest
+      ? stringArray(manifestPermissions(activeManifest).secrets)
+      : []
     return {
       id: entry.id,
       name: entry.name,
@@ -1172,20 +1411,34 @@ export class PluginRepository {
       latestVersion: latest?.version ?? '0.0.0',
       icon: String(metadata.icon ?? 'plug'),
       accent: String(metadata.accent ?? 'sky'),
+      category: String(metadata.category ?? '实用工具'),
       verified: entry.verified,
       installs: Number(metadata.installs ?? 0),
       updatedAt: iso(entry.updated_at)!,
       capabilities: stringArray(metadata.capabilities),
-      permissions: normalizePermissions(latest ? manifestPermissions(latest.manifest) : {}),
-      credentials: latest
-        ? stringArray(manifestPermissions(latest.manifest).secrets).map((key) => ({
+      permissions: normalizePermissions(
+        activeManifest ? manifestPermissions(activeManifest) : {},
+      ),
+      credentials: activeManifest
+        ? requiredKeys.map((key) => ({
             key,
             authType: 'api-key' as const,
-            state: 'missing' as const,
+            state: configuredKeys.includes(key) ? 'configured' as const : 'missing' as const,
             required: true,
           }))
         : [],
-      tools: latest ? normalizeTools(latest.manifest.tools) : [],
+      tools: activeManifest ? normalizeTools(activeManifest.tools) : [],
+      methods: activeManifest
+        ? normalizePluginMethods(activeManifest).map((method) => projectPluginMethod({
+            pluginEntryId: entry.id,
+            pluginName: entry.name,
+            installId: install?.public_id,
+            installEnabled: install?.enabled,
+            requiredCredentialKeys: requiredKeys,
+            configuredCredentialKeys: configuredKeys,
+            method,
+          }))
+        : [],
       versions: versions.map((version) => this.toVersionDto(version)),
       install: install ? {
         installId: install.public_id,

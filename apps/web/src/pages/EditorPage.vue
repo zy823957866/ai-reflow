@@ -15,11 +15,13 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import WorkflowDesigner from '@/workflow/WorkflowDesigner.vue'
 import { openapiPort } from '@/workflow/api/openapiPort'
 import { apiGet, apiUpload } from '@/api/client'
+import { listPluginMethodsCompat } from '@/services/reflowApi'
+import { syncPluginMethodNodes } from '@/workflow/plugins/pluginNodes'
 import type {
   DesignerServices,
   PublishResult,
@@ -194,5 +196,13 @@ onBeforeRouteLeave(async () => {
 
 onBeforeUnmount(() => {
   designerRef.value?.destroy()
+})
+
+onMounted(async () => {
+  try {
+    syncPluginMethodNodes(await listPluginMethodsCompat())
+  } catch (error) {
+    console.warn('插件方法加载失败', error)
+  }
 })
 </script>

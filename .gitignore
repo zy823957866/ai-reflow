@@ -7,4 +7,5 @@ coverage/
 *.log
 apps/web/vite/
 output/
+.playwright-cli/
 .trae-html-share-packages/

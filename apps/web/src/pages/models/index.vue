@@ -88,8 +88,8 @@ const deleting = ref(false)
 const deleteError = ref('')
 const deleteDescription = computed(() => {
   const connection = deletingConnection.value
-  if (!connection) return '删除后该连接将从模型列表中移除。服务端会检查工作流引用。'
-  return `确定删除“${connection.name}”吗？删除后该连接将从模型列表中移除，服务端会检查工作流引用。`
+  if (!connection) return '删除后该连接将从模型列表中移除。服务端会检查工作流、Agent 和会话引用。'
+  return `确定删除“${connection.name}”吗？删除后该连接将从模型列表中移除，服务端会检查工作流、Agent 和会话引用。`
 })
 
 /**

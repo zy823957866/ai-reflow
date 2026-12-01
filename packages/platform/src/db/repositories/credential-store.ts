@@ -135,6 +135,61 @@ export async function readModelApiKey(
 }
 
 /**
+ * 读取外部 secret:// 凭据引用，仅供 worker 在内存中解析后调用插件。
+ *
+ * 仅 metadata.external=true 的凭据允许读取，模型 API Key、入站 MCP 令牌等
+ * 内部凭据不会通过该入口暴露。
+ *
+ * @param sql 数据库连接或事务。
+ * @param userId 当前 workspace 内部 ID。
+ * @param credentialId 凭据内部 ID。
+ * @returns secret:// 引用；非外部凭据或缺失时返回 null。
+ */
+export async function readExternalSecretReference(
+  sql: DatabaseClient | Transaction,
+  userId: string,
+  credentialId: string,
+) {
+  const [row] = await sql<Array<{
+    ciphertext: string
+    iv: string
+    auth_tag: string
+    metadata: Record<string, unknown> | null
+  }>>`
+    select ciphertext, iv, auth_tag, metadata
+    from credentials
+    where user_id = ${userId}
+      and id = ${credentialId}
+    limit 1
+  `
+  return decryptExternalSecretReference(
+    row,
+    loadEnvironment().ENCRYPTION_KEY,
+  )
+}
+
+/**
+ * 校验并解密外部凭据引用。
+ *
+ * @param row 凭据密文和 metadata。
+ * @param encryptionKey 当前部署的加密主密钥。
+ * @returns secret:// 引用；不是外部凭据时返回 null。
+ */
+export function decryptExternalSecretReference(
+  row: {
+    ciphertext: string
+    iv: string
+    auth_tag: string
+    metadata: Record<string, unknown> | null
+  } | undefined,
+  encryptionKey: string,
+) {
+  if (!row || row.metadata?.external !== true) return null
+  const value = decryptSecretWithKey(row, encryptionKey)
+  return value.startsWith('secret://') ? value : null
+}
+
+/**
  * 将入站 MCP 访问令牌加密保存，并仅暴露摘要和掩码。
  *
  * @param transaction 当前数据库事务。
@@ -218,8 +273,19 @@ function decryptSecret(row: {
   iv: string
   auth_tag: string
 }) {
+  return decryptSecretWithKey(row, loadEnvironment().ENCRYPTION_KEY)
+}
+
+function decryptSecretWithKey(
+  row: {
+    ciphertext: string
+    iv: string
+    auth_tag: string
+  },
+  encryptionKey: string,
+) {
   const key = createHash('sha256')
-    .update(loadEnvironment().ENCRYPTION_KEY)
+    .update(encryptionKey)
     .digest()
   const decipher = createDecipheriv(
     'aes-256-gcm',

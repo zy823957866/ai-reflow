@@ -253,6 +253,14 @@ export interface KnowledgeContextCitation {
 }
 
 export interface NodeRuntimeServices {
+  secrets?: {
+    /**
+     * 解析 `secret://` 引用。
+     * @param ref 凭据引用。
+     * @returns 明文密钥，只在内存中使用。
+     */
+    resolve(ref: string): Promise<string>
+  }
   llm?: {
     generate(input: {
       connectionId: string
@@ -278,6 +286,24 @@ export interface NodeRuntimeServices {
       timeoutMs?: number
       signal?: AbortSignal
     }): Promise<Record<string, unknown>>
+  }
+  plugins?: {
+    /**
+     * 调用已安装插件方法。
+     * @param input 插件、方法、参数与取消信号。
+     * @returns 方法原始结果与执行来源。
+     */
+    call(input: {
+      entryId: string
+      methodId: string
+      arguments: Record<string, unknown>
+      timeoutMs?: number
+      signal?: AbortSignal
+    }): Promise<{
+      result: unknown
+      source: string
+      protocol: 'http' | 'mcp'
+    }>
   }
   knowledge?: {
     retrieve(input: {

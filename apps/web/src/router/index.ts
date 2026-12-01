@@ -10,7 +10,9 @@ import AgentsPage from '@/pages/agents-page/index.vue'
 import McpPage from '@/pages/McpPage.vue'
 import ModelsPage from '@/pages/models/index.vue'
 import TemplatesPage from '@/pages/TemplatesPage.vue'
-import PluginsPage from '@/pages/PluginsPage.vue'
+import SkillsPage from '@/pages/skills/index.vue'
+import PluginsPage from '@/pages/plugins/index.vue'
+import DifyPluginsPage from '@/pages/plugins/dify/index.vue'
 import LoginPage from '@/pages/LoginPage.vue'
 import UsersPage from '@/pages/user/index.vue'
 import { useAuthStore } from '@/stores'
@@ -32,7 +34,9 @@ export const router = createRouter({
     { path: '/mcp', name: 'mcp', component: McpPage, meta: { title: 'MCP 调用', layout: 'standard' } },
     { path: '/models', name: 'models', component: ModelsPage, meta: { title: '系统设置', layout: 'standard' } },
     { path: '/templates', name: 'templates', component: TemplatesPage, meta: { title: '模板市场', layout: 'standard' } },
+    { path: '/skills', name: 'skills', component: SkillsPage, meta: { title: '技能市场', layout: 'standard' } },
     { path: '/plugins', name: 'plugins', component: PluginsPage, meta: { title: '插件市场', layout: 'standard' } },
+    { path: '/plugins/dify', name: 'plugins-dify', component: DifyPluginsPage, meta: { title: 'Dify 插件市场', layout: 'standard', adminOnly: true } },
     { path: '/users', name: 'users', component: UsersPage, meta: { title: '用户管理', layout: 'standard', adminOnly: true } },
   ],
   scrollBehavior: () => ({ top: 0 }),

@@ -4,6 +4,8 @@ import type { TransactionSql } from 'postgres'
 import {
   createDemoWorkflowDefinitions,
   hashWorkflowDefinition,
+  type PluginMethodAnnotations,
+  type PluginMethodExecution,
   type WorkflowDefinition,
 } from '@ai-reflow/core'
 import { loadEnvironment } from '../config'
@@ -659,6 +661,16 @@ interface SeedPlugin {
     resources?: string[]
   }
   tools: Array<{ name: string; description: string; nodeType?: string }>
+  methods?: Array<{
+    id: string
+    title: string
+    description: string
+    nodeType?: string
+    inputSchema?: Record<string, unknown>
+    outputSchema?: Record<string, unknown>
+    annotations?: Partial<PluginMethodAnnotations>
+    execution?: PluginMethodExecution
+  }>
   dependencies?: Array<{ id: string; name: string; version: string }>
 }
 
@@ -882,6 +894,161 @@ const PLUGIN_SEEDS: SeedPlugin[] = [
     permissions: { network: ['*.amazonaws.com'], files: 'workspace artifacts', secrets: ['S3_ACCESS_KEY'] },
     tools: [{ name: 'put_object', description: '上传工作流产物。' }],
   },
+  {
+    id: 'plugin_amap_weather',
+    name: '高德天气',
+    publisher: 'Reflow Labs',
+    summary: '按行政区查询实时天气与未来天气预报。',
+    description: '通过高德开放平台 weatherInfo 接口提供两个独立方法，分别添加为实时天气和未来预报节点。',
+    pluginKind: 'tool',
+    category: '便利生活',
+    version: '1.0.0',
+    nodes: 2,
+    installs: 0,
+    icon: 'cloud',
+    accent: 'amber',
+    capabilities: ['实时天气', '未来预报', '行政区查询'],
+    permissions: {
+      network: ['restapi.amap.com'],
+      secrets: ['AMAP_WEB_KEY'],
+    },
+    tools: [
+      {
+        name: 'weather_live',
+        description: '查询城市实时天气。',
+        nodeType: 'plugin:plugin_amap_weather:weather_live',
+      },
+      {
+        name: 'weather_forecast',
+        description: '查询城市未来天气预报。',
+        nodeType: 'plugin:plugin_amap_weather:weather_forecast',
+      },
+    ],
+    methods: [
+      {
+        id: 'weather_live',
+        title: '实时天气',
+        description: '查询指定行政区的实况天气、温度、风向、风力与湿度。',
+        inputSchema: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['adcode'],
+          properties: {
+            adcode: {
+              type: 'string',
+              title: '行政区编码',
+              description: '高德行政区 adcode，例如北京 110000。',
+              'x-example': '110000',
+              'x-variable': true,
+            },
+          },
+        },
+        outputSchema: {
+          type: 'object',
+          required: [
+            'city',
+            'adcode',
+            'weather',
+            'temperature',
+            'windDirection',
+            'windPower',
+            'humidity',
+            'reportTime',
+          ],
+          properties: {
+            city: { type: 'string', description: '城市名称' },
+            adcode: { type: 'string', description: '行政区编码' },
+            weather: { type: 'string', description: '天气现象' },
+            temperature: { type: 'string', description: '实时温度' },
+            windDirection: { type: 'string', description: '风向' },
+            windPower: { type: 'string', description: '风力' },
+            humidity: { type: 'string', description: '湿度' },
+            reportTime: { type: 'string', description: '发布时间' },
+          },
+        },
+        annotations: {
+          readOnly: true,
+          openWorld: true,
+          idempotent: true,
+        },
+        execution: {
+          protocol: 'http',
+          adapter: 'amap-weather',
+          method: 'GET',
+          url: 'https://restapi.amap.com/v3/weather/weatherInfo',
+          query: {
+            key: '{{ credentials.AMAP_WEB_KEY }}',
+            city: '{{ arguments.adcode }}',
+            extensions: 'base',
+          },
+          outputMode: 'live',
+        },
+      },
+      {
+        id: 'weather_forecast',
+        title: '未来天气预报',
+        description: '查询指定行政区未来几天的白天、夜间天气与温度。',
+        inputSchema: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['adcode'],
+          properties: {
+            adcode: {
+              type: 'string',
+              title: '行政区编码',
+              description: '高德行政区 adcode，例如北京 110000。',
+              'x-example': '110000',
+              'x-variable': true,
+            },
+          },
+        },
+        outputSchema: {
+          type: 'object',
+          required: ['city', 'adcode', 'reportTime', 'days'],
+          properties: {
+            city: { type: 'string', description: '城市名称' },
+            adcode: { type: 'string', description: '行政区编码' },
+            reportTime: { type: 'string', description: '发布时间' },
+            days: {
+              type: 'array',
+              description: '按日期排列的预报',
+              items: {
+                type: 'object',
+                properties: {
+                  date: { type: 'string' },
+                  dayWeather: { type: 'string' },
+                  nightWeather: { type: 'string' },
+                  dayTemp: { type: 'string' },
+                  nightTemp: { type: 'string' },
+                  dayWind: { type: 'string' },
+                  nightWind: { type: 'string' },
+                  dayPower: { type: 'string' },
+                  nightPower: { type: 'string' },
+                },
+              },
+            },
+          },
+        },
+        annotations: {
+          readOnly: true,
+          openWorld: true,
+          idempotent: true,
+        },
+        execution: {
+          protocol: 'http',
+          adapter: 'amap-weather',
+          method: 'GET',
+          url: 'https://restapi.amap.com/v3/weather/weatherInfo',
+          query: {
+            key: '{{ credentials.AMAP_WEB_KEY }}',
+            city: '{{ arguments.adcode }}',
+            extensions: 'all',
+          },
+          outputMode: 'forecast',
+        },
+      },
+    ],
+  },
 ]
 
 /**
@@ -903,6 +1070,27 @@ async function seedPlugins(transaction: SeedTransaction) {
       dependencies: plugin.dependencies ?? [],
       permissions: plugin.permissions,
       tools: plugin.tools,
+      methods: plugin.methods ?? plugin.tools.map((tool) => ({
+        id: tool.name,
+        title: tool.name,
+        description: tool.description,
+        nodeType: tool.nodeType,
+        inputSchema: {
+          type: 'object',
+          properties: {},
+          additionalProperties: false,
+        },
+        outputSchema: {
+          type: 'object',
+          properties: {},
+        },
+        annotations: {
+          readOnly: false,
+          destructive: false,
+          idempotent: false,
+          openWorld: false,
+        },
+      })),
     }
     await transaction`
       insert into registry_entries (

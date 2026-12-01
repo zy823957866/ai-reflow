@@ -18,8 +18,9 @@
             <h1 class="m-0 text-[27px] font-[730]">MCP 调用</h1>
             <p class="mb-0 mt-[7px] text-[12px] leading-[1.55] text-subtle">双向 MCP：调用外部工具，也把固定发布版本的工作流暴露给 Claude / Cursor / Codex</p>
           </div>
-          <div class="flex items-center gap-2">
+          <div class="flex flex-wrap items-center justify-end gap-2">
             <Button variant="outline" @click="settingsOpen = true"><Settings2 :size="14" /> 网关设置</Button>
+            <Button variant="outline" @click="openCatalogImport"><PackagePlus :size="14" /> 从目录导入</Button>
             <Button @click="addOpen = true"><Plus :size="14" /> 添加 Server</Button>
           </div>
         </section>
@@ -34,11 +35,11 @@
           </div>
           <div class="flex min-w-0 min-h-[78px] flex-col justify-center gap-[7px] bg-surface px-4 py-[13px]">
             <span class="text-[12px] text-subtle">可用工具</span>
-            <div class="flex min-w-0 items-baseline gap-[7px]"><strong class="text-[19px] tabular-nums">{{ totalTools }}</strong><em class="whitespace-nowrap text-[12px] not-italic text-success">{{ writeTools }} 个写操作</em></div>
+            <div class="flex min-w-0 items-baseline gap-[7px]"><strong class="text-[19px] tabular-nums">{{ totalTools }}</strong><em class="whitespace-nowrap text-[12px] not-italic text-success">{{ loadedToolCount }} 个已加载</em></div>
           </div>
           <div class="flex min-w-0 min-h-[78px] flex-col justify-center gap-[7px] bg-surface px-4 py-[13px]">
             <span class="text-[12px] text-subtle">今日调用</span>
-            <div class="flex min-w-0 items-baseline gap-[7px]"><strong class="text-[19px] tabular-nums">{{ totalCalls.toLocaleString('zh-CN') }}</strong><em class="whitespace-nowrap text-[12px] not-italic text-subtle">{{ serverList.length }} 个 Server</em></div>
+            <div class="flex min-w-0 items-baseline gap-[7px]"><strong class="text-[19px] tabular-nums">{{ totalCalls.toLocaleString('zh-CN') }}</strong><em class="whitespace-nowrap text-[12px] not-italic text-subtle">{{ serverList.length }} / {{ totalServers }} 个 Server</em></div>
           </div>
           <div class="flex min-w-0 min-h-[78px] flex-col justify-center gap-[7px] bg-surface px-4 py-[13px]">
             <span class="text-[12px] text-subtle">平均延迟</span>
@@ -57,6 +58,34 @@
                 <Button variant="link" size="xs" class="gap-[5px] text-[12px]" :class="testingAll ? 'text-subtle' : 'text-primary'" @click="testAllServers">
                   <RefreshCw :size="12" :class="testingAll ? 'animate-spin' : ''" /> 全部同步
                 </Button>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-2 border-b border-line bg-[var(--surface-2)] px-3.5 py-2">
+                <div class="relative min-w-[200px] flex-1">
+                  <Search :size="13" class="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-subtle" />
+                  <Input
+                    v-model="serverSearch"
+                    class="h-8 pl-8 text-[12px]"
+                    placeholder="搜索名称、slug 或 endpoint"
+                    @keydown.enter="reloadServers"
+                  />
+                </div>
+                <Select v-model="serverStatus">
+                  <SelectTrigger class="h-8 w-[112px] text-[12px]" aria-label="状态筛选">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">全部状态</SelectItem>
+                    <SelectItem value="healthy">健康</SelectItem>
+                    <SelectItem value="degraded">降级</SelectItem>
+                    <SelectItem value="offline">离线</SelectItem>
+                    <SelectItem value="error">异常</SelectItem>
+                  </SelectContent>
+                </Select>
+                <Button variant="outline" size="sm" class="h-8 text-[12px]" @click="reloadServers">筛选</Button>
+                <span class="ml-auto whitespace-nowrap text-[12px] text-subtle">
+                  已加载 {{ serverList.length }} / {{ totalServers }}
+                </span>
               </div>
 
               <div class="flex flex-col">
@@ -88,6 +117,23 @@
                     />
                   </span>
                 </div>
+              </div>
+              <div v-if="!serverList.length && !loading" class="flex min-h-[96px] items-center justify-center text-[12px] text-subtle">
+                没有匹配的 MCP Server
+              </div>
+              <div ref="loadMoreSentinel" class="flex min-h-[38px] items-center justify-center border-t border-line">
+                <Button
+                  v-if="nextCursor"
+                  variant="link"
+                  size="xs"
+                  class="text-[12px]"
+                  :disabled="loadingMore"
+                  @click="loadMoreServers"
+                >
+                  <LoaderCircle v-if="loadingMore" :size="12" class="animate-spin" />
+                  {{ loadingMore ? '加载中' : '加载更多' }}
+                </Button>
+                <span v-else-if="serverList.length" class="text-[12px] text-subtle">已加载全部</span>
               </div>
               <div class="flex items-start gap-[7px] border-t border-line bg-[var(--surface-2)] px-3.5 py-2 text-[12px] leading-[1.5] text-subtle">
                 <ShieldCheck :size="14" />
@@ -270,14 +316,27 @@
             />
           </div>
           <div class="flex flex-col gap-[7px]">
+            <Label>认证方式</Label>
+            <Select v-model="newServer.authType">
+              <SelectTrigger aria-label="认证方式">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="none">无认证</SelectItem>
+                <SelectItem value="bearer">Bearer Token</SelectItem>
+                <SelectItem value="api-key">API Key（X-API-Key）</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <div class="flex flex-col gap-[7px]">
             <Label for="mcp-server-secret">凭证引用</Label>
             <Input
               id="mcp-server-secret"
               :model-value="serverSecretRef"
-              placeholder="secret://workspace/linear"
+              placeholder="secret://env/MCP_TOKEN"
               @update:model-value="setServerSecretRef"
             />
-            <span class="text-[12px] leading-[1.55] text-subtle">仅引用，不接受明文 API Key。</span>
+            <span class="text-[12px] leading-[1.55] text-subtle">仅保存引用，令牌值由服务端环境变量提供。</span>
           </div>
           <div class="flex flex-col gap-[7px]">
             <Label for="mcp-server-allowlist">允许的 host（逗号分隔）</Label>
@@ -297,6 +356,103 @@
           <Button @click="addServer">添加并测试</Button>
         </DialogFooter>
       </DialogContent>
+  </Dialog>
+
+  <Dialog v-model:open="catalogOpen">
+    <DialogContent class="flex max-h-[86vh] w-[min(700px,calc(100vw-28px))] flex-col">
+      <DialogTitle class="m-0 text-[17px] font-700">从插件目录导入</DialogTitle>
+      <DialogDescription class="mb-3 mt-1.5 text-[12px] leading-[1.6] text-subtle">
+        每个插件对应一条独立 MCP 连接，endpoint、allowlist 与工具白名单会自动填好；一次可选 1–5 个。
+      </DialogDescription>
+      <div class="flex min-h-0 flex-1 flex-col gap-2.5">
+        <div class="flex flex-col gap-[7px]">
+          <Label for="mcp-catalog-url">目录地址</Label>
+          <div class="flex gap-2">
+            <Input
+              id="mcp-catalog-url"
+              v-model="catalogUrl"
+              class="flex-1"
+              placeholder="https://plugins.example.com"
+              @keydown.enter="searchCatalogPage(true)"
+            />
+            <Button variant="outline" :disabled="catalogLoading" @click="searchCatalogPage(true)">
+              <Search :size="14" /> 搜索
+            </Button>
+          </div>
+        </div>
+        <div class="flex flex-col gap-[7px]">
+          <Label for="mcp-catalog-query">关键词</Label>
+          <Input
+            id="mcp-catalog-query"
+            v-model="catalogQuery"
+            placeholder="按名称、标签或工具搜索"
+            @keydown.enter="searchCatalogPage(true)"
+          />
+        </div>
+        <div class="flex items-center justify-between gap-2 text-[12px] text-subtle">
+          <span>已选 {{ catalogSelected.length }} / 5 · 共 {{ catalogTotal }} 个插件</span>
+          <span v-if="catalogLoading">目录加载中…</span>
+        </div>
+        <div v-if="catalogError" class="flex items-center gap-1.5 rounded-[6px] bg-danger-soft p-2 text-[12px] text-danger">
+          <CircleAlert :size="14" /> {{ catalogError }}
+        </div>
+        <div class="min-h-[120px] flex-1 overflow-y-auto rounded-[6px] border border-line">
+          <label
+            v-for="item in catalogItems"
+            :key="item.mcpId"
+            class="flex cursor-pointer items-start gap-2.5 border-b border-line px-3 py-2.5 last:border-b-0"
+            :class="catalogSelected.includes(item.mcpId) ? 'bg-primary-soft' : 'bg-surface'"
+          >
+            <Checkbox
+              class="mt-0.5"
+              :model-value="catalogSelected.includes(item.mcpId)"
+              :disabled="!catalogSelected.includes(item.mcpId) && catalogSelected.length >= 5"
+              @update:model-value="toggleCatalogItem(item)"
+            />
+            <span class="flex min-w-0 flex-1 flex-col gap-0.5">
+              <span class="flex min-w-0 items-center gap-1.5">
+                <strong class="truncate text-[12px]">{{ item.name }}</strong>
+                <code class="truncate font-mono text-[12px] text-subtle">{{ item.mcpId }}</code>
+                <em class="ml-auto shrink-0 not-italic text-[12px] text-subtle">v{{ item.version }} · {{ item.toolCount }} 工具</em>
+              </span>
+              <small class="line-clamp-2 text-[12px] leading-[1.5] text-subtle">{{ item.description || '暂无说明' }}</small>
+              <span class="flex flex-wrap gap-1">
+                <i v-for="tag in item.tags" :key="tag" class="not-italic rounded-[4px] bg-[var(--surface-3)] px-1.5 py-0.5 text-[12px] text-muted">{{ tag }}</i>
+              </span>
+            </span>
+          </label>
+          <div v-if="!catalogItems.length && !catalogLoading" class="flex min-h-[120px] items-center justify-center px-4 text-center text-[12px] text-subtle">
+            {{ catalogSearched ? '没有匹配的插件' : '输入目录地址后点击搜索' }}
+          </div>
+          <div v-if="catalogNextCursor" class="flex justify-center border-t border-line p-2">
+            <Button variant="link" size="xs" class="text-[12px]" :disabled="catalogLoading" @click="searchCatalogPage(false)">加载更多</Button>
+          </div>
+        </div>
+        <div class="flex flex-col gap-[7px]">
+          <Label for="mcp-catalog-secret">凭据引用</Label>
+          <Input id="mcp-catalog-secret" v-model="catalogSecretRef" placeholder="secret://env/PLUGIN_API_KEY" />
+          <span class="text-[12px] leading-[1.55] text-subtle">导入后所有连接共用该引用，不会保存明文。</span>
+        </div>
+        <div v-if="catalogResults.length" class="rounded-[6px] border border-line">
+          <div
+            v-for="result in catalogResults"
+            :key="result.mcpId"
+            class="flex items-center gap-2 border-b border-line px-2.5 py-1.5 text-[12px] last:border-b-0"
+          >
+            <span class="h-1.5 w-1.5 rounded-full" :class="result.status === 'created' ? 'bg-success' : result.status === 'skipped' ? 'bg-warning' : 'bg-danger'" />
+            <strong class="font-mono">{{ result.mcpId }}</strong>
+            <span class="text-subtle">{{ result.status === 'created' ? '已创建' : result.status === 'skipped' ? '已存在，跳过' : result.message || '导入失败' }}</span>
+          </div>
+        </div>
+      </div>
+      <DialogFooter class="mt-4">
+        <DialogClose as-child><Button variant="outline">关闭</Button></DialogClose>
+        <Button :disabled="!catalogSelected.length || catalogImporting" @click="importSelected">
+          <LoaderCircle v-if="catalogImporting" :size="14" class="animate-spin" />
+          {{ catalogImporting ? '导入中' : catalogSelected.length ? `导入 ${catalogSelected.length} 个插件` : '导入插件' }}
+        </Button>
+      </DialogFooter>
+    </DialogContent>
   </Dialog>
 
   <Dialog :open="toolConsoleOpen && Boolean(activeTool)" @update:open="(open) => !open && (toolConsoleOpen = false)">
@@ -387,7 +543,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
 import {
   CircleAlert,
@@ -396,9 +552,11 @@ import {
   Info,
   Link2,
   LoaderCircle,
+  PackagePlus,
   Play,
   Plus,
   RefreshCw,
+  Search,
   Server,
   Settings2,
   ShieldCheck,
@@ -434,13 +592,17 @@ import {
   callMcpTool,
   createMcpServer,
   getWorkflowMcpExposure,
+  importMcpServersFromCatalog,
   listMcpCalls,
-  listMcpServers,
+  listMcpServersPage,
   listMcpTools,
+  searchMcpCatalog,
   listWorkflows,
   testMcpServer,
   updateMcpServer,
   upsertWorkflowMcpExposure,
+  type McpCatalogImportResult,
+  type McpCatalogItem,
   type McpCallDto,
   type McpServerDto,
   type WorkflowMcpExposureDto,
@@ -497,6 +659,13 @@ const mcpHost = endpointHost(mcpEndpoint)
 const serverList = ref<McpServerItem[]>([])
 const allServerTools = ref<Record<string, McpToolItem[]>>({})
 const selectedServerId = ref('')
+const serverSearch = ref('')
+const serverStatus = ref('all')
+const nextCursor = ref<string | undefined>()
+const totalServers = ref(0)
+const loadingMore = ref(false)
+const loadMoreSentinel = ref<HTMLElement | null>(null)
+const pageSize = 30
 const clientTab = ref<'Claude' | 'Cursor' | 'Codex'>('Claude')
 const clientOptions: Array<'Claude' | 'Cursor' | 'Codex'> = ['Claude', 'Cursor', 'Codex']
 const addOpen = ref(false)
@@ -510,6 +679,7 @@ const newServer = reactive({
   slug: '',
   transport: 'streamable-http' as McpServerItem['transport'],
   endpoint: '',
+  authType: 'none' as 'none' | 'bearer' | 'api-key',
   secretRef: '',
   allowlist: '',
 })
@@ -530,6 +700,19 @@ const toolDuration = ref(0)
 const destructiveConfirmed = ref(false)
 const workflowToolRows = ref<WorkflowToolRow[]>([])
 const recentCallRows = ref<McpCallDto[]>([])
+const catalogOpen = ref(false)
+const catalogUrl = ref('http://127.0.0.1:8790')
+const catalogQuery = ref('')
+const catalogLoading = ref(false)
+const catalogSearched = ref(false)
+const catalogError = ref('')
+const catalogItems = ref<McpCatalogItem[]>([])
+const catalogNextCursor = ref<string | undefined>()
+const catalogTotal = ref(0)
+const catalogSelected = ref<string[]>([])
+const catalogSecretRef = ref('secret://env/PLUGIN_API_KEY')
+const catalogImporting = ref(false)
+const catalogResults = ref<McpCatalogImportResult['items']>([])
 const recentCalls = computed(() => {
   return recentCallRows.value.map((call) => ({
     id: call.id,
@@ -561,9 +744,9 @@ const disabledServerCount = computed(() =>
   serverList.value.filter((server) => !server.enabled).length,
 )
 const totalTools = computed(() => serverList.value.reduce((total, server) => total + server.tools, 0))
-const writeTools = computed(() => Object.values(allServerTools.value)
-  .flat()
-  .filter((tool) => tool.destructive).length)
+const loadedToolCount = computed(() =>
+  Object.values(allServerTools.value).flat().length,
+)
 const totalCalls = computed(() => serverList.value.reduce((total, server) => total + server.calls, 0))
 const averageLatency = computed(() => {
   const values = serverList.value.map((server) => server.latencyMs).filter(Boolean).sort((a, b) => a - b)
@@ -622,7 +805,40 @@ watch(selectedServerId, (serverId) => {
   if (serverId) void loadServerTools(serverId)
 })
 
+let searchTimer: ReturnType<typeof setTimeout> | undefined
+let loadMoreObserver: IntersectionObserver | undefined
+
 onMounted(() => {
+  void loadPage()
+  loadMoreObserver = new IntersectionObserver(
+    (entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) void loadMoreServers()
+    },
+    { rootMargin: '240px' },
+  )
+  watch(
+    loadMoreSentinel,
+    (element) => {
+      loadMoreObserver?.disconnect()
+      if (element) loadMoreObserver?.observe(element)
+    },
+    { flush: 'post' },
+  )
+})
+
+onBeforeUnmount(() => {
+  loadMoreObserver?.disconnect()
+  if (searchTimer) clearTimeout(searchTimer)
+})
+
+watch(serverSearch, () => {
+  if (searchTimer) clearTimeout(searchTimer)
+  searchTimer = setTimeout(() => {
+    void loadPage()
+  }, 300)
+})
+
+watch(serverStatus, () => {
   void loadPage()
 })
 
@@ -657,19 +873,25 @@ async function loadPage() {
   loading.value = true
   mcpError.value = ''
   try {
-    const [servers, calls] = await Promise.all([
-      listMcpServers(),
+    const [page, calls] = await Promise.all([
+      listMcpServersPage({
+        search: serverSearch.value.trim() || undefined,
+        status: serverStatus.value === 'all' ? undefined : serverStatus.value,
+        limit: pageSize,
+      }),
       listMcpCalls({ direction: 'inbound', limit: 4 }),
     ])
-    serverList.value = servers.map(toServerItem)
+    serverList.value = page.items.map(toServerItem)
+    nextCursor.value = page.nextCursor
+    totalServers.value = page.total
     recentCallRows.value = calls
+    allServerTools.value = {}
     if (!serverList.value.some((server) => server.id === selectedServerId.value)) {
       selectedServerId.value = serverList.value[0]?.id ?? ''
+    } else if (selectedServerId.value) {
+      await loadServerTools(selectedServerId.value)
     }
-    await Promise.all([
-      loadAllToolSummaries(servers),
-      loadWorkflowExposures(),
-    ])
+    await loadWorkflowExposures()
   } catch (error) {
     mcpError.value = error instanceof Error ? error.message : 'MCP 数据加载失败。'
   } finally {
@@ -678,16 +900,38 @@ async function loadPage() {
 }
 
 /**
- * 加载全部 Server 的工具缓存，供真实写操作计数。
- *
- * @param servers 当前 Server 列表。
+ * 重新加载第一页，保留当前搜索与状态筛选。
  */
-async function loadAllToolSummaries(servers: McpServerDto[]) {
-  const pairs = await Promise.all(servers.map(async (server) => [
-    server.id,
-    (await listMcpTools(server.id)).map(toToolItem),
-  ] as const))
-  allServerTools.value = Object.fromEntries(pairs)
+function reloadServers() {
+  void loadPage()
+}
+
+/**
+ * 按游标追加下一页 Server。
+ */
+async function loadMoreServers() {
+  if (loadingMore.value || loading.value || !nextCursor.value) return
+  loadingMore.value = true
+  mcpError.value = ''
+  try {
+    const page = await listMcpServersPage({
+      search: serverSearch.value.trim() || undefined,
+      status: serverStatus.value === 'all' ? undefined : serverStatus.value,
+      cursor: nextCursor.value,
+      limit: pageSize,
+    })
+    const existing = new Set(serverList.value.map((server) => server.id))
+    serverList.value = [
+      ...serverList.value,
+      ...page.items.map(toServerItem).filter((server) => !existing.has(server.id)),
+    ]
+    nextCursor.value = page.nextCursor
+    totalServers.value = page.total
+  } catch (error) {
+    mcpError.value = error instanceof Error ? error.message : 'MCP 列表加载更多失败。'
+  } finally {
+    loadingMore.value = false
+  }
 }
 
 /**
@@ -868,13 +1112,27 @@ async function addServer() {
     newServerError.value = 'stdio 只允许在自托管 worker 中启动，浏览器端不能直接执行命令。'
     return
   }
+  const secretRef = newServer.secretRef.trim()
+  if (newServer.authType !== 'none' && !secretRef) {
+    newServerError.value = '选择认证方式后必须填写 secret:// 凭据引用。'
+    return
+  }
+  if (newServer.authType === 'bearer' && !/^secret:\/\/env\/[A-Za-z_][A-Za-z0-9_]*$/.test(secretRef)) {
+    newServerError.value = 'Bearer 鉴权目前只支持 secret://env/变量名 形式的凭据引用。'
+    return
+  }
   try {
     const created = await createMcpServer({
       name: newServer.name.trim(),
       slug: newServer.slug.trim(),
       transport: newServer.transport,
       endpoint: newServer.endpoint.trim(),
-      secretRef: newServer.secretRef.trim() || undefined,
+      authType: newServer.authType,
+      secretRef: secretRef || undefined,
+      headers:
+        newServer.authType === 'bearer' && secretRef
+          ? { Authorization: secretRef }
+          : undefined,
       allowlist: newServer.allowlist
         .split(',')
         .map((item) => item.trim())
@@ -886,6 +1144,7 @@ async function addServer() {
       slug: '',
       transport: 'streamable-http',
       endpoint: '',
+      authType: 'none',
       secretRef: '',
       allowlist: '',
     })
@@ -893,6 +1152,94 @@ async function addServer() {
     selectedServerId.value = created.id
   } catch (error) {
     newServerError.value = error instanceof Error ? error.message : 'MCP Server 创建失败。'
+  }
+}
+
+/** 打开从插件目录导入的对话框。 */
+function openCatalogImport() {
+  catalogOpen.value = true
+  catalogError.value = ''
+  catalogResults.value = []
+  catalogSelected.value = []
+}
+
+/**
+ * 查询插件目录；reset=true 时替换列表，否则按游标追加。
+ *
+ * @param reset 是否从第一页重新搜索。
+ */
+async function searchCatalogPage(reset: boolean) {
+  if (catalogLoading.value) return
+  const catalogAddress = catalogUrl.value.trim()
+  if (!catalogAddress) {
+    catalogError.value = '请填写目录地址。'
+    return
+  }
+  catalogLoading.value = true
+  catalogError.value = ''
+  try {
+    const page = await searchMcpCatalog({
+      catalogUrl: catalogAddress,
+      q: catalogQuery.value.trim() || undefined,
+      cursor: reset ? undefined : catalogNextCursor.value,
+      limit: 20,
+    })
+    const existing = new Set(catalogItems.value.map((item) => item.mcpId))
+    catalogItems.value = reset
+      ? page.items
+      : [
+          ...catalogItems.value,
+          ...page.items.filter((item) => !existing.has(item.mcpId)),
+        ]
+    catalogNextCursor.value = page.nextCursor
+    catalogTotal.value = page.total
+    catalogSearched.value = true
+  } catch (error) {
+    catalogError.value = error instanceof Error ? error.message : '插件目录查询失败。'
+  } finally {
+    catalogLoading.value = false
+  }
+}
+
+/**
+ * 勾选或取消一个待导入插件，最多 5 个。
+ *
+ * @param item 目录插件。
+ */
+function toggleCatalogItem(item: McpCatalogItem) {
+  const index = catalogSelected.value.indexOf(item.mcpId)
+  if (index >= 0) {
+    catalogSelected.value = catalogSelected.value.filter((mcpId) => mcpId !== item.mcpId)
+    return
+  }
+  if (catalogSelected.value.length >= 5) {
+    catalogError.value = '一次最多导入 5 个插件。'
+    return
+  }
+  catalogError.value = ''
+  catalogSelected.value = [...catalogSelected.value, item.mcpId]
+}
+
+/** 批量导入已勾选的插件并刷新 Server 列表。 */
+async function importSelected() {
+  if (!catalogSelected.value.length || catalogImporting.value) return
+  catalogImporting.value = true
+  catalogError.value = ''
+  try {
+    const result = await importMcpServersFromCatalog({
+      catalogUrl: catalogUrl.value.trim(),
+      mcpIds: [...catalogSelected.value],
+      secretRef: catalogSecretRef.value.trim() || undefined,
+    })
+    catalogResults.value = result.items
+    catalogSelected.value = []
+    const firstCreated = result.items.find((item) => item.status === 'created')
+    await loadPage()
+    if (firstCreated?.serverId) selectedServerId.value = firstCreated.serverId
+  } catch (error) {
+    catalogError.value = error instanceof Error ? error.message : '插件导入失败。'
+  } finally {
+    catalogImporting.value = false
   }
 }
 

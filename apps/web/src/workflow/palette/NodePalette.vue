@@ -44,10 +44,10 @@
           <span>{{ group.category }}</span>
           <small class="text-[12px] text-subtle">{{ group.items.length }}</small>
         </div>
-        <Button variant="unstyled" type="button"
+        <div
           v-for="item in group.items"
           :key="item.manifest.type"
-          class="flex min-h-[42px] w-full items-center gap-2 rounded-[6px] border border-transparent bg-transparent px-[7px] py-[5px] text-left transition-colors hover:border-line hover:bg-surface-2"
+          class="group flex min-h-[46px] w-full items-center gap-2 rounded-[6px] border border-transparent bg-transparent px-[7px] py-[5px] text-left transition-colors hover:border-line hover:bg-surface-2"
           draggable="true"
           @dragstart="onDragStart($event, item.manifest.type)"
           @click="$emit('add', item.manifest.type)"
@@ -68,8 +68,20 @@
           <span class="rounded-[3px] px-1 py-0.5 text-[12px] font-600" :class="phaseClass(item.manifest.phase)">
             {{ item.manifest.phase }}
           </span>
+          <Button
+            v-if="item.manifest.pluginEntryId"
+            variant="outline"
+            size="xs"
+            type="button"
+            class="h-6 shrink-0 gap-0.5 px-1.5 text-[11px]"
+            :aria-label="`添加 ${item.manifest.displayName}`"
+            @click.stop="$emit('add', item.manifest.type)"
+          >
+            <Plus :size="11" />
+            添加
+          </Button>
           <GripVertical :size="13" class="text-subtle opacity-60" />
-        </Button>
+        </div>
       </section>
       <div v-if="!groups.length" class="flex flex-col items-center gap-[7px] px-4 py-[50px] text-[12px] text-subtle">
         <SearchX :size="20" />
@@ -86,7 +98,7 @@
 
 <script setup lang="ts">
 import { computed, onUnmounted, ref } from 'vue'
-import { GripVertical, MousePointer2, Search, SearchX, X } from 'lucide-vue-next'
+import { GripVertical, MousePointer2, Plus, Search, SearchX, X } from 'lucide-vue-next'
 import { Button, Input } from '@ai-reflow/ui'
 import NodeGlyph from '@/components/NodeGlyph.vue'
 import { getNodeRegistrations, onNodeRegistryChange } from '@/shared/registry'
@@ -114,7 +126,7 @@ const cleanupRegistry = onNodeRegistryChange(() => {
 onUnmounted(cleanupRegistry)
 
 const categories = computed(() => {
-  const groups = [...new Set(registrations.value.map((item) => item.manifest.category))]
+  const groups = [...new Set(registrations.value.map(groupCategory))]
   return ['全部', ...groups]
 })
 
@@ -146,10 +158,11 @@ const filtered = computed(() => {
       !query ||
       item.manifest.displayName.toLowerCase().includes(query) ||
       item.manifest.type.toLowerCase().includes(query) ||
-      item.manifest.description.includes(search.value.trim())
+      item.manifest.description.includes(search.value.trim()) ||
+      String(item.manifest.pluginName ?? '').toLowerCase().includes(query)
     const matchesPhase = phase.value === '全部' || item.manifest.phase === phase.value
     const matchesCategory =
-      activeCategory.value === '全部' || item.manifest.category === activeCategory.value
+      activeCategory.value === '全部' || groupCategory(item) === activeCategory.value
     return matchesSearch && matchesPhase && matchesCategory
   })
 })
@@ -157,15 +170,28 @@ const filtered = computed(() => {
 const groups = computed(() => {
   const result: Array<{ category: string; items: NodeRegistration[] }> = []
   filtered.value.forEach((item) => {
-    let group = result.find((entry) => entry.category === item.manifest.category)
+    const category = groupCategory(item)
+    let group = result.find((entry) => entry.category === category)
     if (!group) {
-      group = { category: item.manifest.category, items: [] }
+      group = { category, items: [] }
       result.push(group)
     }
     group.items.push(item)
   })
   return result
 })
+
+/**
+ * 插件方法按插件名称分组，内置节点继续使用 manifest 分类。
+ *
+ * @param item 节点注册项。
+ * @returns 左侧分组与筛选使用的分类名。
+ */
+function groupCategory(item: NodeRegistration) {
+  return item.manifest.pluginEntryId
+    ? item.manifest.pluginName || '插件方法'
+    : item.manifest.category
+}
 
 /**
  * 将节点类型写入拖拽数据。

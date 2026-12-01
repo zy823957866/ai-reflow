@@ -28,7 +28,7 @@
         <div
           data-testid="app-content"
           class="mx-auto min-h-full w-full"
-          :class="route.name === 'knowledge' || route.name === 'users' || route.name === 'models' ? '' : 'max-w-[1440px]'"
+          :class="fullWidthRoutes.has(String(route.name)) ? '' : 'max-w-[1440px]'"
         >
           <RouterView />
         </div>
@@ -49,6 +49,7 @@ const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
 const signingOut = ref(false)
+const fullWidthRoutes = new Set(['knowledge', 'users', 'models', 'skills', 'plugins', 'plugins-dify'])
 
 const pageTitle = computed(() => String(route.meta.title ?? route.name ?? 'AI 工作流'))
 

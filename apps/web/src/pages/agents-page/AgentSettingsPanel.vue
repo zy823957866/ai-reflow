@@ -203,19 +203,22 @@
         </div>
       </section>
 
-      <section class="border-b border-line px-3.5 py-3">
-        <div class="mb-3 text-[12px] font-650 uppercase tracking-[0.02em] text-subtle">
-          MCP 工具
+      <AgentPluginMethodPicker
+        v-model="pluginMethods"
+        :disabled="saving"
+      />
+
+      <section
+        v-if="agent?.config.mcpTools?.length"
+        class="border-b border-line px-3.5 py-3"
+      >
+        <div class="flex items-start gap-2 rounded-[6px] border border-warning/30 bg-warning-soft p-2.5">
+          <CircleAlert :size="13" class="mt-0.5 shrink-0 text-warning" />
+          <div class="min-w-0 text-[11px] leading-[1.5] text-muted">
+            <strong class="block text-warning">历史 MCP 工具</strong>
+            当前配置包含 {{ agent.config.mcpTools.length }} 个旧版工具，保存时会原样兼容保留。新工具请通过上方插件方法添加。
+          </div>
         </div>
-        <Textarea
-          v-model="mcpToolsText"
-          class="min-h-[96px] resize-y px-2.5 py-2 font-mono text-[12px] leading-[1.55]"
-          spellcheck="false"
-          :disabled="saving"
-        />
-        <p class="mb-0 mt-1.5 text-[12px] leading-[1.5] text-subtle">
-          JSON 数组：serverId、toolName，可选 description。
-        </p>
       </section>
 
       <section class="px-3.5 py-3">
@@ -276,12 +279,13 @@ import {
 } from 'lucide-vue-next'
 import type {
   AgentDto,
-  AgentMcpToolConfig,
   AgentMemoryMode,
+  AgentPluginMethodConfig,
   KnowledgeBaseDto,
   ModelConnectionDto,
 } from '@/services/reflowApi'
 import type { AgentSavedInput } from './types'
+import AgentPluginMethodPicker from './AgentPluginMethodPicker.vue'
 
 const props = defineProps<{
   agent?: AgentDto
@@ -308,7 +312,7 @@ const scoreThreshold = ref(0.3)
 const maxSteps = ref(8)
 const timeoutMs = ref(120_000)
 const memoryMode = ref<AgentMemoryMode>('run')
-const mcpToolsText = ref('[]')
+const pluginMethods = ref<AgentPluginMethodConfig[]>([])
 const outputSchemaText = ref('')
 const validationError = ref('')
 
@@ -342,10 +346,8 @@ watch(
     maxSteps.value = agent.config.maxSteps
     timeoutMs.value = agent.config.timeoutMs
     memoryMode.value = agent.config.memory.mode
-    mcpToolsText.value = JSON.stringify(
-      agent.config.mcpTools ?? [],
-      null,
-      2,
+    pluginMethods.value = structuredClone(
+      agent.config.pluginMethods ?? [],
     )
     outputSchemaText.value = agent.config.outputSchema
       ? JSON.stringify(agent.config.outputSchema, null, 2)
@@ -384,8 +386,6 @@ function submit() {
     validationError.value = '系统指令不能为空。'
     return
   }
-  const mcpTools = parseMcpTools(mcpToolsText.value)
-  if (!mcpTools) return
   const outputSchema = parseOutputSchema(outputSchemaText.value)
   if (outputSchema === false) return
   const config = {
@@ -405,7 +405,7 @@ function submit() {
           },
         }
       : {}),
-    mcpTools,
+    pluginMethods: pluginMethods.value,
     maxSteps: clamp(maxSteps.value, 1, 32),
     timeoutMs: clamp(timeoutMs.value, 1000, 3_600_000),
     ...(outputSchema ? { outputSchema } : {}),
@@ -419,41 +419,6 @@ function submit() {
     description: description.value.trim(),
     config,
   })
-}
-
-/**
- * 解析 MCP 工具 JSON，并校验最小字段。
- *
- * @param source JSON 文本。
- * @returns 合法工具数组，失败时返回 null。
- */
-function parseMcpTools(source: string): AgentMcpToolConfig[] | null {
-  const trimmed = source.trim()
-  if (!trimmed) return []
-  try {
-    const value = JSON.parse(trimmed) as unknown
-    if (!Array.isArray(value)) {
-      validationError.value = 'MCP 工具必须为 JSON 数组。'
-      return null
-    }
-    const tools = value.filter(
-      (item): item is AgentMcpToolConfig =>
-        Boolean(item) &&
-        typeof item === 'object' &&
-        !Array.isArray(item) &&
-        typeof (item as Record<string, unknown>).serverId === 'string' &&
-        typeof (item as Record<string, unknown>).toolName === 'string',
-    )
-    if (tools.length !== value.length) {
-      validationError.value =
-        '每个 MCP 工具都需要 serverId 与 toolName。'
-      return null
-    }
-    return tools
-  } catch {
-    validationError.value = 'MCP 工具 JSON 无法解析。'
-    return null
-  }
 }
 
 /**

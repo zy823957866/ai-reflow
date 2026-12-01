@@ -165,6 +165,7 @@ export function createAgentRuntimeFactory(
     chat,
     knowledge: input.services.knowledge,
     mcp: input.services.mcp,
+    plugins: input.services.plugins,
     checkpointer: input.checkpointer,
     toolHistory: (invocation: AgentInvokeInput) =>
       shouldUseInvocationToolHistory(invocation)

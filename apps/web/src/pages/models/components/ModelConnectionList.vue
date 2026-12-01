@@ -231,7 +231,7 @@
 
     <div class="flex items-start gap-1.5 border-t border-line bg-[var(--surface-2)] px-3.5 py-2 text-[12px] leading-[1.5] text-subtle">
       <CircleAlert :size="13" />
-      <span>删除前会检查草稿与已发布版本的节点引用；默认连接需先切换默认项。</span>
+      <span>删除前会检查草稿、已发布版本、Agent 配置和进行中的会话引用；默认连接需先切换默认项。</span>
     </div>
   </section>
 </template>

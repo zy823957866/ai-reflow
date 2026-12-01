@@ -2,7 +2,9 @@ import { createHash } from 'node:crypto'
 import type {
   AgentDefinition,
   AgentMcpToolConfig,
+  AgentPluginMethodConfig,
 } from '@ai-reflow/core'
+import { pluginMethodToolName } from '@ai-reflow/core'
 
 export interface AgentToolSchema {
   name: string
@@ -11,7 +13,7 @@ export interface AgentToolSchema {
 }
 
 export interface AgentRunnableTool extends AgentToolSchema {
-  source: AgentMcpToolConfig
+  source: AgentMcpToolConfig | AgentPluginMethodConfig
   execute(
     argumentsValue: Record<string, unknown>,
     signal: AbortSignal,
@@ -26,6 +28,20 @@ export interface AgentMcpPort {
     timeoutMs?: number
     signal?: AbortSignal
   }): Promise<unknown>
+}
+
+export interface AgentPluginPort {
+  call(input: {
+    entryId: string
+    methodId: string
+    arguments: Record<string, unknown>
+    timeoutMs?: number
+    signal?: AbortSignal
+  }): Promise<{
+    result: unknown
+    source: string
+    protocol: 'http' | 'mcp'
+  }>
 }
 
 export interface AgentToolHistoryRecord {
@@ -70,9 +86,10 @@ export interface AgentToolCallIdentity {
 export function createAgentTools(
   definition: AgentDefinition,
   mcp?: AgentMcpPort,
+  plugins?: AgentPluginPort,
 ): AgentRunnableTool[] {
   const names = new Set<string>()
-  return definition.mcpTools.map((source) => {
+  const tools: AgentRunnableTool[] = definition.mcpTools.map((source) => {
     if (names.has(source.toolName)) {
       throw new Error(`AGENT_TOOL_DUPLICATE: 工具 ${source.toolName} 重复。`)
     }
@@ -85,7 +102,10 @@ export function createAgentTools(
         properties: {},
       },
       source,
-      async execute(argumentsValue, signal) {
+      async execute(
+        argumentsValue: Record<string, unknown>,
+        signal: AbortSignal,
+      ) {
         if (!mcp) {
           throw new Error('MCP_SERVICE_NOT_CONFIGURED: MCP 客户端未配置。')
         }
@@ -99,6 +119,42 @@ export function createAgentTools(
       },
     }
   })
+  for (const source of definition.pluginMethods ?? []) {
+    const name = pluginMethodToolName(source.entryId, source.methodId)
+    if (names.has(name)) {
+      throw new Error(`AGENT_TOOL_DUPLICATE: 工具 ${name} 重复。`)
+    }
+    names.add(name)
+    const hidden = new Set(source.hiddenArguments ?? [])
+    tools.push({
+      name,
+      description:
+        source.description
+        ?? `调用插件方法 ${source.methodId}`,
+      parameters: visiblePluginSchema(source.inputSchema, hidden),
+      source,
+      async execute(argumentsValue, signal) {
+        if (!plugins) {
+          throw new Error('PLUGIN_SERVICE_NOT_CONFIGURED: 插件执行服务未配置。')
+        }
+        const visibleArguments = Object.fromEntries(
+          Object.entries(argumentsValue).filter(([key]) => !hidden.has(key)),
+        )
+        const result = await plugins.call({
+          entryId: source.entryId,
+          methodId: source.methodId,
+          arguments: {
+            ...(source.defaultArguments ?? {}),
+            ...visibleArguments,
+          },
+          timeoutMs: definition.timeoutMs,
+          signal,
+        })
+        return result.result
+      },
+    })
+  }
+  return tools
 }
 
 /**
@@ -139,4 +195,31 @@ function stableStringify(value: unknown): string {
         `${JSON.stringify(key)}:${stableStringify(item)}`,
     )
     .join(',')}}`
+}
+
+function visiblePluginSchema(
+  schema: Record<string, unknown> | undefined,
+  hidden: Set<string>,
+) {
+  const source =
+    schema && typeof schema === 'object' && !Array.isArray(schema)
+      ? structuredClone(schema)
+      : {
+          type: 'object',
+          properties: {},
+        }
+  if (!hidden.size) return source
+  const properties =
+    source.properties && typeof source.properties === 'object' && !Array.isArray(source.properties)
+      ? source.properties as Record<string, unknown>
+      : {}
+  source.properties = Object.fromEntries(
+    Object.entries(properties).filter(([key]) => !hidden.has(key)),
+  )
+  if (Array.isArray(source.required)) {
+    source.required = source.required.filter(
+      (key) => typeof key === 'string' && !hidden.has(key),
+    )
+  }
+  return source
 }

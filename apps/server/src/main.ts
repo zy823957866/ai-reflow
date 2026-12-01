@@ -76,7 +76,9 @@ import {
   TemplateRepository,
   WorkflowRepository,
   UserRepository,
+  configureOutboundProxy,
   createDatabase,
+  debugPluginMethod,
   loadEnvironment,
   resolveMcpRequestUserId,
   verifyPassword,
@@ -85,6 +87,13 @@ import {
   type UserDto,
 } from '@ai-reflow/platform'
 import { createKnowledgeSearchService } from './knowledge-search'
+import { pluginMethodDebugSchema } from './plugin-debug'
+import {
+  fetchCatalogPage,
+  fetchCatalogPlugin,
+  importMcpFromCatalogSchema,
+  toMcpServerInput,
+} from './mcp-catalog'
 import {
   AgentApiOperations,
   initialEventSeq,
@@ -92,6 +101,23 @@ import {
   readAllInvocationEvents,
   sseFrame,
 } from './agent-api'
+import {
+  pluginImportRequestSchema,
+  preparePluginSnapshot,
+} from './plugin-import'
+import {
+  difyImportRequestSchema,
+  difyMarketQuerySchema,
+  difyPreviewQuerySchema,
+  downloadDifyPlugin,
+  fetchDifyPluginDetail,
+  searchDifyToolPlugins,
+} from './dify-market'
+import {
+  buildDifyPluginPreview,
+  selectReadyMethods,
+  unzipDifyPackage,
+} from './dify-plugin'
 import {
   assertAdmin,
   assertCanChangeUserStatus,
@@ -649,6 +675,33 @@ class ApiController {
    */
   private plugins() {
     return new PluginRepository(this.database.sql, this.currentUserId())
+  }
+
+  /**
+   * 下载并静态解析一个 Dify 工具插件包。
+   *
+   * 预览和正式导入共用该流程，导入时由服务端重新解析，不信任前端快照。
+   *
+   * @param pluginId Dify 插件 ID，格式为 org/name。
+   * @param version 可选版本，缺省取市场 latest_version。
+   * @returns 解析后的插件预览与可导入快照。
+   */
+  private async loadDifyPreview(pluginId: string, version?: string) {
+    const detail = await fetchDifyPluginDetail(pluginId)
+    const resolvedVersion = version ?? detail.version
+    const packageBytes = await downloadDifyPlugin(pluginId, resolvedVersion)
+    return buildDifyPluginPreview({
+      files: unzipDifyPackage(packageBytes),
+      pluginId,
+      version: resolvedVersion,
+      detail: {
+        name: detail.name,
+        publisher: detail.publisher,
+        brief: detail.brief,
+        iconUrl: detail.iconUrl,
+        tags: detail.tags,
+      },
+    })
   }
 
   /**
@@ -1633,6 +1686,85 @@ class ApiController {
   }
 
   /**
+   * 游标分页查询出站 MCP Server。
+   *
+   * @param query 搜索、筛选、游标与分页大小。
+   * @returns 当前页与下一页游标。
+   */
+  @Get('mcp/servers/page')
+  mcpServerPage(@Query() query: Record<string, string>) {
+    const limit = query.limit ? Number(query.limit) : undefined
+    return this.mcp().page({
+      search: query.search,
+      status: query.status,
+      transport: query.transport,
+      cursor: query.cursor,
+      limit: Number.isFinite(limit) ? limit : undefined,
+    })
+  }
+
+  /**
+   * 代理查询插件目录。
+   *
+   * @param query 目录地址、关键词、游标与条数。
+   * @returns 目录分页结果。
+   */
+  @Get('mcp/servers/catalog')
+  mcpServerCatalog(@Query() query: Record<string, string>) {
+    const limit = query.limit ? Number(query.limit) : undefined
+    return fetchCatalogPage(query.catalogUrl ?? query.url ?? '', {
+      q: query.q,
+      cursor: query.cursor,
+      limit: Number.isFinite(limit) ? limit : undefined,
+    })
+  }
+
+  /**
+   * 从插件目录批量导入 MCP Server。
+   *
+   * @param body 目录地址、插件 id、凭据引用与超时。
+   * @returns 每个插件的导入结果。
+   */
+  @Post('mcp/servers/from-catalog')
+  async importMcpServersFromCatalog(@Body() body: unknown) {
+    const input = parseBody(importMcpFromCatalogSchema, body)
+    const results: Array<Record<string, unknown>> = []
+    for (const mcpId of [...new Set(input.mcpIds)]) {
+      const slug = mcpId.toLowerCase()
+      if (
+        /^[a-z0-9][a-z0-9_-]*$/.test(slug) &&
+        await this.mcp().existsBySlug(slug)
+      ) {
+        results.push({
+          mcpId,
+          status: 'skipped',
+          message: '已存在同 slug 的 MCP Server。',
+        })
+        continue
+      }
+      try {
+        const plugin = await fetchCatalogPlugin(
+          input.catalogUrl,
+          mcpId,
+          input.requestTimeoutMs,
+        )
+        const created = await this.mcp().create(
+          toMcpServerInput(plugin, input.secretRef),
+        )
+        results.push({ mcpId, status: 'created', serverId: created.id })
+      } catch (error) {
+        results.push({
+          mcpId,
+          status: 'failed',
+          code: error instanceof AppError ? error.code : 'CATALOG_IMPORT_FAILED',
+          message: error instanceof Error ? error.message : String(error),
+        })
+      }
+    }
+    return { items: results }
+  }
+
+  /**
    * 创建出站 MCP Server。
    *
    * @param body transport、endpoint/command、allowlist 和 secret_ref。
@@ -1982,6 +2114,21 @@ class ApiController {
   }
 
   /**
+   * 查询当前 workspace 已启用插件暴露的方法。
+   *
+   * 工作流节点面板与 Agent 方法选择器共用该接口，避免各自拼装工具描述。
+   *
+   * @param query enabledOnly=false 时包含已安装但禁用的插件。
+   * @returns 可独立添加的方法描述符。
+   */
+  @Get('plugin-methods')
+  pluginMethods(@Query() query: Record<string, string>) {
+    return this.plugins().listMethods({
+      enabledOnly: query.enabledOnly !== 'false',
+    })
+  }
+
+  /**
    * 查询插件安装详情。
    *
    * @param id 外部安装 ID。
@@ -2001,6 +2148,33 @@ class ApiController {
   @Get('plugin-installs/:id/audit')
   pluginInstallAudit(@Param('id') id: string) {
     return this.plugins().audits(id)
+  }
+
+  /**
+   * 直接调试已安装插件方法。
+   *
+   * 使用与工作流相同的安装校验、凭据解析和执行适配器，返回耗时与归一化结果。
+   *
+   * @param id 插件 registry 条目 ID。
+   * @param methodId 方法 ID。
+   * @param body 方法参数。
+   * @returns 协议、耗时与执行结果。
+   */
+  @Post('plugins/:id/methods/:methodId/debug')
+  @HttpCode(200)
+  debugPlugin(
+    @Param('id') id: string,
+    @Param('methodId') methodId: string,
+    @Body() body: unknown,
+  ) {
+    const input = parseBody(pluginMethodDebugSchema, body)
+    return debugPluginMethod({
+      sql: this.database.sql,
+      userId: this.currentUserId(),
+      entryId: id,
+      methodId,
+      arguments: input.arguments ?? {},
+    })
   }
 
   /**
@@ -2086,6 +2260,65 @@ class ApiController {
   @Delete('plugin-installs/:id')
   uninstallPlugin(@Param('id') id: string) {
     return this.plugins().uninstall(id)
+  }
+
+  /**
+   * 导入校验后的 HTTP 或 MCP 插件 JSON 快照。
+   *
+   * @param body 插件条目、版本、权限和逐方法执行定义。
+   * @returns 导入状态、条目与不可变版本。
+   */
+  @Post('plugins/import')
+  @HttpCode(200)
+  importPluginSnapshot(@Body() body: unknown) {
+    assertAdmin(this.request.authUser)
+    const input = parseBody(pluginImportRequestSchema, body)
+    return this.plugins().importSnapshot(
+      preparePluginSnapshot(input.snapshot),
+    )
+  }
+
+  /**
+   * 搜索 Dify Marketplace 中的工具插件。
+   *
+   * @param query 关键词、页码、页大小和排序方式。
+   * @returns 固定 category=tool 的市场分页。
+   */
+  @Get('plugins/dify/market')
+  difyMarket(@Query() query: Record<string, string>) {
+    assertAdmin(this.request.authUser)
+    return searchDifyToolPlugins(parseBody(difyMarketQuerySchema, query))
+  }
+
+  /**
+   * 下载 Dify 插件包并返回静态转换预览。
+   *
+   * @param query pluginId 与可选 version。
+   * @returns 工具状态、凭据、网络权限和可选 JSON 快照。
+   */
+  @Get('plugins/dify/preview')
+  async difyPreview(@Query() query: Record<string, string>) {
+    assertAdmin(this.request.authUser)
+    const input = parseBody(difyPreviewQuerySchema, query)
+    return this.loadDifyPreview(input.pluginId, input.version)
+  }
+
+  /**
+   * 将选中的 Dify 工具方法导入本地 registry。
+   *
+   * @param body pluginId、可选 version 和 methodIds。
+   * @returns 与 JSON 快照导入一致的条目和版本结果。
+   */
+  @Post('plugins/import/dify')
+  @HttpCode(200)
+  async importDifyPlugin(@Body() body: unknown) {
+    assertAdmin(this.request.authUser)
+    const input = parseBody(difyImportRequestSchema, body)
+    const preview = await this.loadDifyPreview(input.pluginId, input.version)
+    const snapshot = selectReadyMethods(preview, input.methodIds)
+    return this.plugins().importSnapshot(
+      preparePluginSnapshot(snapshot),
+    )
   }
 
   /**
@@ -2591,6 +2824,7 @@ class ServerModule {}
  * 启动控制面服务并优雅关闭数据库连接。
  */
 async function bootstrap() {
+  configureOutboundProxy()
   const config = loadEnvironment()
   const app = await NestFactory.create(ServerModule, { logger: ['error', 'warn', 'log'] })
   app.enableShutdownHooks()

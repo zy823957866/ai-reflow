@@ -14,6 +14,7 @@ import {
   KnowledgeIngestRepository,
   KnowledgeRepository,
   RunRepository,
+  configureOutboundProxy,
   createDatabase,
   createObjectStorage,
   loadEnvironment,
@@ -35,6 +36,7 @@ import {
 import { runRolePool } from './roles/role-pool'
 
 const workerId = `worker_${randomUUID().slice(0, 8)}`
+configureOutboundProxy()
 const config = loadEnvironment()
 const database = createDatabase(
   config.DATABASE_URL,

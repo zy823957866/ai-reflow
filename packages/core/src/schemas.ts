@@ -69,6 +69,7 @@ const secretRefSchema = z
   .string()
   .min(1)
   .regex(/^secret:\/\/[a-zA-Z0-9._/-]+$/, '凭据必须使用 secret:// 引用。')
+const mcpHeaderValueSchema = secretRefSchema.max(2000)
 
 export const createModelConnectionSchema = z.object({
   name: z.string().trim().min(1).max(120),
@@ -199,6 +200,10 @@ export const createMcpServerSchema = z
     args: z.array(z.string().max(500)).max(100).optional().default([]),
     authType: mcpAuthTypeSchema.optional().default('none'),
     secretRef: secretRefSchema.optional(),
+    headers: z
+      .record(z.string().trim().min(1).max(120), mcpHeaderValueSchema)
+      .optional()
+      .default({}),
     allowlist: z.array(z.string().trim().min(1).max(255)).max(50).optional().default([]),
     toolAllowlist: z.array(z.string().trim().min(1).max(200)).max(200).optional().default([]),
     timeouts: z
@@ -244,6 +249,9 @@ export const updateMcpServerSchema = z.object({
   args: z.array(z.string().max(500)).max(100).optional(),
   authType: mcpAuthTypeSchema.optional(),
   secretRef: secretRefSchema.nullable().optional(),
+  headers: z
+    .record(z.string().trim().min(1).max(120), mcpHeaderValueSchema)
+    .optional(),
   allowlist: z.array(z.string().trim().min(1).max(255)).max(50).optional(),
   toolAllowlist: z.array(z.string().trim().min(1).max(200)).max(200).optional(),
   timeouts: z

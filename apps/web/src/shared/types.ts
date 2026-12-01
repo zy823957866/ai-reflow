@@ -83,6 +83,9 @@ export interface NodeManifest {
   permissions: Record<string, unknown>
   examples: string[]
   runtime?: 'builtin' | 'declarative' | 'sandbox'
+  pluginEntryId?: string
+  pluginName?: string
+  methodId?: string
 }
 
 export interface NodeFormRegistration {
@@ -95,6 +98,7 @@ export interface NodeRegistration {
   form?: NodeFormRegistration
   component?: unknown
   examples?: Array<Record<string, unknown>>
+  defaults?: Record<string, unknown>
 }
 
 export interface EdgeRegistration {

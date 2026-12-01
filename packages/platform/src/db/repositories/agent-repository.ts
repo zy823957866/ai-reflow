@@ -395,7 +395,7 @@ export class AgentConversationRepository {
     }
     try {
       return await this.sql.begin(async (transaction) => {
-        const conversation = await this.require(
+        let conversation = await this.require(
           conversationId,
           transaction,
           true,
@@ -417,6 +417,11 @@ export class AgentConversationRepository {
             status: 409,
           })
         }
+        conversation =
+          (await this.refreshSnapshotIfModelUnavailable(
+            conversation,
+            transaction,
+          )) ?? conversation
         await this.assertNotBusy(transaction, conversation.id)
         const history = await this.history(transaction, conversation.id)
         const [latest] = await transaction<Array<{ seq: number }>>`
@@ -536,7 +541,12 @@ export class AgentConversationRepository {
    */
   async retryMessage(conversationId: string, userMessageId: string) {
     return this.sql.begin(async (transaction) => {
-      const conversation = await this.require(conversationId, transaction, true)
+      let conversation = await this.require(conversationId, transaction, true)
+      conversation =
+        (await this.refreshSnapshotIfModelUnavailable(
+          conversation,
+          transaction,
+        )) ?? conversation
       await this.assertNotBusy(transaction, conversation.id)
       const [userMessage] = await transaction<AgentMessageRow[]>`
         select *
@@ -744,6 +754,51 @@ export class AgentConversationRepository {
     `
     if (!row) throw notFound('会话')
     return row
+  }
+
+  /**
+   * 会话快照中的模型连接失效时，续接到 Agent 当前 revision。
+   *
+   * 只有旧连接不存在或已禁用，且 Agent 当前连接可用时才更新，避免改变
+   * 仍正常工作的固定快照。
+   *
+   * @param conversation 当前会话。
+   * @param transaction 发送消息事务。
+   * @returns 已续接的会话；无需续接时返回 undefined。
+   */
+  private async refreshSnapshotIfModelUnavailable(
+    conversation: ConversationRow,
+    transaction: Transaction,
+  ) {
+    const [updated] = await transaction<ConversationRow[]>`
+      update agent_conversations c
+      set
+        agent_revision = a.revision,
+        agent_snapshot = a.config,
+        updated_at = now()
+      from agents a
+      where c.id = ${conversation.id}
+        and c.user_id = ${this.userId}
+        and a.id = c.agent_id
+        and a.user_id = c.user_id
+        and a.status = 'active'
+        and not exists (
+          select 1
+          from model_connections m
+          where m.user_id = c.user_id
+            and m.public_id = c.agent_snapshot->>'modelConnectionId'
+            and m.enabled = true
+        )
+        and exists (
+          select 1
+          from model_connections m
+          where m.user_id = a.user_id
+            and m.public_id = a.config->>'modelConnectionId'
+            and m.enabled = true
+        )
+      returning c.*
+    `
+    return updated
   }
 
   private async assertNotBusy(

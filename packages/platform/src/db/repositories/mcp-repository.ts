@@ -25,6 +25,7 @@ interface McpConnectionRow {
   auth_type: string
   credential_id: string | null
   credential_name: string | null
+  headers: Record<string, string>
   allowed_hosts: string[]
   tool_allowlist: string[]
   timeouts: Record<string, unknown>
@@ -78,6 +79,7 @@ export interface McpServerInput {
   args?: string[]
   authType?: 'none' | 'bearer' | 'api-key' | 'basic' | 'custom-header' | 'oauth2'
   secretRef?: string
+  headers?: Record<string, string>
   allowlist?: string[]
   toolAllowlist?: string[]
   timeouts?: {
@@ -129,6 +131,60 @@ export class McpRepository {
   }
 
   /**
+   * 按游标分页查询 MCP Server 列表。
+   *
+   * 游标基于 createdAt 与 id 的组合，翻页期间新增或更新不会导致重复项。
+   *
+   * @param query 搜索、筛选、游标与分页大小。
+   * @returns 当前页与下一页游标。
+   */
+  async page(query: {
+    search?: string
+    status?: string
+    transport?: string
+    cursor?: string
+    limit?: number
+  } = {}) {
+    const items = await this.list(query)
+    const sorted = [...items].sort((left, right) => {
+      const byTime = right.createdAt.localeCompare(left.createdAt)
+      return byTime !== 0 ? byTime : right.id.localeCompare(left.id)
+    })
+    const limit = Math.min(200, Math.max(1, query.limit ?? 100))
+    const cursor = decodeMcpCursor(query.cursor)
+    const rest = cursor
+      ? sorted.filter((item) =>
+          item.createdAt < cursor.at
+          || (item.createdAt === cursor.at && item.id < cursor.id),
+        )
+      : sorted
+    const slice = rest.slice(0, limit)
+    return {
+      items: slice,
+      nextCursor:
+        rest.length > slice.length && slice.length
+          ? encodeMcpCursor(slice[slice.length - 1])
+          : undefined,
+      total: sorted.length,
+    }
+  }
+
+  /**
+   * 判断 slug 是否已被当前 workspace 占用。
+   *
+   * @param slug Server slug。
+   * @returns 是否存在。
+   */
+  async existsBySlug(slug: string) {
+    const [row] = await this.sql<Array<{ id: string }>>`
+      select id from mcp_connections
+      where user_id = ${this.userId} and slug = ${slug}
+      limit 1
+    `
+    return Boolean(row)
+  }
+
+  /**
    * 查询单个 MCP Server。
    *
    * @param serverId 外部 Server ID。
@@ -157,7 +213,7 @@ export class McpRepository {
       const [created] = await transaction<Array<{ public_id: string }>>`
         insert into mcp_connections (
           public_id, user_id, scope_type, name, slug, description, transport, endpoint,
-          command, args, auth_type, credential_id, allowed_hosts, tool_allowlist,
+          command, args, auth_type, credential_id, headers, allowed_hosts, tool_allowlist,
           timeouts, enabled, health_status
         )
         values (
@@ -165,6 +221,7 @@ export class McpRepository {
           ${input.slug}, ${input.description ?? ''}, ${input.transport}, ${input.endpoint ?? null},
           ${input.command ?? null}, ${jsonb(transaction, input.args ?? [])},
           ${input.authType ?? 'none'}, ${credentialId},
+          ${jsonb(transaction, input.headers ?? {})},
           ${jsonb(transaction, input.allowlist ?? [])},
           ${jsonb(transaction, input.toolAllowlist ?? [])},
           ${jsonb(transaction, input.timeouts ?? {})}, ${input.enabled ?? true},
@@ -235,6 +292,7 @@ export class McpRepository {
           args = ${jsonb(transaction, input.args ?? existing.args)},
           auth_type = ${input.authType ?? existing.auth_type},
           credential_id = ${credentialId},
+          headers = ${jsonb(transaction, input.headers ?? existing.headers)},
           allowed_hosts = ${jsonb(transaction, input.allowlist ?? existing.allowed_hosts)},
           tool_allowlist = ${jsonb(transaction, input.toolAllowlist ?? existing.tool_allowlist)},
           timeouts = ${jsonb(transaction, input.timeouts ?? existing.timeouts)},
@@ -613,7 +671,7 @@ export class McpRepository {
       select
         m.id, m.public_id, m.scope_type, m.scope_id, m.name, m.slug, m.description,
         m.transport, m.endpoint, m.command, m.args, m.auth_type,
-        m.credential_id, c.name as credential_name, m.allowed_hosts,
+        m.credential_id, c.name as credential_name, m.headers, m.allowed_hosts,
         m.tool_allowlist, m.timeouts, m.retry_policy, m.enabled,
         m.health_status, m.last_checked_at, m.created_at, m.updated_at,
         count(distinct t.id)::int as tool_count,
@@ -808,10 +866,12 @@ export class McpRepository {
         ? `secret://workspace/${row.credential_name}`
         : undefined,
       authType: row.auth_type,
+      headers: row.headers,
       allowlist: row.allowed_hosts,
       toolAllowlist: row.tool_allowlist,
       timeouts: row.timeouts,
       lastCheckedAt: iso(row.last_checked_at),
+      createdAt: iso(row.created_at)!,
       updatedAt: iso(row.updated_at)!,
     }
   }
@@ -882,13 +942,15 @@ async function validateRemoteEndpoint(endpoint: string | null, allowedHosts: str
       status: 403,
     })
   }
-  if (isPrivateHostname(url.hostname)) {
+  const allowPrivate = allowPrivateMcpHost()
+  if (!allowPrivate && isPrivateHostname(url.hostname)) {
     throw new AppError({
       code: 'MCP_PRIVATE_HOST_BLOCKED',
       message: 'P0 默认拒绝访问回环、私网和链路本地地址。',
       status: 403,
     })
   }
+  if (allowPrivate) return url
   try {
     const addresses = await lookup(url.hostname, { all: true })
     if (addresses.some((item) => isPrivateHostname(item.address))) {
@@ -902,6 +964,16 @@ async function validateRemoteEndpoint(endpoint: string | null, allowedHosts: str
     if (error instanceof AppError) throw error
   }
   return url
+}
+
+/**
+ * 判断是否通过 AI_REFLOW_ALLOW_PRIVATE 放开了私网 MCP 访问。
+ *
+ * @returns 是否允许本地联调。
+ */
+function allowPrivateMcpHost() {
+  const raw = String(process.env.AI_REFLOW_ALLOW_PRIVATE ?? '').trim().toLowerCase()
+  return raw === '1' || raw === 'true' || raw === 'yes' || raw === 'on'
 }
 
 /**
@@ -937,7 +1009,7 @@ function isPrivateHostname(hostname: string) {
 }
 
 /**
- * 从环境变量解析 MCP 认证头。
+ * 解析 MCP 请求头，支持 `secret://env/NAME` 引用。
  *
  * secret_ref 本身只描述密钥位置；当前部署通过环境变量提供实际值。
  *
@@ -946,7 +1018,11 @@ function isPrivateHostname(hostname: string) {
  */
 async function resolveMcpHeaders(server: McpConnectionRow) {
   const headers = new Headers()
+  for (const [key, value] of Object.entries(server.headers ?? {})) {
+    headers.set(key, normalizeAuthHeader(key, resolveHeaderSecret(String(value))))
+  }
   if (server.auth_type === 'none') return headers
+  if (headers.has('authorization') || headers.has('x-api-key')) return headers
   const envKey = [
     `AI_REFLOW_MCP_${server.slug.toUpperCase().replaceAll('-', '_')}_TOKEN`,
     `MCP_${server.slug.toUpperCase().replaceAll('-', '_')}_TOKEN`,
@@ -974,6 +1050,51 @@ async function resolveMcpHeaders(server: McpConnectionRow) {
   }
   headers.set('Authorization', `Bearer ${token}`)
   return headers
+}
+
+/**
+ * 解析单个请求头里的凭据引用。
+ *
+ * 控制面只支持 `secret://env/NAME`；其它来源明确报错，避免把引用原文发到远端。
+ *
+ * @param value 请求头值。
+ * @returns 明文请求头值。
+ */
+function resolveHeaderSecret(value: string) {
+  if (!value.startsWith('secret://')) return value
+  const match = /^secret:\/\/env\/([A-Za-z_][A-Za-z0-9_]*)$/.exec(value)
+  if (!match) {
+    throw new AppError({
+      code: 'SECRET_SOURCE_UNSUPPORTED',
+      message: `控制面暂不支持该凭据来源：${value}。`,
+      status: 501,
+    })
+  }
+  const resolved = process.env[match[1]]
+  if (!resolved) {
+    throw new AppError({
+      code: 'SECRET_NOT_FOUND',
+      message: `环境变量 ${match[1]} 未设置，无法解析 MCP 请求头。`,
+      status: 503,
+      retryable: true,
+    })
+  }
+  return resolved
+}
+
+/**
+ * 为裸 token 补上 Bearer 前缀。
+ *
+ * `headers.Authorization` 允许直接引用密钥，例如 `secret://env/PLUGIN_API_KEY`；
+ * 解析后的裸值需要补标准方案名，避免把 token 原样发给远端。
+ *
+ * @param name 请求头名称。
+ * @param value 已解析的请求头值。
+ * @returns 可直接发送的请求头值。
+ */
+function normalizeAuthHeader(name: string, value: string) {
+  if (name.toLowerCase() !== 'authorization') return value
+  return /^[A-Za-z][A-Za-z0-9-]*\s/.test(value) ? value : `Bearer ${value}`
 }
 
 /**
@@ -1074,4 +1195,42 @@ function normalizeMcpError(
       reason: message.slice(0, 300),
     },
   })
+}
+
+/**
+ * 编码 MCP 列表游标。
+ *
+ * @param item 当前页最后一项。
+ * @returns base64url 游标。
+ */
+function encodeMcpCursor(item: { id: string; createdAt: string }) {
+  return Buffer.from(
+    JSON.stringify([item.createdAt, item.id]),
+    'utf8',
+  ).toString('base64url')
+}
+
+/**
+ * 解码 MCP 列表游标；非法游标按第一页处理。
+ *
+ * @param cursor base64url 游标。
+ * @returns 时间与 id 组合。
+ */
+function decodeMcpCursor(cursor?: string) {
+  if (!cursor) return undefined
+  try {
+    const parsed = JSON.parse(
+      Buffer.from(cursor, 'base64url').toString('utf8'),
+    ) as unknown
+    if (
+      Array.isArray(parsed) &&
+      typeof parsed[0] === 'string' &&
+      typeof parsed[1] === 'string'
+    ) {
+      return { at: parsed[0], id: parsed[1] }
+    }
+  } catch {
+    return undefined
+  }
+  return undefined
 }

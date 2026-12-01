@@ -17,6 +17,7 @@ test('agent definition applies the approved defaults', async () => {
   assert.equal(definition.maxSteps, 8)
   assert.equal(definition.timeoutMs, 120_000)
   assert.deepEqual(definition.memory, { mode: 'run' })
+  assert.deepEqual(definition.pluginMethods, [])
 })
 
 test('agent definition rejects maxSteps outside the P0 range', async () => {

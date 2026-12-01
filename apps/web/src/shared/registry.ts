@@ -157,7 +157,7 @@ export function onEdgeRegistryChange(listener: () => void): () => void {
 export function getDefaultNodeConfig(type: string): Record<string, unknown> {
   const registration = getNodeRegistration(type)
   if (!registration) return {}
-  const config: Record<string, unknown> = {}
+  const config: Record<string, unknown> = structuredClone(registration.defaults ?? {})
   const manifest = registration.manifest
   if (manifest.discriminator) {
     config[manifest.discriminator.key] = manifest.discriminator.default

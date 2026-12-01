@@ -171,6 +171,7 @@ export async function executeWorkflow(input: {
       candidates.map(async (node) => {
         status.set(node.id, 'running')
         const executor = executors.get(node.type)
+          ?? (node.type.startsWith('plugin:') ? executors.get('tool') : undefined)
         if (!executor) {
           const error = new NodeExecutionError({
             code: 'NODE_EXECUTOR_MISSING',

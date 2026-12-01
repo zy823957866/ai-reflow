@@ -1,4 +1,5 @@
 export * from './agent'
+export * from './plugin-methods'
 export * from './types'
 export * from './schemas'
 export * from './redaction'

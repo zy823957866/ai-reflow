@@ -214,14 +214,19 @@ export class ModelRepository {
   }
 
   /**
-   * 删除未被工作流引用的模型连接。
+   * 删除未被工作流、Agent 或进行中的会话引用的模型连接。
    *
    * @param connectionId 外部模型连接 ID。
    * @returns 删除确认。
    */
   async remove(connectionId: string) {
     const model = await this.require(connectionId)
-    const [usage] = await this.sql<Array<{ versions: number; drafts: number }>>`
+    const [usage] = await this.sql<Array<{
+      versions: number
+      drafts: number
+      agents: number
+      conversations: number
+    }>>`
       select
         (
           select count(*)
@@ -242,12 +247,32 @@ export class ModelRepository {
               from jsonb_array_elements(w.draft_definition->'nodes') node
               where node->'config'->>'modelConnectionId' = ${model.public_id}
             )
-        )::int as drafts
+        )::int as drafts,
+        (
+          select count(*)
+          from agents a
+          where a.user_id = ${this.userId}
+            and a.status <> 'archived'
+            and a.config->>'modelConnectionId' = ${model.public_id}
+        )::int as agents,
+        (
+          select count(*)
+          from agent_conversations c
+          where c.user_id = ${this.userId}
+            and c.status <> 'archived'
+            and c.agent_snapshot->>'modelConnectionId' = ${model.public_id}
+        )::int as conversations
     `
-    if ((usage?.versions ?? 0) + (usage?.drafts ?? 0) > 0) {
+    const references =
+      (usage?.versions ?? 0) +
+      (usage?.drafts ?? 0) +
+      (usage?.agents ?? 0) +
+      (usage?.conversations ?? 0)
+    if (references > 0) {
       throw new AppError({
         code: 'MODEL_IN_USE',
-        message: '模型连接仍被工作流或发布版本引用，不能删除。',
+        message:
+          '模型连接仍被工作流、Agent 配置或进行中的会话引用，不能删除。',
         status: 409,
         details: usage,
       })

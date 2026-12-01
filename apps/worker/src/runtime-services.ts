@@ -8,10 +8,15 @@ import {
   type NodeRuntimeServices,
 } from '@ai-reflow/core'
 import {
+  executePluginMethod,
   KnowledgeRepository,
+  PluginRepository,
+  readExternalSecretReference,
   readModelApiKey,
+  resolveSecretRef,
   type DatabaseClient,
 } from '@ai-reflow/platform'
+import { resolveMcpRequestHeaders } from './mcp-headers'
 
 /**
  * 创建 worker 真实运行时服务。
@@ -26,7 +31,28 @@ export function createRuntimeServices(
 ): NodeRuntimeServices {
   const knowledgeRepository = new KnowledgeRepository(sql, userId)
   const knowledgeRetriever = createKnowledgeRetriever(knowledgeRepository)
-  return {
+  const services: NodeRuntimeServices = {
+    secrets: {
+      /**
+       * 解析节点配置中的 secret:// 引用。
+       * @param ref 凭据引用。
+       * @returns 密钥明文。
+       */
+      async resolve(ref: string) {
+        try {
+          return await resolveSecretRef(ref)
+        } catch (error) {
+          const code = error instanceof AppError ? error.code : 'SECRET_RESOLVE_FAILED'
+          throw new NodeExecutionError({
+            code,
+            message: error instanceof Error ? error.message : String(error),
+            nodeType: 'tool',
+            retryable: false,
+          })
+        }
+      },
+    },
+
     llm: {
     /**
      * 调用 OpenAI 兼容 Chat Completions 接口。
@@ -142,14 +168,21 @@ export function createRuntimeServices(
         endpoint: string | null
         transport: string
         enabled: boolean
+        slug: string
+        headers: Record<string, string>
+        auth_type: string
+        credential_name: string | null
         allowed_hosts: string[]
         tool_allowlist: string[]
         timeouts: { requestMs?: number }
       }>>`
-        select endpoint, transport, enabled, allowed_hosts, tool_allowlist, timeouts
-        from mcp_connections
-        where user_id = ${userId}
-          and public_id = ${input.serverId}
+        select
+          m.endpoint, m.transport, m.enabled, m.slug, m.headers, m.auth_type,
+          c.name as credential_name, m.allowed_hosts, m.tool_allowlist, m.timeouts
+        from mcp_connections m
+        left join credentials c on c.id = m.credential_id
+        where m.user_id = ${userId}
+          and m.public_id = ${input.serverId}
         limit 1
       `
       if (!server?.enabled) {
@@ -192,12 +225,10 @@ export function createRuntimeServices(
       const signal = input.signal
         ? AbortSignal.any([input.signal, AbortSignal.timeout(timeoutMs)])
         : AbortSignal.timeout(timeoutMs)
+      const headers = await resolveMcpRequestHeaders(server)
       const response = await fetch(url, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json, text/event-stream',
-        },
+        headers,
         body: JSON.stringify({
           jsonrpc: '2.0',
           id: crypto.randomUUID(),
@@ -248,8 +279,82 @@ export function createRuntimeServices(
       })
     },
     },
+    plugins: {
+      /**
+       * 重新校验插件安装状态后执行方法适配器。
+       *
+       * @param input 插件、方法、参数与取消信号。
+       * @returns 方法原始结果与执行来源。
+       */
+      async call(input) {
+        const repository = new PluginRepository(sql, userId)
+        const resolved = await repository.getExecutableMethod(
+          input.entryId,
+          input.methodId,
+        )
+        const execution = resolved.method.execution
+        if (!execution) {
+          throw new NodeExecutionError({
+            code: 'PLUGIN_METHOD_EXECUTION_MISSING',
+            message: `插件方法 ${input.methodId} 缺少执行适配器。`,
+            nodeType: 'tool',
+          })
+        }
+        if (execution.protocol === 'mcp') {
+          if (!services.mcp) {
+            throw new NodeExecutionError({
+              code: 'MCP_SERVICE_NOT_CONFIGURED',
+              message: '插件方法需要 MCP 执行服务。',
+              nodeType: 'tool',
+            })
+          }
+          const result = await services.mcp.call({
+            serverId: String(execution.serverId ?? input.entryId),
+            toolName: String(execution.toolName ?? input.methodId),
+            arguments: input.arguments,
+            timeoutMs: input.timeoutMs,
+            signal: input.signal,
+          })
+          return {
+            result,
+            source: input.entryId,
+            protocol: 'mcp',
+          }
+        }
+        const credentials: Record<string, string> = {}
+        for (const credential of resolved.credentials) {
+          const reference = await readExternalSecretReference(
+            sql,
+            userId,
+            credential.credentialId,
+          )
+          if (!reference) {
+            throw new NodeExecutionError({
+              code: 'PLUGIN_CREDENTIAL_MISSING',
+              message: `插件凭据 ${credential.key} 没有可解析的 secret:// 引用。`,
+              nodeType: 'tool',
+            })
+          }
+          credentials[credential.key] = await resolveSecretRef(reference)
+        }
+        const result = await executePluginMethod({
+          method: resolved.method,
+          arguments: input.arguments,
+          credentials,
+          allowedHosts: resolved.permissions.network,
+          signal: input.signal,
+          timeoutMs: input.timeoutMs,
+        })
+        return {
+          result,
+          source: input.entryId,
+          protocol: 'http',
+        }
+      },
+    },
     agent,
   }
+  return services
 }
 
 /**
@@ -284,3 +389,4 @@ function parseMcpPayload(text: string, contentType: string) {
     })
   }
 }
+

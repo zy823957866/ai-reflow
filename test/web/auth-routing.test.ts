@@ -35,6 +35,9 @@ test('login is public while user management is admin-only', () => {
   assert.equal(isPublicRoute('/'), false)
   assert.equal(isAdminRoute('/users'), true)
   assert.equal(isAdminRoute('/users/'), true)
+  assert.equal(isAdminRoute('/plugins/dify'), true)
+  assert.equal(isAdminRoute('/plugins/dify/'), true)
+  assert.equal(isAdminRoute('/plugins'), false)
   assert.equal(isAdminRoute('/runs'), false)
 })
 
@@ -84,6 +87,17 @@ test('members cannot enter admin routes', async () => {
   })
 
   assert.deepEqual(target, { path: '/' })
+
+  const difyTarget = await resolveAuthNavigation({
+    path: '/plugins/dify',
+    fullPath: '/plugins/dify',
+    user: member,
+    settled: true,
+    async loadMe() {
+      return member
+    },
+  })
+  assert.deepEqual(difyTarget, { path: '/' })
 })
 
 test('administrators enter admin routes and login redirects home', async () => {

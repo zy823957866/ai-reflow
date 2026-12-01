@@ -10,6 +10,7 @@ export {
   type ObjectStorage,
 } from './storage/object-storage'
 export { normalizeFilenameEncoding } from './storage/filename'
+export { configureOutboundProxy } from './outbound-proxy'
 export { hashPassword, verifyPassword } from './security/password'
 export { createDatabase } from './db/client'
 export type { DatabaseClient } from './db/client'
@@ -40,7 +41,30 @@ export {
   ModelRepository,
   type ModelConnectionInput,
 } from './db/repositories/model-repository'
-export { readModelApiKey } from './db/repositories/credential-store'
+export {
+  readExternalSecretReference,
+  readModelApiKey,
+} from './db/repositories/credential-store'
+export {
+  allowPrivateNetworkAccess,
+  assertPublicNetworkHost,
+  isPrivateNetworkAddress,
+  isPrivateNetworkHostname,
+  type HostLookup,
+  type HostLookupAddress,
+} from './network-safety'
+export { executePluginMethod } from './plugin-executor'
+export {
+  debugPluginMethod,
+  type PluginMethodDebugResult,
+} from './plugin-debug'
+export {
+  isSecretRef,
+  normalizeAuthHeader,
+  resolveMcpEnvToken,
+  resolveSecretRef,
+  SECRET_REF_PATTERN,
+} from './secrets'
 export {
   KnowledgeRepository,
   type KnowledgeDocumentQuery,

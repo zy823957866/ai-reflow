@@ -44,13 +44,6 @@
       >
         <component :is="item.icon" :size="17" :stroke-width="1.8" />
         <span>{{ item.label }}</span>
-        <span
-          v-if="item.badge"
-          class="ml-auto text-[12px] font-650"
-          :class="item.badgeTone === 'danger' ? 'text-danger' : 'text-subtle'"
-        >
-          {{ item.badge }}
-        </span>
       </RouterLink>
       <div class="px-2.5 pb-[7px] pt-[22px] text-[12px] font-550 text-subtle">管理</div>
       <RouterLink
@@ -82,7 +75,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, ref } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import { Button } from '@ai-reflow/ui'
 import {
@@ -93,16 +86,14 @@ import {
   LayoutGrid,
   Menu as MenuIcon,
   PackageOpen,
-  Plug,
   Settings2,
+  Sparkles,
   UsersRound,
 } from 'lucide-vue-next'
-import { listMcpServers } from '@/services/reflowApi'
 import { useAuthStore } from '@/stores'
 import BrandMark from './BrandMark.vue'
 
 const menuOpen = ref(false)
-const mcpIssueCount = ref<number | null>(null)
 const route = useRoute()
 const auth = useAuthStore()
 
@@ -111,18 +102,8 @@ const primaryNav = computed(() => [
   { to: '/agents', label: 'Agent', icon: Bot },
   { to: '/runs', label: '运行记录', icon: Activity },
   { to: '/knowledge', label: '知识库', icon: BookOpen },
-  {
-    to: '/mcp',
-    label: 'MCP 调用',
-    icon: Plug,
-    badge: mcpIssueCount.value === null
-      ? undefined
-      : mcpIssueCount.value > 0
-        ? `${mcpIssueCount.value} 异常`
-        : undefined,
-    badgeTone: 'danger',
-  },
   { to: '/templates', label: '模板市场', icon: Boxes },
+  { to: '/skills', label: '技能市场', icon: Sparkles },
   { to: '/plugins', label: '插件市场', icon: PackageOpen },
 ])
 
@@ -133,20 +114,7 @@ const adminNav = computed(() => [
   { to: '/models', label: '系统设置', icon: Settings2 },
 ])
 
-async function loadMcpIssueCount() {
-  try {
-    const servers = await listMcpServers()
-    mcpIssueCount.value = servers.filter(
-      (server) => server.enabled && server.status !== 'healthy',
-    ).length
-  } catch {
-    mcpIssueCount.value = null
-  }
-}
-
 function isNavActive(item: { to: string }) {
   return item.to === '/' ? route.path === '/' : route.path.startsWith(item.to)
 }
-
-onMounted(loadMcpIssueCount)
 </script>

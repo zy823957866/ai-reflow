@@ -308,3 +308,10 @@ test('knowledge page stays desktop-only and uses Vue/UI auto imports', async () 
   assert.match(autoImport, /imports:\s*\[['"]vue['"]\]/)
   assert.match(autoImport, /from:\s*['"]@ai-reflow\/ui['"]/)
 })
+
+test('environment examples never contain real provider credentials', async () => {
+  const example = await readFile(path.join(root, '.env.example'), 'utf8')
+  assert.doesNotMatch(example, /\bpat_[A-Za-z0-9]{20,}\b/)
+  assert.doesNotMatch(example, /\bsk-[A-Za-z0-9_-]{20,}\b/)
+  assert.match(example, /^AMAP_WEB_KEY=\s*$/m)
+})
