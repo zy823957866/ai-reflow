@@ -266,7 +266,7 @@ test('web plugin modules do not import the server-only core package', () => {
   for (const path of [
     'apps/web/src/pages/plugins/composables/usePluginMarket.ts',
     'apps/web/src/pages/plugins/components/PluginMethodList.vue',
-    'apps/web/src/pages/agents-page/AgentPluginMethodPicker.vue',
+    'apps/web/src/pages/agents-page/components/AgentPluginMethodPicker.vue',
   ]) {
     assert.doesNotMatch(
       readSource(path),
@@ -340,10 +340,10 @@ test('pending plugin methods survive lifecycle refresh', () => {
 
 test('agent settings exposes plugin methods without a raw MCP JSON editor', () => {
   const settings = readSource(
-    'apps/web/src/pages/agents-page/AgentSettingsPanel.vue',
+    'apps/web/src/pages/agents-page/components/AgentSettingsPanel.vue',
   )
   const picker = readSource(
-    'apps/web/src/pages/agents-page/AgentPluginMethodPicker.vue',
+    'apps/web/src/pages/agents-page/components/AgentPluginMethodPicker.vue',
   )
 
   assert.match(settings, /AgentPluginMethodPicker/)
@@ -352,7 +352,8 @@ test('agent settings exposes plugin methods without a raw MCP JSON editor', () =
   assert.match(picker, /listPluginMethods/)
   assert.match(picker, /defaultArguments/)
   assert.match(picker, /hiddenArguments/)
-  assert.match(picker, />\s*添加\s*</)
+  assert.match(picker, /MultiSelectDropdown/)
+  assert.match(picker, /SelectedResourceList/)
 })
 
 test('MCP is no longer part of primary navigation', () => {

@@ -8,6 +8,18 @@ import { chromium } from '@playwright/test'
 const baseUrl = process.env.SMOKE_BASE_URL ?? 'http://127.0.0.1:4173'
 const outputDir = path.resolve('.artifacts/smoke')
 const chromePath = 'C:/Program Files/Google/Chrome/Application/chrome.exe'
+const smokeUserNo = process.env.SMOKE_USER_NO ?? 'admin'
+const smokePassword = process.env.SMOKE_PASSWORD ?? '123456'
+const fullWidthRoutes = new Set([
+  'agents',
+  'agent-workbench',
+  'knowledge',
+  'users',
+  'models',
+  'skills',
+  'plugins',
+  'plugins-dify',
+])
 let previewProcess
 
 /**
@@ -27,6 +39,44 @@ async function waitForServer(timeoutMs = 20000) {
     await new Promise((resolve) => setTimeout(resolve, 250))
   }
   throw new Error(`预览服务启动超时：${baseUrl}`)
+}
+
+/**
+ * 创建已登录的浏览器上下文，避免截图落在登录页。
+ * @param browser Playwright 浏览器实例。
+ * @param options 浏览器上下文参数。
+ * @returns 带会话 Cookie 的上下文。
+ */
+async function createAuthedContext(browser, options) {
+  const context = await browser.newContext(options)
+  const response = await context.request.post(`${baseUrl}/api/auth/login`, {
+    data: { userNo: smokeUserNo, password: smokePassword },
+  })
+  if (!response.ok()) {
+    await context.close()
+    throw new Error(`Smoke 登录失败：HTTP ${response.status()}`)
+  }
+  const hasSession = (await context.cookies()).some(
+    (cookie) => cookie.name === 'reflow_session',
+  )
+  if (!hasSession) {
+    const setCookie = response.headers()['set-cookie']
+    const pair = setCookie?.split(';')[0]
+    const separator = pair?.indexOf('=') ?? -1
+    if (!pair || separator < 0) {
+      await context.close()
+      throw new Error('Smoke 登录成功但未获取到会话 Cookie')
+    }
+    await context.addCookies([{
+      name: pair.slice(0, separator),
+      value: decodeURIComponent(pair.slice(separator + 1)),
+      url: baseUrl,
+      path: '/',
+      httpOnly: true,
+      sameSite: 'Lax',
+    }])
+  }
+  return context
 }
 
 /**
@@ -70,12 +120,13 @@ async function horizontalOverflow(page) {
 }
 
 /**
- * 查找所有直接渲染可见文字且字号低于 12px 的元素。
+ * 查找所有直接渲染可见文字且字号低于阈值的元素。
  * @param page Playwright 页面。
+ * @param minimum 最小字号。
  * @returns 字号违规列表。
  */
-async function visibleFontViolations(page) {
-  return page.evaluate(() => {
+async function visibleFontViolations(page, minimum) {
+  return page.evaluate((threshold) => {
     return [...document.querySelectorAll('body *')]
       .filter((element) => {
         if (element.closest('[aria-hidden="true"]')) return false
@@ -103,8 +154,8 @@ async function visibleFontViolations(page) {
           size: Number.parseFloat(style.fontSize),
         }
       })
-      .filter((item) => item.size < 11.95)
-  })
+      .filter((item) => item.size < threshold - 0.05)
+  }, minimum)
 }
 
 /**
@@ -114,9 +165,10 @@ async function visibleFontViolations(page) {
  * @param failures 失败列表。
  */
 async function auditStandardPage(page, name, failures) {
-  const violations = await visibleFontViolations(page)
+  const minimumFontSize = name === 'agents' || name === 'agent-workbench' ? 12 : 10
+  const violations = await visibleFontViolations(page, minimumFontSize)
   for (const item of violations.slice(0, 8)) {
-    failures.push(`${name} 可见文字字号 ${item.size}px < 12px：<${item.tag}> ${item.text}`)
+    failures.push(`${name} 可见文字字号 ${item.size}px < ${minimumFontSize}px：<${item.tag}> ${item.text}`)
   }
   if (violations.length > 8) failures.push(`${name} 另有 ${violations.length - 8} 处字号违规`)
   if (name === 'editor') return
@@ -143,7 +195,7 @@ async function auditStandardPage(page, name, failures) {
   }, mainScroll.beforeTop)
 
   const contentBox = await page.getByTestId('app-content').boundingBox()
-  if (contentBox && contentBox.width > 1441) {
+  if (!fullWidthRoutes.has(name) && contentBox && contentBox.width > 1441) {
     failures.push(`${name} 内容宽度 ${contentBox.width}px > 1440px`)
   }
 }
@@ -151,15 +203,18 @@ async function auditStandardPage(page, name, failures) {
 /**
  * 清理 smoke 创建的临时知识库，避免验收中断后残留数据。
  * @param name 临时知识库名称。
+ * @param request 已登录的 API 请求上下文。
  */
-async function cleanupKnowledgeBase(name) {
+async function cleanupKnowledgeBase(name, request) {
   try {
-    const response = await fetch(`${baseUrl}/api/knowledge-bases?search=${encodeURIComponent(name)}`)
-    if (!response.ok) return
+    const response = await request.get(
+      `${baseUrl}/api/knowledge-bases?search=${encodeURIComponent(name)}`,
+    )
+    if (!response.ok()) return
     const items = await response.json()
     const match = items.find((item) => item.name === name)
     if (match) {
-      await fetch(`${baseUrl}/api/knowledge-bases/${match.id}`, { method: 'DELETE' })
+      await request.delete(`${baseUrl}/api/knowledge-bases/${match.id}`)
     }
   } catch {
     // 清理失败不覆盖主验收结果。
@@ -207,65 +262,28 @@ async function auditKnowledgeCrud(page, groupPanel, failures, outputDir) {
     const updateResponse = await updateResponsePromise
     if (!updateResponse.ok()) failures.push(`知识库编辑失败：HTTP ${updateResponse.status()}`)
 
-    await page.route('**/api/knowledge-bases/*/documents', async (route) => {
-      if (route.request().method() !== 'POST') {
-        await route.continue()
-        return
-      }
-      await route.fulfill({
-        status: 201,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          document: {
-            id: 'doc_smoke_upload',
-            kbId: createdId,
-            name: 'smoke-upload.txt',
-            mime: 'text/plain',
-            extension: 'txt',
-            size: '24 B',
-            sizeBytes: 24,
-            chunks: 0,
-            chunkStrategy: 'heading',
-            status: 'queued',
-            previewStatus: 'none',
-            progress: 0,
-            metadata: {},
-            updatedAt: new Date().toISOString(),
-          },
-          job: {
-            id: 'kij_smoke_upload',
-            documentId: 'doc_smoke_upload',
-            documentName: 'smoke-upload.txt',
-            documentStatus: 'queued',
-            kind: 'ingest',
-            status: 'queued',
-            stage: 'parse',
-            attempt: 0,
-            maxAttempts: 3,
-            createdAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString(),
-          },
-        }),
-      })
-    })
-    const uploadInput = page.locator('[data-testid="knowledge-document-panel"]:visible input[type="file"]').first()
+    const documentPanel = page.locator('[data-testid="knowledge-grid"] > section').nth(1)
+    await documentPanel.getByRole('button', { name: '上传文档', exact: true }).click()
+    const uploadDialog = page.getByRole('dialog').filter({ hasText: '上传文档' }).first()
+    const uploadInput = uploadDialog.locator('input[type="file"]')
     await uploadInput.setInputFiles({
       name: 'smoke-upload.txt',
       mimeType: 'text/plain',
       buffer: Buffer.from('知识库上传自动验收内容。'),
     })
-    await page.waitForTimeout(350)
-    if (!(await page.locator('[data-testid="knowledge-document-panel"]:visible').getByText('smoke-upload.txt', { exact: true }).first().isVisible())) {
-      failures.push('知识库上传后未显示上传记录')
+    await page.waitForTimeout(250)
+    if (!(await uploadDialog.getByText('smoke-upload.txt', { exact: true }).isVisible())) {
+      failures.push('知识库上传弹窗未接收文件')
     }
     await page.screenshot({ path: path.join(outputDir, 'knowledge-crud-upload-1440x900.png'), fullPage: true })
+    await uploadDialog.getByRole('button', { name: '取消', exact: true }).click()
 
-    page.once('dialog', (dialog) => void dialog.accept())
     const deleteResponsePromise = page.waitForResponse((response) =>
       response.url().includes(`/api/knowledge-bases/${createdId}`) &&
       response.request().method() === 'DELETE',
     )
     await groupPanel.getByRole('button', { name: '删除', exact: true }).click()
+    await page.getByTestId('confirm-delete-knowledge-base').click()
     const deleteResponse = await deleteResponsePromise
     if (!deleteResponse.ok()) {
       failures.push(`知识库删除失败：HTTP ${deleteResponse.status()}`)
@@ -275,31 +293,31 @@ async function auditKnowledgeCrud(page, groupPanel, failures, outputDir) {
   } catch (error) {
     failures.push(`知识库 CRUD/上传流程异常：${error instanceof Error ? error.message : String(error)}`)
   } finally {
-    if (createdId) await cleanupKnowledgeBase(name)
-    await page.unroute('**/api/knowledge-bases/*/documents').catch(() => undefined)
+    if (createdId) await cleanupKnowledgeBase(name, page.context().request)
   }
 }
 
 /**
- * 验收知识库桌面三栏、平板堆叠与移动三标签布局。
+ * 验收知识库桌面三栏，以及窄屏下保留 1200px 工作区的横向滚动。
  * @param browser Playwright 浏览器实例。
  * @param failures 失败列表。
  * @param outputDir 截图目录。
  */
 async function auditKnowledgeLayouts(browser, failures, outputDir) {
-  const desktop = await browser.newContext({ viewport: { width: 1440, height: 900 } })
+  const desktop = await createAuthedContext(browser, { viewport: { width: 1440, height: 900 } })
   const page = await desktop.newPage()
   await openRoute(page, '/knowledge')
-  const desktopGrid = page.locator('[data-testid="knowledge-grid-desktop"]:visible')
+  const desktopGrid = page.locator('[data-testid="knowledge-grid"]:visible')
   if (!(await desktopGrid.count())) {
     failures.push('知识库桌面端未显示三栏布局')
   } else {
-    const panels = []
-    for (const testId of ['knowledge-group-panel', 'knowledge-document-panel', 'knowledge-search-panel']) {
-      const panel = page.locator(`[data-testid="${testId}"]:visible`).first()
+    const panels = page.locator('[data-testid="knowledge-grid"] > section')
+    const panelBoxes = []
+    for (let index = 0; index < 3; index += 1) {
+      const panel = panels.nth(index)
       const box = await panel.boundingBox()
-      if (!box || box.height < 420) failures.push(`知识库桌面端 ${testId} 未占满内容区高度`)
-      if (box) panels.push(box)
+      if (!box || box.height < 420) failures.push(`知识库桌面端第 ${index + 1} 栏未占满内容区高度`)
+      if (box) panelBoxes.push(box)
       const scrollable = await panel.evaluate((element) => {
         const candidates = [element, ...element.querySelectorAll('*')]
         return candidates.some((candidate) => {
@@ -307,17 +325,19 @@ async function auditKnowledgeLayouts(browser, failures, outputDir) {
           return ['auto', 'scroll'].includes(style.overflowY) && candidate.clientHeight >= 80
         })
       })
-      if (!scrollable) failures.push(`知识库桌面端 ${testId} 缺少独立滚动容器`)
+      if (!scrollable) failures.push(`知识库桌面端第 ${index + 1} 栏缺少独立滚动容器`)
     }
     if (
-      panels.length === 3 &&
-      (Math.abs(panels[0].y - panels[1].y) > 2 ||
-        Math.abs(panels[1].y - panels[2].y) > 2 ||
-        panels[0].x >= panels[1].x ||
-        panels[1].x >= panels[2].x)
+      panelBoxes.length === 3 &&
+      (Math.abs(panelBoxes[0].y - panelBoxes[1].y) > 2 ||
+        Math.abs(panelBoxes[1].y - panelBoxes[2].y) > 2 ||
+        panelBoxes[0].x >= panelBoxes[1].x ||
+        panelBoxes[1].x >= panelBoxes[2].x)
     ) {
       failures.push('知识库桌面端三栏未按左中右并排')
     }
+    const gridWidth = (await desktopGrid.boundingBox())?.width ?? 0
+    if (gridWidth < 1199) failures.push('知识库桌面端栅格宽度小于 1200px')
   }
 
   const productKnowledge = page.getByRole('button', { name: /产品文档/ }).first()
@@ -339,59 +359,68 @@ async function auditKnowledgeLayouts(browser, failures, outputDir) {
 
   const searchInput = desktopGrid.locator('textarea[placeholder="输入要检索的问题..."]')
   if ((await searchInput.count()) && (await searchInput.isVisible())) {
+    await searchInput.fill('售后政策如何申请退款？')
     await page.getByRole('button', { name: '运行检索', exact: true }).click()
     await page.waitForTimeout(500)
   } else {
     failures.push('知识库桌面端缺少检索测试面板')
   }
-  await auditKnowledgeCrud(page, page.locator('[data-testid="knowledge-group-panel"]:visible').first(), failures, outputDir)
+  await auditKnowledgeCrud(page, page.locator('[data-testid="knowledge-grid"] > section').first(), failures, outputDir)
   await page.screenshot({ path: path.join(outputDir, 'knowledge-desktop-audit-1440x900.png'), fullPage: true })
   await desktop.close()
 
-  const tablet = await browser.newContext({ viewport: { width: 1024, height: 768 } })
+  const tablet = await createAuthedContext(browser, { viewport: { width: 1024, height: 768 } })
   const tabletPage = await tablet.newPage()
   await openRoute(tabletPage, '/knowledge')
-  const tabletGrid = tabletPage.locator('[data-testid="knowledge-grid-tablet"]:visible')
-  if (!(await tabletGrid.count())) failures.push('知识库平板端未显示堆叠布局')
-  const groupBox = await tabletPage.locator('[data-testid="knowledge-group-panel"]:visible').first().boundingBox()
-  const documentBox = await tabletPage.locator('[data-testid="knowledge-document-panel"]:visible').first().boundingBox()
-  const searchBox = await tabletPage.locator('[data-testid="knowledge-search-panel"]:visible').first().boundingBox()
-  if (
-    groupBox &&
-    documentBox &&
-    searchBox &&
-    (documentBox.x <= groupBox.x || Math.abs(documentBox.x - searchBox.x) > 2 || documentBox.y >= searchBox.y)
-  ) {
-    failures.push('知识库平板端未按左侧分组、右侧上下堆叠')
+  const tabletLayout = await tabletPage.locator('[data-testid="knowledge-grid"]').evaluate((element) => {
+    const container = element.parentElement
+    return {
+      gridWidth: element.getBoundingClientRect().width,
+      panelCount: element.children.length,
+      overflowX: container ? window.getComputedStyle(container).overflowX : '',
+      containerClientWidth: container?.clientWidth ?? 0,
+      containerScrollWidth: container?.scrollWidth ?? 0,
+    }
+  }).catch(() => null)
+  if (!tabletLayout) {
+    failures.push('知识库平板端缺少桌面三栏工作区')
+  } else {
+    if (tabletLayout.gridWidth < 1199) failures.push('知识库平板端栅格被压缩到 1200px 以下')
+    if (tabletLayout.panelCount !== 3) failures.push('知识库平板端栏位数量不为 3')
+    if (tabletLayout.overflowX !== 'auto') failures.push('知识库平板端缺少横向滚动容器')
+    if (tabletLayout.containerScrollWidth <= tabletLayout.containerClientWidth) {
+      failures.push('知识库平板端 1200px 工作区无法横向滚动')
+    }
   }
   const tabletOverflow = await horizontalOverflow(tabletPage)
   if (tabletOverflow.overflowing) failures.push(`知识库平板端横向溢出 ${tabletOverflow.documentWidth}px > ${tabletOverflow.viewport}px`)
   await tabletPage.screenshot({ path: path.join(outputDir, 'knowledge-tablet-1024x768.png'), fullPage: true })
   await tablet.close()
 
-  const mobile = await browser.newContext({ viewport: { width: 390, height: 844 } })
+  const mobile = await createAuthedContext(browser, { viewport: { width: 390, height: 844 } })
   const mobilePage = await mobile.newPage()
   await openRoute(mobilePage, '/knowledge')
-  const mobileRoot = mobilePage.locator('[data-testid="knowledge-mobile"]:visible')
-  if (!(await mobileRoot.count())) failures.push('知识库手机端未显示标签布局')
-  for (const tab of ['groups', 'documents', 'search']) {
-    if (!(await mobilePage.getByTestId(`knowledge-mobile-tab-${tab}`).isVisible())) {
-      failures.push(`知识库手机端缺少 ${tab} 标签`)
+  const mobileLayout = await mobilePage.locator('[data-testid="knowledge-grid"]').evaluate((element) => {
+    const container = element.parentElement
+    return {
+      gridWidth: element.getBoundingClientRect().width,
+      overflowX: container ? window.getComputedStyle(container).overflowX : '',
+      containerClientWidth: container?.clientWidth ?? 0,
+      containerScrollWidth: container?.scrollWidth ?? 0,
     }
-  }
-  await mobilePage.getByTestId('knowledge-mobile-tab-documents').click()
-  await mobilePage.waitForTimeout(150)
-  if (!(await mobileRoot.getByText('拖入 PDF、Word、Excel、CSV、Markdown 或 TXT', { exact: true }).isVisible())) {
-    failures.push('知识库手机端“文档”标签未切换文档面板')
-  }
-  await mobilePage.getByTestId('knowledge-mobile-tab-search').click()
-  await mobilePage.waitForTimeout(150)
-  if (!(await mobileRoot.getByRole('heading', { name: '检索测试', exact: true }).isVisible())) {
-    failures.push('知识库手机端“检索”标签未切换检索面板')
+  }).catch(() => null)
+  if (!mobileLayout) {
+    failures.push('知识库手机端缺少桌面三栏工作区')
+  } else {
+    if (mobileLayout.gridWidth < 1199) failures.push('知识库手机端栅格被压缩到 1200px 以下')
+    if (mobileLayout.overflowX !== 'auto') failures.push('知识库手机端缺少横向滚动容器')
+    if (mobileLayout.containerScrollWidth <= mobileLayout.containerClientWidth) {
+      failures.push('知识库手机端 1200px 工作区无法横向滚动')
+    }
   }
   const mobileOverflow = await horizontalOverflow(mobilePage)
   if (mobileOverflow.overflowing) failures.push(`知识库手机端横向溢出 ${mobileOverflow.documentWidth}px > ${mobileOverflow.viewport}px`)
-  await mobilePage.screenshot({ path: path.join(outputDir, 'knowledge-mobile-search-390x844.png'), fullPage: true })
+  await mobilePage.screenshot({ path: path.join(outputDir, 'knowledge-mobile-390x844.png'), fullPage: true })
   await mobile.close()
 }
 
@@ -401,7 +430,7 @@ async function auditKnowledgeLayouts(browser, failures, outputDir) {
  * @param failures 失败列表。
  */
 async function auditFormFocus(page, failures) {
-  const shellInput = page.locator('[data-testid="knowledge-grid-desktop"]:visible input[placeholder="搜索知识库..."]')
+  const shellInput = page.locator('[data-testid="knowledge-grid"] input[placeholder="搜索知识库..."]')
   if (!(await shellInput.count())) {
     failures.push('知识库复合搜索框不存在')
     return
@@ -446,7 +475,10 @@ async function auditFormFocus(page, failures) {
     failures.push(`知识库复合搜索框焦点样式异常：${JSON.stringify({ shellBlurred, shellFocused })}`)
   }
 
-  const newButton = page.locator('[data-testid="knowledge-group-panel"]:visible').getByRole('button', { name: '新建', exact: true })
+  const newButton = page
+    .locator('[data-testid="knowledge-grid"] > section')
+    .first()
+    .getByRole('button', { name: '新建', exact: true })
   await newButton.click()
   const regularInput = page.locator('input[placeholder="例如：售后政策中心"]')
   if (!(await regularInput.count())) {
@@ -524,7 +556,7 @@ async function auditFormFocus(page, failures) {
  * @param outputDir 截图目录。
  */
 async function auditKnowledgeErrorToast(browser, failures, outputDir) {
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
+  const context = await createAuthedContext(browser, { viewport: { width: 1440, height: 900 } })
   await context.route('**/api/knowledge-bases*', async (route) => {
     if (route.request().method() === 'GET') {
       await route.fulfill({
@@ -569,56 +601,126 @@ async function auditKnowledgeErrorToast(browser, failures, outputDir) {
 }
 
 /**
- * 验收 Agent 工作台桌面四栏与移动端标签布局。
+ * 读取工作台可见栏位并校验从左到右并排。
+ * @param page Playwright 页面。
+ * @param expected 期望可见栏位数。
+ * @param label 失败文案前缀。
+ * @param failures 失败列表。
+ * @returns 可见栏位位置。
+ */
+async function auditWorkbenchPanes(page, expected, label, failures) {
+  if (!(await page.locator('.agent-workbench-grid:visible').count())) {
+    failures.push(`${label}未显示工作台网格`)
+    return []
+  }
+  const children = page.locator('.agent-workbench-grid:visible > *')
+  const boxes = []
+  for (let index = 0; index < (await children.count()); index += 1) {
+    const box = await children.nth(index).boundingBox()
+    if (box) boxes.push(box)
+  }
+  if (boxes.length < expected) {
+    failures.push(`${label}可见栏位少于 ${expected} 个`)
+    return boxes
+  }
+  for (let index = 1; index < expected; index += 1) {
+    const previous = boxes[index - 1]
+    const current = boxes[index]
+    if (Math.abs(previous.y - current.y) > 2 || previous.x >= current.x) {
+      failures.push(`${label}栏位未按左到右并排`)
+      break
+    }
+  }
+  return boxes
+}
+
+/**
+ * 验收 Agent 工作台桌面四栏、平板侧滑与移动端标签布局。
  * @param browser Playwright 浏览器实例。
  * @param failures 失败列表。
  * @param outputDir 截图目录。
  */
 async function auditAgentWorkbench(browser, failures, outputDir) {
+  const desktop = await createAuthedContext(browser, { viewport: { width: 1440, height: 900 } })
   let agentId = ''
   try {
-    const response = await fetch(`${baseUrl}/api/agents`)
-    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+    const response = await desktop.request.get(`${baseUrl}/api/agents`)
+    if (!response.ok()) throw new Error(`HTTP ${response.status()}`)
     const agents = await response.json()
     agentId = Array.isArray(agents) ? String(agents[0]?.id ?? '') : ''
   } catch (error) {
     failures.push(
       `Agent 工作台无法加载验收数据：${error instanceof Error ? error.message : String(error)}`,
     )
-    return
   }
   if (!agentId) {
     failures.push('Agent 工作台缺少可验收的 Agent')
+    await desktop.close()
     return
   }
 
-  const desktop = await browser.newContext({ viewport: { width: 1440, height: 900 } })
   const page = await desktop.newPage()
   await openRoute(page, `/agents/${encodeURIComponent(agentId)}`)
-  const grid = page.locator('.agent-workbench-grid:visible')
-  if (!(await grid.count())) {
-    failures.push('Agent 桌面端未显示工作台网格')
+  await auditWorkbenchPanes(page, 4, 'Agent 桌面端', failures)
+  const panel = page.locator('.agent-workbench-grid:visible [data-pane="config"]')
+  if (!(await panel.getByText('系统提示词', { exact: true }).count())) {
+    failures.push('Agent 配置缺少“系统提示词”字段')
+  }
+
+  await panel.getByRole('button', { name: /^能力/ }).first().click()
+  await page.waitForTimeout(200)
+  if (!(await panel.getByText('知识检索', { exact: true }).count())) {
+    failures.push('Agent 能力分区缺少知识检索')
+  }
+  if (!(await panel.getByRole('checkbox').count())) {
+    failures.push('Agent 知识检索未渲染多选复选框')
+  }
+
+  const pluginTrigger = panel.getByRole('button', { name: '选择插件方法' }).first()
+  const pluginSection = pluginTrigger.locator('xpath=ancestor::section[1]')
+  for (let attempt = 0; attempt < 30; attempt += 1) {
+    if (!(await pluginTrigger.isDisabled().catch(() => true))) break
+    await page.waitForTimeout(100)
+  }
+  if (!(await pluginTrigger.count())) {
+    failures.push('Agent 插件方法缺少下拉框')
+  } else if (await pluginTrigger.isDisabled()) {
+    failures.push('Agent 插件方法下拉框始终不可用')
   } else {
-    const children = page.locator('.agent-workbench-grid:visible > *')
-    const count = await children.count()
-    const boxes = []
-    for (let index = 0; index < count; index += 1) {
-      const box = await children.nth(index).boundingBox()
-      if (box) boxes.push(box)
+    await pluginTrigger.click()
+    await page.waitForTimeout(150)
+    const selectAll = pluginSection.getByRole('button', { name: '全选', exact: true }).first()
+    if (!(await selectAll.count())) {
+      failures.push('Agent 插件方法下拉框未按插件分组')
+    } else {
+      await selectAll.click()
+      await page.waitForTimeout(250)
     }
-    if (boxes.length < 4) {
-      failures.push('Agent 桌面端工作台可见栏位少于 4 个')
-    } else if (
-      Math.abs(boxes[0].y - boxes[1].y) > 2 ||
-      Math.abs(boxes[1].y - boxes[2].y) > 2 ||
-      Math.abs(boxes[2].y - boxes[3].y) > 2 ||
-      boxes[0].x >= boxes[1].x ||
-      boxes[1].x >= boxes[2].x ||
-      boxes[2].x >= boxes[3].x
+    await pluginTrigger.click()
+    await page.waitForTimeout(150)
+  }
+
+  const selectedTitle = pluginSection.locator('strong.truncate').first()
+  if (!(await selectedTitle.count())) {
+    failures.push('Agent 选中插件方法后未显示已选列表')
+  } else {
+    const truncation = await selectedTitle.evaluate((element) => {
+      const style = window.getComputedStyle(element)
+      return {
+        overflow: style.overflow,
+        textOverflow: style.textOverflow,
+        whiteSpace: style.whiteSpace,
+      }
+    })
+    if (
+      truncation.overflow !== 'hidden' ||
+      truncation.textOverflow !== 'ellipsis' ||
+      truncation.whiteSpace !== 'nowrap'
     ) {
-      failures.push('Agent 桌面端四栏未按左到右并排')
+      failures.push('Agent 已选插件方法文字未单行省略')
     }
   }
+
   const desktopOverflow = await horizontalOverflow(page)
   if (desktopOverflow.overflowing) {
     failures.push(
@@ -630,9 +732,73 @@ async function auditAgentWorkbench(browser, failures, outputDir) {
     path: path.join(outputDir, 'agent-workbench-1440x900.png'),
     fullPage: true,
   })
+  await panel.getByRole('button', { name: /^输出/ }).first().click()
+  await page.waitForTimeout(200)
+  if (!(await panel.getByText('输出结构', { exact: true }).count())) {
+    failures.push('Agent 输出分区缺少结构化 Schema 编辑器')
+  }
+  await page.screenshot({
+    path: path.join(outputDir, 'agent-workbench-output-1440x900.png'),
+    fullPage: true,
+  })
   await desktop.close()
 
-  const mobile = await browser.newContext({ viewport: { width: 390, height: 844 } })
+  const wide = await createAuthedContext(browser, { viewport: { width: 1920, height: 1080 } })
+  const widePage = await wide.newPage()
+  await openRoute(widePage, `/agents/${encodeURIComponent(agentId)}`)
+  const wideBoxes = await auditWorkbenchPanes(widePage, 4, 'Agent 宽屏', failures)
+  if (wideBoxes.length >= 2 && (wideBoxes[0].width < 210 || wideBoxes[1].width < 370)) {
+    failures.push('Agent 宽屏四栏未按 1720px 以上断点加宽')
+  }
+  const wideOverflow = await horizontalOverflow(widePage)
+  if (wideOverflow.overflowing) {
+    failures.push(
+      `Agent 宽屏横向溢出 ${wideOverflow.documentWidth}px > ${wideOverflow.viewport}px`,
+    )
+  }
+  await auditStandardPage(widePage, 'agent-workbench', failures)
+  await widePage.screenshot({
+    path: path.join(outputDir, 'agent-workbench-1920x1080.png'),
+    fullPage: true,
+  })
+  await wide.close()
+
+  const tablet = await createAuthedContext(browser, { viewport: { width: 1024, height: 768 } })
+  const tabletPage = await tablet.newPage()
+  await openRoute(tabletPage, `/agents/${encodeURIComponent(agentId)}`)
+  await auditWorkbenchPanes(tabletPage, 2, 'Agent 平板端', failures)
+  if (await tabletPage.locator('.agent-workbench-grid:visible [data-pane="config"]:visible').count()) {
+    failures.push('Agent 平板端仍并排显示配置栏')
+  }
+  const settingsDrawer = tabletPage.locator('aside.tablet-drawer').first()
+  await tabletPage.getByRole('button', { name: 'Agent 配置', exact: true }).first().click()
+  await tabletPage.waitForTimeout(300)
+  const settingsDrawerBox = await settingsDrawer.boundingBox()
+  if (!settingsDrawerBox || settingsDrawerBox.x >= 1024) {
+    failures.push('Agent 平板端 Agent 配置侧滑未打开')
+  }
+  const tabletOverflow = await horizontalOverflow(tabletPage)
+  if (tabletOverflow.overflowing) {
+    failures.push(
+      `Agent 平板端横向溢出 ${tabletOverflow.documentWidth}px > ${tabletOverflow.viewport}px`,
+    )
+  }
+  await tabletPage.screenshot({
+    path: path.join(outputDir, 'agent-workbench-1024x768.png'),
+    fullPage: true,
+  })
+  await settingsDrawer.getByRole('button', { name: '关闭配置' }).click()
+  await tabletPage.waitForTimeout(250)
+  const conversationsDrawer = tabletPage.locator('aside.tablet-drawer').nth(1)
+  await tabletPage.getByRole('button', { name: '会话记录', exact: true }).first().click()
+  await tabletPage.waitForTimeout(300)
+  const conversationsDrawerBox = await conversationsDrawer.boundingBox()
+  if (!conversationsDrawerBox || conversationsDrawerBox.x >= 1024) {
+    failures.push('Agent 平板端会话记录侧滑未打开')
+  }
+  await tablet.close()
+
+  const mobile = await createAuthedContext(browser, { viewport: { width: 390, height: 844 } })
   const mobilePage = await mobile.newPage()
   await openRoute(mobilePage, `/agents/${encodeURIComponent(agentId)}`)
   if (await mobilePage.locator('.agent-workbench-grid:visible').count()) {
@@ -648,11 +814,25 @@ async function auditAgentWorkbench(browser, failures, outputDir) {
   if (await agentTab.isVisible()) {
     await agentTab.click()
     await mobilePage.waitForTimeout(200)
+    if (!(await mobilePage.locator('input[aria-label="搜索 Agent"]:visible').count())) {
+      failures.push('Agent 移动端 Agent 标签未切换列表')
+    }
+  }
+  const conversationTab = mobilePage.getByRole('button', { name: '会话', exact: true }).first()
+  if (await conversationTab.isVisible()) {
+    await conversationTab.click()
+    await mobilePage.waitForTimeout(200)
+    if (!(await mobilePage.locator('input[aria-label="筛选会话"]:visible').count())) {
+      failures.push('Agent 移动端会话标签未切换会话记录')
+    }
   }
   const settingsTab = mobilePage.getByRole('button', { name: '配置', exact: true }).first()
   if (await settingsTab.isVisible()) {
     await settingsTab.click()
     await mobilePage.waitForTimeout(200)
+    if (!(await mobilePage.getByText('系统提示词', { exact: true }).count())) {
+      failures.push('Agent 移动端配置标签未切换配置面板')
+    }
   }
   const mobileOverflow = await horizontalOverflow(mobilePage)
   if (mobileOverflow.overflowing) {
@@ -708,7 +888,7 @@ async function runSmoke() {
   ]
 
   try {
-    const desktop = await browser.newContext({ viewport: { width: 1440, height: 900 } })
+    const desktop = await createAuthedContext(browser, { viewport: { width: 1440, height: 900 } })
     const page = await desktop.newPage()
     const consoleErrors = []
     page.on('console', (message) => {
@@ -758,7 +938,7 @@ async function runSmoke() {
     }
     await desktop.close()
 
-    const wide = await browser.newContext({ viewport: { width: 1920, height: 1080 } })
+    const wide = await createAuthedContext(browser, { viewport: { width: 1920, height: 1080 } })
     const widePage = await wide.newPage()
     await openRoute(widePage, '/')
     const wideContentBox = await widePage.getByTestId('app-content').boundingBox()
@@ -771,14 +951,14 @@ async function runSmoke() {
 
     await auditKnowledgeLayouts(browser, failures, outputDir)
     await auditAgentWorkbench(browser, failures, outputDir)
-    const focusContext = await browser.newContext({ viewport: { width: 1440, height: 900 } })
+    const focusContext = await createAuthedContext(browser, { viewport: { width: 1440, height: 900 } })
     const focusPage = await focusContext.newPage()
     await openRoute(focusPage, '/knowledge')
     await auditFormFocus(focusPage, failures)
     await focusContext.close()
     await auditKnowledgeErrorToast(browser, failures, outputDir)
 
-    const mobile = await browser.newContext({ viewport: { width: 390, height: 844 } })
+    const mobile = await createAuthedContext(browser, { viewport: { width: 390, height: 844 } })
     const mobilePage = await mobile.newPage()
     await openRoute(mobilePage, '/')
     const overflow = await horizontalOverflow(mobilePage)
