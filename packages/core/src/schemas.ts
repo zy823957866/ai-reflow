@@ -351,6 +351,12 @@ export const mcpManualConnectionSchema = z
   })
   .strict()
 
+export const mcpConnectFromPlanSchema = z
+  .object({
+    planId: z.string().trim().min(1).max(200),
+  })
+  .strict()
+
 export const mcpToolCallSchema = z.object({
   arguments: z.record(z.string(), z.unknown()).optional().default({}),
 })

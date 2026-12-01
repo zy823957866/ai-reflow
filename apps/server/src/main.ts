@@ -35,6 +35,9 @@ import {
   discoverModelConnectionSchema,
   knowledgeSearchSchema,
   mcpAccessTokenCreateSchema,
+  mcpConnectFromPlanSchema,
+  mcpConnectPlanSchema,
+  mcpManualConnectionSchema,
   mcpToolCallSchema,
   modelSettingSelectorSchema,
   previewRunSchema,
@@ -76,6 +79,7 @@ import {
   KnowledgeIngestRepository,
   KnowledgeRepository,
   McpExposureRepository,
+  McpMarketRepository,
   McpRepository,
   ModelRepository,
   PluginRepository,
@@ -104,6 +108,7 @@ import {
   importMcpFromCatalogSchema,
   toMcpServerInput,
 } from './mcp-catalog'
+import { syncOfficialRegistry } from './mcp-registry'
 import {
   AgentApiOperations,
   initialEventSeq,
@@ -677,6 +682,13 @@ class ApiController {
    */
   private mcp() {
     return new McpRepository(this.database.sql, this.currentUserId())
+  }
+
+  /**
+   * 创建 MCP 市场与连接计划仓库。
+   */
+  private mcpMarket() {
+    return new McpMarketRepository(this.database.sql, this.currentUserId())
   }
 
   /**
@@ -1754,6 +1766,93 @@ class ApiController {
       cursor: query.cursor,
       limit: Number.isFinite(limit) ? limit : undefined,
     })
+  }
+
+  /**
+   * 查询 MCP 市场条目。
+   */
+  @Get('mcp/market')
+  mcpMarketEntries(@Query() query: Record<string, string>) {
+    return this.mcpMarket().list({
+      q: query.q,
+      source: query.source,
+      category: query.category,
+      auth: query.auth,
+      transport: query.transport,
+      featured: query.featured,
+      sort: query.sort as 'name' | 'updated' | 'featured' | undefined,
+      page: query.page ? Number(query.page) : undefined,
+      pageSize: query.pageSize ? Number(query.pageSize) : undefined,
+    })
+  }
+
+  /**
+   * 查询官方 Registry 最近同步状态。
+   */
+  @Get('mcp/market/sync-status')
+  mcpMarketSyncStatus() {
+    return this.mcpMarket().syncStatus()
+  }
+
+  /**
+   * 查询 MCP 市场条目详情与版本。
+   */
+  @Get('mcp/market/:id')
+  mcpMarketEntry(@Param('id') id: string) {
+    return this.mcpMarket().detail(id)
+  }
+
+  /**
+   * 管理员触发官方 Registry 全量快照同步。
+   */
+  @Post('mcp/market/sync')
+  @HttpCode(200)
+  syncMcpMarket() {
+    assertAdmin(this.request.authUser)
+    return syncOfficialRegistry(this.mcpMarket())
+  }
+
+  /**
+   * 创建一次性 MCP 连接计划。
+   */
+  @Post('mcp/market/:id/connect-plan')
+  @HttpCode(201)
+  createMcpConnectPlan(@Param('id') id: string, @Body() body: unknown) {
+    return this.mcpMarket().createConnectPlan(
+      id,
+      parseBody(mcpConnectPlanSchema, body ?? {}),
+    )
+  }
+
+  /**
+   * 消费连接计划并测试新建连接。
+   */
+  @Post('mcp/connections/from-plan')
+  @HttpCode(200)
+  provisionMcpFromPlan(@Body() body: unknown) {
+    return this.mcp().provisionFromPlan(
+      parseBody(mcpConnectFromPlanSchema, body).planId,
+    )
+  }
+
+  /**
+   * 手动添加远程 MCP 连接并立即测试。
+   */
+  @Post('mcp/connections/manual')
+  @HttpCode(200)
+  manualMcpConnection(@Body() body: unknown) {
+    return this.mcp().manualProvision(
+      parseBody(mcpManualConnectionSchema, body),
+    )
+  }
+
+  /**
+   * 只刷新连接的工具缓存。
+   */
+  @Post('mcp/connections/:id/refresh-tools')
+  @HttpCode(200)
+  refreshMcpConnectionTools(@Param('id') id: string) {
+    return this.mcp().refreshTools(id)
   }
 
   /**
