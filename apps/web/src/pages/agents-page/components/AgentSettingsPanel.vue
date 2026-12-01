@@ -236,20 +236,11 @@
       </template>
 
       <section v-else class="px-3.5 py-3">
-        <div class="mb-2.5 flex items-center justify-between gap-2">
-          <span class="text-[12px] font-600 text-ink">输出 Schema</span>
-          <span class="text-[12px] text-subtle">{{ outputSchemaText.trim() ? 'JSON' : '纯文本' }}</span>
-        </div>
-        <Textarea
-          v-model="outputSchemaText"
-          class="min-h-[180px] resize-y px-2.5 py-2 font-mono text-[12px] leading-[1.55]"
-          spellcheck="false"
+        <OutputSchemaEditor
+          v-model="outputSchema"
           :disabled="saving"
-          placeholder='{ "type": "object", "properties": {} }'
+          @validation-change="outputSchemaValidation = $event"
         />
-        <p class="mb-0 mt-1.5 text-[12px] leading-[1.5] text-subtle">
-          留空表示纯文本输出。
-        </p>
       </section>
     </div>
 
@@ -306,6 +297,7 @@ import type { AgentSavedInput } from '../types'
 import AgentKnowledgePicker from './AgentKnowledgePicker.vue'
 import AgentPluginMethodPicker from './AgentPluginMethodPicker.vue'
 import AgentSkillPicker from './AgentSkillPicker.vue'
+import OutputSchemaEditor from './OutputSchemaEditor.vue'
 
 type SettingsTab = 'basic' | 'capabilities' | 'output'
 
@@ -338,7 +330,8 @@ const timeoutMs = ref(120_000)
 const memoryMode = ref<AgentMemoryMode>('run')
 const pluginMethods = ref<AgentPluginMethodConfig[]>([])
 const selectedSkillIds = ref<string[]>([])
-const outputSchemaText = ref('')
+const outputSchema = ref<Record<string, unknown>>()
+const outputSchemaValidation = ref('')
 const validationError = ref('')
 
 const tabs: Array<{ value: SettingsTab; label: string }> = [
@@ -390,9 +383,10 @@ watch(
     )
     selectedSkillIds.value = (agent.config.skills ?? [])
       .map((skill) => skill.installId)
-    outputSchemaText.value = agent.config.outputSchema
-      ? JSON.stringify(agent.config.outputSchema, null, 2)
-      : ''
+    outputSchema.value = agent.config.outputSchema
+      ? structuredClone(agent.config.outputSchema)
+      : undefined
+    outputSchemaValidation.value = ''
     validationError.value = ''
   },
   { immediate: true },
@@ -416,8 +410,11 @@ function submit() {
     validationError.value = '系统提示词不能为空。'
     return
   }
-  const outputSchema = parseOutputSchema(outputSchemaText.value)
-  if (outputSchema === false) return
+  if (outputSchemaValidation.value) {
+    validationError.value = outputSchemaValidation.value
+    activeTab.value = 'output'
+    return
+  }
   const config = {
     ...props.agent.config,
     instructions: instructions.value.trim(),
@@ -447,41 +444,19 @@ function submit() {
     }),
     maxSteps: clamp(maxSteps.value, 1, 32),
     timeoutMs: clamp(timeoutMs.value, 1000, 3_600_000),
-    ...(outputSchema ? { outputSchema } : {}),
+    ...(outputSchema.value
+      ? { outputSchema: outputSchema.value }
+      : {}),
     memory: { mode: memoryMode.value },
   }
   if (!inputExpression.value.trim()) delete config.inputExpression
   if (!selectedKnowledgeIds.value.length) delete config.knowledge
-  if (!outputSchema) delete config.outputSchema
+  if (!outputSchema.value) delete config.outputSchema
   emit('save', {
     name: name.value.trim(),
     description: description.value.trim(),
     config,
   })
-}
-
-/**
- * 解析可选输出 Schema。
- *
- * @param source JSON 文本。
- * @returns JSON 对象、undefined 或解析失败标记。
- */
-function parseOutputSchema(
-  source: string,
-): Record<string, unknown> | undefined | false {
-  const trimmed = source.trim()
-  if (!trimmed) return undefined
-  try {
-    const value = JSON.parse(trimmed) as unknown
-    if (!value || typeof value !== 'object' || Array.isArray(value)) {
-      validationError.value = '输出 Schema 必须为 JSON 对象。'
-      return false
-    }
-    return value as Record<string, unknown>
-  } catch {
-    validationError.value = '输出 Schema JSON 无法解析。'
-    return false
-  }
 }
 
 /**
