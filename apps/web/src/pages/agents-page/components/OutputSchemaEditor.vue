@@ -6,9 +6,10 @@
         <strong class="text-[12px] font-600 text-ink">输出结构</strong>
       </div>
       <div class="grid grid-cols-2 rounded-[6px] border border-line bg-[var(--surface-2)] p-0.5">
-        <button
+        <Button
           v-for="item in views"
           :key="item.value"
+          variant="unstyled"
           type="button"
           class="h-7 rounded-[4px] border-0 px-2.5 text-[12px]"
           :class="view === item.value
@@ -17,7 +18,7 @@
           @click="switchView(item.value)"
         >
           {{ item.label }}
-        </button>
+        </Button>
       </div>
     </div>
 

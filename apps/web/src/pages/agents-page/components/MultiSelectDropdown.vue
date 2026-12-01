@@ -1,6 +1,7 @@
 <template>
   <div ref="root" class="relative min-w-0">
-    <button
+    <Button
+      variant="unstyled"
       type="button"
       class="flex h-8 w-full min-w-0 items-center gap-2 rounded-[6px] border border-line bg-surface px-2.5 text-left text-[12px] text-muted transition-colors hover:border-border-strong disabled:cursor-not-allowed disabled:opacity-60"
       :disabled="disabled"
@@ -19,7 +20,7 @@
         class="shrink-0 text-subtle transition-transform"
         :class="open ? 'rotate-180' : ''"
       />
-    </button>
+    </Button>
 
     <div
       v-if="open"
@@ -55,14 +56,15 @@
             <strong class="min-w-0 flex-1 truncate text-[12px] font-600 text-ink">
               {{ group.label }}
             </strong>
-            <button
+            <Button
               v-if="selectableOptions(group).length"
+              variant="unstyled"
               type="button"
               class="shrink-0 border-0 bg-transparent text-[12px] text-primary"
               @click="toggleGroup(group)"
             >
               {{ allSelected(group) ? '取消全选' : '全选' }}
-            </button>
+            </Button>
           </div>
 
           <label
@@ -105,7 +107,7 @@ import {
   onUnmounted,
   ref,
 } from 'vue'
-import { Checkbox, Input } from '@ai-reflow/ui'
+import { Button, Checkbox, Input } from '@ai-reflow/ui'
 import { ChevronDown, Search } from 'lucide-vue-next'
 import type { MultiSelectGroup } from '../utils'
 

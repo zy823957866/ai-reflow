@@ -14,9 +14,10 @@
       class="grid shrink-0 grid-cols-3 border-b border-line bg-[var(--surface-2)] px-2"
       aria-label="Agent 配置分区"
     >
-      <button
+      <Button
         v-for="tab in tabs"
         :key="tab.value"
+        variant="unstyled"
         type="button"
         class="relative h-9 border-0 bg-transparent text-[12px] transition-colors"
         :class="activeTab === tab.value
@@ -37,7 +38,7 @@
           v-if="activeTab === tab.value"
           class="absolute inset-x-2 bottom-0 h-0.5 rounded-t-full bg-primary"
         />
-      </button>
+      </Button>
     </nav>
 
     <div class="min-h-0 flex-1 overflow-y-auto">

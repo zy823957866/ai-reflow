@@ -47,9 +47,10 @@
         正在加载
       </div>
 
-      <button
+      <Button
         v-for="agent in filteredAgents"
         :key="agent.id"
+        variant="unstyled"
         type="button"
         class="agent-sidebar-item relative mb-1 flex w-full min-w-0 items-center gap-2 rounded-[6px] border-0 px-2 py-2.5 text-left transition-colors"
         :class="agent.id === activeAgentId
@@ -71,7 +72,7 @@
             {{ agent.description || '未填写说明' }}
           </span>
         </span>
-      </button>
+      </Button>
 
       <div
         v-if="!loading && !filteredAgents.length"
