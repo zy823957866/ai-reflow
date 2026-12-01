@@ -15,8 +15,8 @@
   <main class="px-7 pb-16 pt-[26px] max-md:px-4">
         <section class="mb-[18px] flex items-end justify-between gap-[22px] max-md:flex-col max-md:items-start">
           <div>
-            <h1 class="m-0 text-[27px] font-[730]">MCP 调用</h1>
-            <p class="mb-0 mt-[7px] text-[12px] leading-[1.55] text-subtle">双向 MCP：调用外部工具，也把固定发布版本的工作流暴露给 Claude / Cursor / Codex</p>
+            <h1 class="m-0 text-[27px] font-[730]">MCP 连接</h1>
+            <p class="mb-0 mt-[7px] text-[12px] leading-[1.55] text-subtle">发现并连接外部 MCP Server，也可以把固定发布版本的工作流暴露给外部客户端</p>
           </div>
           <div class="flex flex-wrap items-center justify-end gap-2">
             <Button variant="outline" @click="settingsOpen = true"><Settings2 :size="14" /> 网关设置</Button>
@@ -25,6 +25,21 @@
           </div>
         </section>
 
+        <nav class="mb-5 flex gap-1 border-b border-line" aria-label="MCP 连接视图">
+          <button
+            v-for="tab in viewTabs"
+            :key="tab.value"
+            type="button"
+            class="-mb-px inline-flex h-10 items-center gap-2 border-0 border-b-2 bg-transparent px-3 text-[12px] font-600 transition-colors"
+            :class="view === tab.value ? 'border-primary text-primary' : 'border-transparent text-muted hover:text-ink'"
+            @click="view = tab.value"
+          >
+            <component :is="tab.icon" :size="15" :stroke-width="1.8" />
+            {{ tab.label }}
+          </button>
+        </nav>
+
+        <template v-if="view === 'connections'">
         <section class="surface mb-3 grid grid-cols-1 gap-px overflow-hidden bg-line sm:grid-cols-2 xl:grid-cols-4">
           <div class="flex min-w-0 min-h-[78px] flex-col justify-center gap-[7px] bg-surface px-4 py-[13px]">
             <span class="text-[12px] text-subtle">已连接 Server</span>
@@ -274,6 +289,27 @@
             </section>
           </aside>
         </div>
+        </template>
+
+        <section v-else-if="view === 'market'" class="surface flex min-h-[320px] flex-col items-center justify-center gap-3 px-6 py-12 text-center">
+          <span class="flex h-11 w-11 items-center justify-center rounded-[8px] bg-primary-soft text-primary">
+            <Store :size="21" />
+          </span>
+          <div>
+            <h2 class="m-0 text-[16px]">MCP 市场</h2>
+            <p class="mb-0 mt-1.5 max-w-[520px] text-[12px] leading-[1.6] text-subtle">市场条目即将在此展示。连接前会校验远程地址，并由服务端完成协议初始化与工具发现。</p>
+          </div>
+        </section>
+
+        <section v-else-if="view === 'manual'" class="surface flex min-h-[320px] flex-col items-center justify-center gap-3 px-6 py-12 text-center">
+          <span class="flex h-11 w-11 items-center justify-center rounded-[8px] bg-primary-soft text-primary">
+            <Cable :size="21" />
+          </span>
+          <div>
+            <h2 class="m-0 text-[16px]">手动添加</h2>
+            <p class="mb-0 mt-1.5 max-w-[520px] text-[12px] leading-[1.6] text-subtle">可填写远程 MCP 地址，或粘贴包含远程 mcpServers 的 JSON。本地 stdio 命令暂不支持。</p>
+          </div>
+        </section>
   </main>
 
   <Dialog v-model:open="addOpen">
@@ -546,6 +582,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
 import {
+  Cable,
   CircleAlert,
   Copy,
   ExternalLink,
@@ -560,6 +597,7 @@ import {
   Server,
   Settings2,
   ShieldCheck,
+  Store,
   X,
 } from 'lucide-vue-next'
 import {
@@ -657,6 +695,12 @@ const router = useRouter()
 const mcpEndpoint = buildMcpEndpoint(resolveRuntimeApiOrigin())
 const mcpHost = endpointHost(mcpEndpoint)
 const serverList = ref<McpServerItem[]>([])
+const view = ref<'market' | 'connections' | 'manual'>('market')
+const viewTabs = [
+  { value: 'market' as const, label: 'MCP 市场', icon: Store },
+  { value: 'connections' as const, label: '我的连接', icon: Server },
+  { value: 'manual' as const, label: '手动添加', icon: Cable },
+]
 const allServerTools = ref<Record<string, McpToolItem[]>>({})
 const selectedServerId = ref('')
 const serverSearch = ref('')

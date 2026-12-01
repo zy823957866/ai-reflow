@@ -86,6 +86,7 @@ import {
   LayoutGrid,
   Menu as MenuIcon,
   PackageOpen,
+  Plug,
   Settings2,
   Sparkles,
   UsersRound,
@@ -99,12 +100,13 @@ const auth = useAuthStore()
 
 const primaryNav = computed(() => [
   { to: '/', label: '工作流', icon: LayoutGrid },
-  { to: '/agents', label: 'Agent', icon: Bot },
   { to: '/runs', label: '运行记录', icon: Activity },
   { to: '/knowledge', label: '知识库', icon: BookOpen },
   { to: '/templates', label: '模板市场', icon: Boxes },
-  { to: '/skills', label: '技能市场', icon: Sparkles },
   { to: '/plugins', label: '插件市场', icon: PackageOpen },
+  { to: '/mcp', label: 'MCP 连接', icon: Plug },
+  { to: '/agents', label: '智能体', icon: Bot },
+  { to: '/skills', label: '技能市场', icon: Sparkles },
 ])
 
 const adminNav = computed(() => [

@@ -356,10 +356,11 @@ test('agent settings exposes plugin methods without a raw MCP JSON editor', () =
   assert.match(picker, /SelectedResourceList/)
 })
 
-test('MCP is no longer part of primary navigation', () => {
+test('MCP connection is part of primary navigation', () => {
   const menu = readSource('apps/web/src/components/Menu.vue')
 
-  assert.doesNotMatch(menu, /to: '\/mcp'/)
+  assert.match(menu, /to: '\/mcp'/)
+  assert.match(menu, /label: 'MCP 连接'/)
   assert.doesNotMatch(menu, /MCP 调用/)
 })
 

@@ -8,14 +8,14 @@ function readSource(relativePath: string) {
   return readFileSync(url, 'utf8')
 }
 
-test('skills navigation sits directly above the plugin market', () => {
+test('skills navigation follows the agent workbench', () => {
   const menu = readSource('apps/web/src/components/Menu.vue')
   const skillsIndex = menu.indexOf("to: '/skills'")
-  const pluginsIndex = menu.indexOf("to: '/plugins'")
+  const agentsIndex = menu.indexOf("to: '/agents'")
 
   assert.ok(skillsIndex >= 0, '侧边栏缺少技能市场入口')
-  assert.ok(pluginsIndex >= 0, '侧边栏缺少插件市场入口')
-  assert.ok(skillsIndex < pluginsIndex, '技能市场应位于插件市场上方')
+  assert.ok(agentsIndex >= 0, '侧边栏缺少智能体入口')
+  assert.ok(skillsIndex > agentsIndex, '技能市场应位于智能体下方')
   assert.match(menu, /label: '技能市场'/)
   assert.match(menu, /Sparkles/)
 })
