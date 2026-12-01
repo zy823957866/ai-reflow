@@ -67,7 +67,8 @@
           <Download :size="12" />
           {{ compactNumber(entry.installCount) }}
         </span>
-        <button
+        <Button
+          variant="unstyled"
           type="button"
           class="flex h-6 w-6 items-center justify-center rounded-[4px] text-subtle transition-colors hover:bg-danger-soft hover:text-danger"
           title="删除技能"
@@ -76,7 +77,7 @@
           @keydown.stop
         >
           <Trash2 :size="13" />
-        </button>
+        </Button>
       </div>
     </div>
   </article>
@@ -94,6 +95,7 @@ import {
   Wrench,
 } from 'lucide-vue-next'
 import type { SkillEntry } from '../types'
+import { Button } from '@ai-reflow/ui'
 import {
   compactNumber,
   skillAuditLabel,

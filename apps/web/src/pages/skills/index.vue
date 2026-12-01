@@ -33,7 +33,8 @@
     <template v-else>
     <section class="border-b border-line px-6 pt-4 max-md:px-4">
       <div class="flex items-center gap-1" role="tablist" aria-label="技能视图">
-        <button
+        <Button
+          variant="unstyled"
           v-for="tab in tabs"
           :key="tab.value"
           type="button"
@@ -52,7 +53,7 @@
             v-if="view === tab.value"
             class="absolute inset-x-2 bottom-0 h-[2px] rounded-full bg-primary"
           />
-        </button>
+        </Button>
       </div>
     </section>
 
@@ -338,7 +339,8 @@
         <h2 class="m-0 text-[16px] font-700">挂载 {{ mountDialog.name }}</h2>
         <p class="mb-0 mt-1 text-[12px] text-subtle">选择一个 Agent，最多挂载 5 个技能。</p>
         <div class="mt-4 flex max-h-[320px] flex-col gap-1.5 overflow-y-auto">
-          <button
+          <Button
+            variant="unstyled"
             v-for="agent in agents"
             :key="agent.id"
             type="button"
@@ -348,7 +350,7 @@
             <Bot :size="14" class="text-primary" />
             <span class="min-w-0 flex-1 truncate">{{ agent.name }}</span>
             <Link2 :size="13" class="text-subtle" />
-          </button>
+          </Button>
           <p v-if="!agents.length" class="mb-0 text-[12px] text-subtle">暂无可用 Agent。</p>
         </div>
         <div class="mt-4 flex justify-end">

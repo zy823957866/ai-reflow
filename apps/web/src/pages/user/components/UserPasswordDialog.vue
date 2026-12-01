@@ -24,7 +24,8 @@
               class="pr-10"
               :disabled="submitting"
             />
-            <button
+            <Button
+              variant="unstyled"
               type="button"
               class="absolute right-2 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-[5px] text-subtle transition-colors hover:bg-[var(--surface-3)] hover:text-ink"
               :aria-label="passwordVisible ? '隐藏密码' : '显示密码'"
@@ -32,7 +33,7 @@
             >
               <EyeOff v-if="passwordVisible" :size="15" />
               <Eye v-else :size="15" />
-            </button>
+            </Button>
           </div>
         </div>
         <div class="flex flex-col gap-1.5">
@@ -50,7 +51,8 @@
               class="pr-10"
               :disabled="submitting"
             />
-            <button
+            <Button
+              variant="unstyled"
               type="button"
               class="absolute right-2 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-[5px] text-subtle transition-colors hover:bg-[var(--surface-3)] hover:text-ink"
               :aria-label="confirmationVisible ? '隐藏确认密码' : '显示确认密码'"
@@ -58,7 +60,7 @@
             >
               <EyeOff v-if="confirmationVisible" :size="15" />
               <Eye v-else :size="15" />
-            </button>
+            </Button>
           </div>
         </div>
         <p v-if="displayError" role="alert" class="text-[12px] text-danger">{{ displayError }}</p>

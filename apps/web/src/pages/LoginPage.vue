@@ -71,7 +71,8 @@
                   class="h-11 pl-10 pr-10"
                   :disabled="submitting"
                 />
-                <button
+                <Button
+                  variant="unstyled"
                   type="button"
                   class="absolute right-2 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-[6px] text-subtle transition-colors hover:bg-[var(--surface-3)] hover:text-ink"
                   :aria-label="passwordVisible ? '隐藏密码' : '显示密码'"
@@ -79,7 +80,7 @@
                 >
                   <EyeOff v-if="passwordVisible" :size="16" />
                   <Eye v-else :size="16" />
-                </button>
+                </Button>
               </div>
             </div>
 

@@ -34,7 +34,8 @@
             {{ parameter.label }}
             <span v-if="parameter.required" class="text-danger">*</span>
           </span>
-          <button
+          <Button
+            variant="unstyled"
             v-if="row.parameters.length"
             type="button"
             class="border-0 bg-transparent px-1 text-[11px] text-primary"
@@ -44,7 +45,7 @@
             "
           >
             参数
-          </button>
+          </Button>
         </div>
         <div
           v-if="showParameters === row.method.methodId"

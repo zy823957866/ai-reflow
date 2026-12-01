@@ -141,7 +141,8 @@
             <div class="mt-3 grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-3 max-md:grid-cols-1">
               <ul class="m-0 max-h-[240px] list-none overflow-auto p-0">
                 <li v-for="file in entry.files" :key="file.path">
-                  <button
+                  <Button
+                    variant="unstyled"
                     type="button"
                     class="flex h-7 w-full items-center gap-1.5 rounded-[4px] px-2 text-left font-mono text-[11px] transition-colors"
                     :class="selectedFile?.path === file.path ? 'bg-primary-soft text-primary' : 'text-muted hover:bg-[var(--surface-2)]'"
@@ -152,7 +153,7 @@
                     <span class="ml-auto shrink-0 text-[10px] text-subtle">
                       {{ formatBytes(file.size) }}
                     </span>
-                  </button>
+                  </Button>
                 </li>
               </ul>
               <pre class="max-h-[240px] overflow-auto whitespace-pre-wrap rounded-[6px] border border-line bg-[var(--surface-2)] p-3 font-mono text-[11px] leading-[1.55] text-ink">{{ selectedFile?.text || (selectedFile?.binary ? '二进制文件不可预览' : '选择文件查看内容') }}</pre>
@@ -181,7 +182,8 @@
               同仓库技能
             </h3>
             <div class="mt-2 flex flex-col gap-1.5">
-              <button
+              <Button
+                variant="unstyled"
                 v-for="related in entry.related"
                 :key="related.id"
                 type="button"
@@ -190,7 +192,7 @@
               >
                 <span class="block text-[12px] font-600 text-ink">{{ related.name }}</span>
                 <span class="mt-0.5 block truncate text-[11px] text-subtle">{{ related.summary }}</span>
-              </button>
+              </Button>
             </div>
           </section>
         </div>
@@ -223,11 +225,7 @@
               class="mt-2 rounded-[5px] border border-warning/30 bg-warning-soft p-2.5"
             >
               <label class="flex items-start gap-2 text-[11px] leading-[1.5] text-muted">
-                <input
-                  v-model="highRiskConfirmed"
-                  type="checkbox"
-                  class="mt-0.5 accent-[var(--warning)]"
-                />
+                <Checkbox v-model="highRiskConfirmed" class="mt-0.5 shrink-0" />
                 <span>我已知晓高风险审计项，并愿意继续安装。</span>
               </label>
               <Input

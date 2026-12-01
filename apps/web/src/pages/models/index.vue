@@ -10,7 +10,8 @@
 
     <div class="grid min-h-0 flex-1 grid-cols-[196px_minmax(0,1fr)] items-stretch gap-4 max-[900px]:flex max-[900px]:flex-col max-[900px]:overflow-y-auto">
       <nav class="surface h-full min-h-0 w-full overflow-y-auto p-1.5 max-[900px]:h-auto max-[900px]:shrink-0 max-[900px]:overflow-visible max-[900px]:flex max-[900px]:items-center" aria-label="系统设置分区">
-        <button
+        <Button
+          variant="unstyled"
           type="button"
           class="flex h-9 w-full items-center gap-2 rounded-[6px] bg-primary-soft px-2.5 text-left text-[12px] font-600 text-primary max-[900px]:w-auto"
           aria-current="page"
@@ -20,7 +21,7 @@
           <span class="ml-auto rounded-[4px] bg-surface px-1.5 py-0.5 text-[11px] font-500 tabular-nums text-primary max-[900px]:ml-1">
             {{ modelList.length }}
           </span>
-        </button>
+        </Button>
       </nav>
 
       <div class="flex h-full min-h-0 min-w-0 flex-col gap-3 overflow-y-auto max-[900px]:h-auto max-[900px]:overflow-visible">

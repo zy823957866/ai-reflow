@@ -105,7 +105,8 @@
                     没有匹配的模型
                   </li>
                   <li v-for="(option, index) in filteredModelOptions" :key="option">
-                    <button
+                    <Button
+                      variant="unstyled"
                       type="button"
                       role="option"
                       :aria-selected="option === form.model"
@@ -115,7 +116,7 @@
                     >
                       <span class="truncate">{{ option }}</span>
                       <Check v-if="option === form.model" :size="12" class="ml-auto shrink-0 text-primary" />
-                    </button>
+                    </Button>
                   </li>
                 </ul>
               </div>

@@ -80,12 +80,11 @@
                 ? 'border-primary/35 bg-primary-soft/25'
                 : 'border-line bg-surface hover:border-primary/25'"
             >
-              <input
-                :checked="selectedIds.has(skill.skillId)"
-                type="checkbox"
-                class="mt-0.5 accent-[var(--primary)]"
+              <Checkbox
+                :model-value="selectedIds.has(skill.skillId)"
+                class="mt-0.5 shrink-0"
                 :disabled="Boolean(plan)"
-                @change="toggleSkill(skill.skillId)"
+                @update:model-value="toggleSkill(skill.skillId)"
               />
               <span class="min-w-0 flex-1">
                 <span class="flex flex-wrap items-center gap-1.5">
@@ -122,11 +121,7 @@
             class="mt-3 rounded-[7px] border border-warning/30 bg-warning-soft p-3"
           >
             <label class="flex items-start gap-2 text-[11px] leading-[1.55] text-muted">
-              <input
-                v-model="highRiskConfirmed"
-                type="checkbox"
-                class="mt-0.5 accent-[var(--warning)]"
-              />
+              <Checkbox v-model="highRiskConfirmed" class="mt-0.5 shrink-0" />
               <span>我已知晓高风险审计项，并愿意继续安装。</span>
             </label>
             <Input
@@ -218,6 +213,7 @@ import {
   AlertDialogFooter,
   AlertDialogTitle,
   Button,
+  Checkbox,
   Dialog,
   DialogContent,
   DialogDescription,

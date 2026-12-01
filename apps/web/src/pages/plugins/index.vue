@@ -24,7 +24,8 @@
         class="-mx-1 flex min-w-0 items-center gap-1 overflow-x-auto px-1 pb-1"
         aria-label="插件分类"
       >
-        <button
+        <Button
+          variant="unstyled"
           type="button"
           class="h-8 shrink-0 rounded-[6px] border-0 px-3 text-[13px] transition-colors"
           :class="filters.category === 'all'
@@ -33,8 +34,9 @@
           @click="setCategory('all')"
         >
           全部
-        </button>
-        <button
+        </Button>
+        <Button
+          variant="unstyled"
           v-for="categoryOption in categories"
           :key="categoryOption.value"
           type="button"
@@ -45,7 +47,7 @@
           @click="setCategory(categoryOption.value)"
         >
           {{ categoryOption.label }}
-        </button>
+        </Button>
       </nav>
 
       <div class="mt-2 flex flex-wrap items-center justify-between gap-3">
