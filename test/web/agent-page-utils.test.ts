@@ -3,6 +3,7 @@ import test from 'node:test'
 import {
   buildOutputSchema,
   parseOutputSchema,
+  serializeOutputSchema,
   type OutputFieldDraft,
 } from '../../apps/web/src/pages/agents-page/utils'
 
@@ -29,6 +30,20 @@ test('empty output schemas open in the visual field view', () => {
     fields: [],
     supported: true,
   })
+})
+
+test('blank output schemas stay blank in the JSON editor', () => {
+  assert.equal(serializeOutputSchema([], undefined), '')
+  assert.equal(
+    serializeOutputSchema([], {
+      type: 'object',
+      properties: {},
+    }),
+    JSON.stringify({
+      type: 'object',
+      properties: {},
+    }, null, 2),
+  )
 })
 
 test('primitive fields preserve required flags and descriptions', () => {

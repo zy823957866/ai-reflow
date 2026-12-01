@@ -137,6 +137,26 @@ export function buildOutputSchema(
 }
 
 /**
+ * 序列化输出 Schema，供 JSON 编辑器展示。
+ *
+ * @param fields 当前字段草稿。
+ * @param modelValue 已保存的 Schema。
+ * @returns 格式化后的 JSON；纯文本空输出返回空字符串。
+ */
+export function serializeOutputSchema(
+  fields: OutputFieldDraft[],
+  modelValue?: Record<string, unknown>,
+) {
+  if (fields.length) {
+    return JSON.stringify(buildOutputSchema(fields), null, 2)
+  }
+  if (modelValue && Object.keys(modelValue).length) {
+    return JSON.stringify(modelValue, null, 2)
+  }
+  return ''
+}
+
+/**
  * 创建空白输出字段，供编辑器新增行使用。
  *
  * @param type 初始类型。

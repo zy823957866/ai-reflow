@@ -737,6 +737,14 @@ async function auditAgentWorkbench(browser, failures, outputDir) {
   if (!(await panel.getByText('输出结构', { exact: true }).count())) {
     failures.push('Agent 输出分区缺少结构化 Schema 编辑器')
   }
+  await panel.getByRole('button', { name: 'JSON', exact: true }).click()
+  await page.waitForTimeout(150)
+  const emptySchemaText = await panel.locator('textarea').inputValue()
+  if (emptySchemaText.trim()) {
+    failures.push('Agent 输出 Schema 为空时 JSON 视图未保持空白')
+  }
+  await panel.getByRole('button', { name: '输出字段', exact: true }).click()
+  await page.waitForTimeout(150)
   await page.screenshot({
     path: path.join(outputDir, 'agent-workbench-output-1440x900.png'),
     fullPage: true,

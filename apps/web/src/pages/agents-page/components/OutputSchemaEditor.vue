@@ -276,6 +276,7 @@ import {
   buildOutputSchema,
   createOutputField,
   parseOutputSchema,
+  serializeOutputSchema,
   type OutputFieldDraft,
   type OutputFieldType,
 } from '../utils'
@@ -457,10 +458,9 @@ function switchView(next: SchemaView) {
     expanded.value = new Set(collectExpandableIds(fields.value))
     advancedMessage.value = ''
   } else if (!validationMessage.value) {
-    jsonText.value = JSON.stringify(
-      buildOutputSchema(fields.value),
-      null,
-      2,
+    jsonText.value = serializeOutputSchema(
+      fields.value,
+      props.modelValue,
     )
   }
   view.value = next
