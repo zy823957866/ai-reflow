@@ -20,6 +20,7 @@ import type {
   McpServerDto,
 } from '../types'
 import {
+  connectionMatchesMarketEntry,
   marketAuthLabel,
   marketSourceLabel,
   marketTransportLabel,
@@ -207,9 +208,12 @@ export function useMcpMarket() {
   /**
    * 查找市场条目对应的现有连接。
    */
-  function connectionForEntry(entryId: string) {
+  function connectionForEntry(
+    entry: Pick<McpMarketEntryDto, 'id' | 'internalId'>,
+  ) {
     return connections.value.find(
-      (connection) => connection.marketEntryId === entryId,
+      (connection) =>
+        connectionMatchesMarketEntry(entry, connection.marketEntryId),
     )
   }
 

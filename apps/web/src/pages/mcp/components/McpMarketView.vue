@@ -148,7 +148,7 @@
         v-for="entry in entries"
         :key="entry.id"
         :entry="entry"
-        :connection="connectionForEntry(entry.id)"
+        :connection="connectionForEntry(entry)"
         @detail="openDetail"
       />
     </div>
@@ -178,7 +178,7 @@
     :open="Boolean(detailEntry) || detailLoading"
     :entry="detailEntry"
     :loading="detailLoading"
-    :connection="detailEntry ? connectionForEntry(detailEntry.id) : undefined"
+    :connection="detailEntry ? connectionForEntry(detailEntry) : undefined"
     @update:open="!$event && closeDetail()"
     @provisioned="handleProvisioned"
     @view-connections="openConnections"
@@ -231,7 +231,7 @@ function handleProvisioned(connection: McpServerDto) {
 
 function openConnections() {
   const connection = detailEntry.value
-    ? connectionForEntry(detailEntry.value.id)
+    ? connectionForEntry(detailEntry.value)
     : undefined
   closeDetail()
   emit('view-connections', connection)

@@ -3,6 +3,7 @@ import { AppError } from '@ai-reflow/core'
 import type { DatabaseClient } from '../client'
 import { CURATED_MCP_MARKET } from '../../mcp-market/curated'
 import {
+  assertMcpEndpointProtocolAllowed,
   sanitizeEndpoint,
   type CuratedMcpTemplate,
   type McpMarketAuthType,
@@ -224,6 +225,7 @@ export class McpMarketRepository {
         status: 422,
       })
     }
+    assertMcpEndpointProtocolAllowed(endpoint)
     const endpointInfo = sanitizeEndpoint(endpoint)
     const transport = input.transport ?? template?.transport ?? 'streamable-http'
     if (transport !== 'streamable-http' && transport !== 'sse') {

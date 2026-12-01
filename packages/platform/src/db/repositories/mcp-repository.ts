@@ -6,7 +6,11 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
 import { AppError } from '@ai-reflow/core'
 import type { DatabaseClient } from '../client'
-import { sanitizeEndpoint } from '../../mcp-market/normalize'
+import {
+  allowPrivateMcpEndpoints,
+  assertMcpEndpointProtocolAllowed,
+  sanitizeEndpoint,
+} from '../../mcp-market/normalize'
 import {
   readMcpSecret,
   resolveSecretReference,
@@ -447,6 +451,7 @@ export class McpRepository {
           provisioning_status = 'failed',
           provisioning_error = ${jsonb(this.sql, summary)},
           health_status = 'offline',
+          enabled = false,
           last_checked_at = now(),
           updated_at = now()
         where user_id = ${this.userId} and id = ${server.id}
@@ -1325,13 +1330,8 @@ async function validateRemoteEndpoint(endpoint: string | null, allowedHosts: str
       status: 422,
     })
   }
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-    throw new AppError({
-      code: 'MCP_ENDPOINT_PROTOCOL_UNSUPPORTED',
-      message: 'MCP endpoint 只支持 http/https。',
-      status: 422,
-    })
-  }
+  const allowPrivate = allowPrivateMcpEndpoints()
+  assertMcpEndpointProtocolAllowed(endpoint, allowPrivate)
   if (allowedHosts.length && !allowedHosts.includes(url.hostname)) {
     throw new AppError({
       code: 'MCP_HOST_NOT_ALLOWED',
@@ -1339,7 +1339,6 @@ async function validateRemoteEndpoint(endpoint: string | null, allowedHosts: str
       status: 403,
     })
   }
-  const allowPrivate = allowPrivateMcpHost()
   if (!allowPrivate && isPrivateHostname(url.hostname)) {
     throw new AppError({
       code: 'MCP_PRIVATE_HOST_BLOCKED',
@@ -1361,16 +1360,6 @@ async function validateRemoteEndpoint(endpoint: string | null, allowedHosts: str
     if (error instanceof AppError) throw error
   }
   return url
-}
-
-/**
- * 判断是否通过 AI_REFLOW_ALLOW_PRIVATE 放开了私网 MCP 访问。
- *
- * @returns 是否允许本地联调。
- */
-function allowPrivateMcpHost() {
-  const raw = String(process.env.AI_REFLOW_ALLOW_PRIVATE ?? '').trim().toLowerCase()
-  return raw === '1' || raw === 'true' || raw === 'yes' || raw === 'on'
 }
 
 /**

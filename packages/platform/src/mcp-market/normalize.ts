@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { AppError } from '@ai-reflow/core'
 
 export type McpTransportKind = 'streamable-http' | 'sse'
 export type McpMarketAuthType = 'none' | 'bearer' | 'custom-header'
@@ -239,6 +240,64 @@ export function sanitizeEndpoint(endpoint: string): SanitizedEndpoint {
     endpointLabel: url.host,
     host,
   }
+}
+
+/**
+ * 判断是否通过 AI_REFLOW_ALLOW_PRIVATE 放开了私网 MCP 访问。
+ *
+ * @param env 可注入的环境变量，便于测试。
+ * @returns 是否允许 HTTP 与私网地址。
+ */
+export function allowPrivateMcpEndpoints(
+  env: NodeJS.ProcessEnv = process.env,
+) {
+  const raw = String(env.AI_REFLOW_ALLOW_PRIVATE ?? '').trim().toLowerCase()
+  return raw === '1' || raw === 'true' || raw === 'yes' || raw === 'on'
+}
+
+/**
+ * 默认只允许 HTTPS；只有显式开启私网联调时才接受 HTTP。
+ *
+ * @param protocol URL 协议。
+ * @param allowPrivate 是否允许本地私网联调。
+ * @returns 协议是否可用。
+ */
+export function isMcpEndpointProtocolAllowed(
+  protocol: string,
+  allowPrivate: boolean,
+) {
+  return protocol === 'https:' || (allowPrivate && protocol === 'http:')
+}
+
+/**
+ * 在创建连接计划和实际探活前统一校验 endpoint 协议。
+ *
+ * @param endpoint 远程 MCP URL。
+ * @param allowPrivate 是否允许本地私网联调，默认读取环境变量。
+ * @returns 解析后的 URL。
+ */
+export function assertMcpEndpointProtocolAllowed(
+  endpoint: string,
+  allowPrivate = allowPrivateMcpEndpoints(),
+) {
+  let url: URL
+  try {
+    url = new URL(endpoint)
+  } catch {
+    throw new AppError({
+      code: 'MCP_ENDPOINT_INVALID',
+      message: 'MCP endpoint 不是合法 URL。',
+      status: 422,
+    })
+  }
+  if (!isMcpEndpointProtocolAllowed(url.protocol, allowPrivate)) {
+    throw new AppError({
+      code: 'MCP_ENDPOINT_PROTOCOL_UNSUPPORTED',
+      message: 'MCP endpoint 默认只允许 HTTPS；本地联调需显式开启私网访问。',
+      status: 422,
+    })
+  }
+  return url
 }
 
 function normalizeRemotes(remotes: RegistryRemote[]): NormalizedRegistryRemote[] {

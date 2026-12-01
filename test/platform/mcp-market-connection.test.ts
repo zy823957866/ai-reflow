@@ -7,6 +7,9 @@ import {
   mcpManualConnectionSchema,
 } from '@ai-reflow/core'
 import {
+  allowPrivateMcpEndpoints,
+  assertMcpEndpointProtocolAllowed,
+  isMcpEndpointProtocolAllowed,
   toMcpConnectionDto,
   type McpConnectionRow,
 } from '@ai-reflow/platform'
@@ -94,6 +97,55 @@ test('Dify endpoint DTO exposes only the sanitized host', () => {
   assert.equal(dto.provisioningStatus, 'draft')
   assert.equal(dto.installSource, 'curated')
   assert.doesNotMatch(JSON.stringify(dto), /token|secret/)
+})
+
+test('failed provisioning disables the connection', () => {
+  const repository = readFileSync(
+    new URL(
+      '../../packages/platform/src/db/repositories/mcp-repository.ts',
+      import.meta.url,
+    ),
+    'utf8',
+  )
+  const failureIndex = repository.indexOf("provisioning_status = 'failed'")
+
+  assert.ok(failureIndex >= 0, '缺少失败状态更新')
+  assert.match(
+    repository.slice(failureIndex, failureIndex + 400),
+    /enabled = false/,
+  )
+})
+
+test('MCP endpoints require HTTPS unless private dev access is enabled', () => {
+  assert.equal(isMcpEndpointProtocolAllowed('https:', false), true)
+  assert.equal(isMcpEndpointProtocolAllowed('http:', false), false)
+  assert.equal(isMcpEndpointProtocolAllowed('http:', true), true)
+  assert.equal(isMcpEndpointProtocolAllowed('ftp:', true), false)
+  assert.equal(allowPrivateMcpEndpoints({ AI_REFLOW_ALLOW_PRIVATE: 'yes' }), true)
+  assert.equal(allowPrivateMcpEndpoints({ AI_REFLOW_ALLOW_PRIVATE: '' }), false)
+
+  assert.equal(
+    assertMcpEndpointProtocolAllowed('https://example.com/mcp', false).hostname,
+    'example.com',
+  )
+  assert.throws(
+    () => assertMcpEndpointProtocolAllowed('http://example.com/mcp', false),
+    (error: unknown) =>
+      error instanceof Error
+      && 'code' in error
+      && error.code === 'MCP_ENDPOINT_PROTOCOL_UNSUPPORTED',
+  )
+  assert.equal(
+    assertMcpEndpointProtocolAllowed('http://127.0.0.1:3000/mcp', true).port,
+    '3000',
+  )
+  assert.throws(
+    () => assertMcpEndpointProtocolAllowed('ftp://example.com/mcp', true),
+    (error: unknown) =>
+      error instanceof Error
+      && 'code' in error
+      && error.code === 'MCP_ENDPOINT_PROTOCOL_UNSUPPORTED',
+  )
 })
 
 test('MCP endpoint secrets are encrypted before persistence', async () => {

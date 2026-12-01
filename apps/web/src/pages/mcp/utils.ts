@@ -185,6 +185,19 @@ export function toggleToolAllowlist(
     .map((tool) => tool.name)
 }
 
+/**
+ * 连接 DTO 可能保存市场条目的内部 ID；兼容早期只保存公开 ID 的数据。
+ */
+export function connectionMatchesMarketEntry(
+  entry: Pick<McpMarketEntryDto, 'id' | 'internalId'>,
+  marketEntryId?: string,
+) {
+  return Boolean(
+    marketEntryId
+    && (marketEntryId === entry.id || marketEntryId === entry.internalId),
+  )
+}
+
 export function endpointHost(endpoint: string) {
   try {
     return new URL(endpoint).host

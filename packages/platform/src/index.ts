@@ -154,6 +154,9 @@ export {
   CURATED_MCP_MARKET,
 } from './mcp-market/curated'
 export {
+  allowPrivateMcpEndpoints,
+  assertMcpEndpointProtocolAllowed,
+  isMcpEndpointProtocolAllowed,
   normalizeRegistryServer,
   sanitizeEndpoint,
   type CuratedMcpEntry,

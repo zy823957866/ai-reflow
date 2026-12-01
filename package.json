@@ -15,6 +15,7 @@
     "typecheck:worker": "pnpm --filter @ai-reflow/worker typecheck",
     "preview": "pnpm --filter @ai-reflow/web preview",
     "smoke": "node test/smoke/smoke.mjs",
+    "smoke:mcp-marketplace": "node test/smoke/mcp-marketplace-ui-check.mjs",
     "test": "pnpm --filter @ai-reflow/test test",
     "test:workspace": "node --test test/workspace/workspace-check.test.mjs",
     "db:migrate": "tsx --env-file=.env packages/platform/src/db/migrate.ts",
