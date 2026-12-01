@@ -49,7 +49,16 @@ const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
 const signingOut = ref(false)
-const fullWidthRoutes = new Set(['knowledge', 'users', 'models', 'skills', 'plugins', 'plugins-dify'])
+const fullWidthRoutes = new Set([
+  'agents',
+  'agent-workbench',
+  'knowledge',
+  'users',
+  'models',
+  'skills',
+  'plugins',
+  'plugins-dify',
+])
 
 const pageTitle = computed(() => String(route.meta.title ?? route.name ?? 'AI 工作流'))
 
