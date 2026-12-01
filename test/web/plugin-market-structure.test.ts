@@ -105,9 +105,29 @@ test('market cards stay compact and expose lifecycle actions', () => {
   assert.doesNotMatch(card, /expanded|ChevronDown|PluginMethodList|favorite/)
   assert.match(card, /install\.enabled \? '禁用' : '启用'/)
   assert.match(card, />\s*删除\s*</)
+  assert.doesNotMatch(card, /:disabled="!install\.enabled"/)
+  assert.doesNotMatch(card, /Trash2|ArrowUpRight|PowerOff|<Power\b/)
+  assert.doesNotMatch(card, /variant="outline"/)
+  assert.match(card, />\s*详情\s*</)
   assert.match(card, /@click="\$emit\('toggle'/)
-  assert.match(card, /@click="\$emit\('uninstall'/)
+  assert.match(card, /@click="\$emit\('uninstall', entry, install\)"/)
   assert.doesNotMatch(market, /entries\.slice\(0, 1\)/)
+})
+
+test('every market card removes its catalog entry through the delete dialog', () => {
+  const card = readSource(
+    'apps/web/src/pages/plugins/components/PluginMarketCard.vue',
+  )
+  const dialog = readSource(
+    'apps/web/src/pages/plugins/components/PluginUninstallDialog.vue',
+  )
+  const api = readSource('apps/web/src/services/reflowApi.ts')
+
+  assert.match(card, /@click="\$emit\('uninstall', entry, install\)"/)
+  assert.match(dialog, /deleteRegistryEntry/)
+  assert.doesNotMatch(dialog, /uninstallPlugin/)
+  assert.match(api, /export function deleteRegistryEntry/)
+  assert.match(api, /method: 'DELETE'|apiDelete<\{ deleted: true \}>/)
 })
 
 test('plugin market uses top category tabs and right-aligned filters', () => {
@@ -340,4 +360,13 @@ test('MCP is no longer part of primary navigation', () => {
 
   assert.doesNotMatch(menu, /to: '\/mcp'/)
   assert.doesNotMatch(menu, /MCP 调用/)
+})
+
+test('plugin activation reports the pending credential step instead of claiming enabled', () => {
+  const composable = readSource(
+    'apps/web/src/pages/plugins/composables/usePluginMarket.ts',
+  )
+
+  assert.match(composable, /插件已接入，配置凭据后启用/)
+  assert.match(composable, /pluginNeedsCredentials\(install\)/)
 })

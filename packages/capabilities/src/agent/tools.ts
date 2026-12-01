@@ -40,7 +40,7 @@ export interface AgentPluginPort {
   }): Promise<{
     result: unknown
     source: string
-    protocol: 'http' | 'mcp'
+    protocol: 'http' | 'mcp' | 'transform' | 'daemon'
   }>
 }
 

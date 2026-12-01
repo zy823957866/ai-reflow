@@ -28,6 +28,7 @@ import {
   notFound,
   publicId,
   slugify,
+  type Transaction,
 } from './helpers'
 
 const BUILTIN_P0 = new Set([
@@ -36,6 +37,7 @@ const BUILTIN_P0 = new Set([
   'llm',
   'tool',
   'knowledge',
+  'skill',
   'condition',
   'template',
   'variable',
@@ -58,6 +60,7 @@ export interface ReadinessResult {
     knowledgeBases: number
     mcpServers: number
     nodes: number
+    skills: number
   }
 }
 
@@ -366,6 +369,10 @@ export class WorkflowRepository {
           issues: validation.errors,
         })
       }
+      const frozenDefinition = await this.freezeSkillNodes(
+        transaction,
+        workflow.draft_definition,
+      )
       const [latest] = await transaction<{ version: number | null }[]>`
         select max(version)::int as version
         from workflow_versions
@@ -374,7 +381,7 @@ export class WorkflowRepository {
       `
       const version = (latest?.version ?? 0) + 1
       const versionPublicId = `ver_${workflow.slug.replaceAll('-', '_')}_${version}`
-      const manifest = workflow.draft_definition.nodes.map((node) => ({
+      const manifest = frozenDefinition.nodes.map((node) => ({
         type: node.type,
         version: node.manifestVersion ?? '1.0.0',
       }))
@@ -385,10 +392,10 @@ export class WorkflowRepository {
         )
         values (
           ${versionPublicId}, ${this.userId}, ${workflow.id}, ${version},
-          ${jsonb(transaction, workflow.draft_definition)},
-          ${hashWorkflowDefinition(workflow.draft_definition)},
+          ${jsonb(transaction, frozenDefinition)},
+          ${hashWorkflowDefinition(frozenDefinition)},
           ${jsonb(transaction, manifest)},
-          ${workflow.draft_definition.nodes.length}, ${changelog.trim() || '发布新版本'}
+          ${frozenDefinition.nodes.length}, ${changelog.trim() || '发布新版本'}
         )
         returning *
       `
@@ -461,6 +468,7 @@ export class WorkflowRepository {
     const modelIds = new Set<string>()
     const knowledgeIds = new Set<string>()
     const mcpIds = new Set<string>()
+    let skillCount = 0
     for (const node of version.definition.nodes) {
       if (!BUILTIN_P0.has(node.type)) {
         blockers.push({
@@ -489,6 +497,47 @@ export class WorkflowRepository {
       }
       if (node.type === 'tool' && config.kind === 'mcp' && typeof config.serverId === 'string') {
         mcpIds.add(config.serverId)
+      }
+      if (node.type === 'skill') {
+        skillCount += 1
+        const skillId =
+          typeof config.skillId === 'string' ? config.skillId : ''
+        const contentHash =
+          typeof config.contentHash === 'string' ? config.contentHash : ''
+        if (!skillId || !contentHash) {
+          blockers.push({
+            code: 'SKILL_VERSION_NOT_FROZEN',
+            message: `${node.title} 尚未冻结技能版本，请重新发布。`,
+            nodeId: node.id,
+            field: 'contentHash',
+          })
+          continue
+        }
+        const [skillVersion] = await this.sql<Array<{
+          scripts: unknown
+        }>>`
+          select scripts from skill_versions
+          where skill_id = ${skillId}
+            and content_hash = ${contentHash}
+          limit 1
+        `
+        if (!skillVersion) {
+          blockers.push({
+            code: 'SKILL_VERSION_NOT_READY',
+            message: `${node.title} 固定技能版本不存在。`,
+            nodeId: node.id,
+            field: 'contentHash',
+          })
+          continue
+        }
+        if (Array.isArray(skillVersion.scripts) && skillVersion.scripts.length) {
+          blockers.push({
+            code: 'SKILL_SCRIPT_RUNNER_UNAVAILABLE',
+            message: `${node.title} 包含脚本，需要 P1 隔离 Runner。`,
+            nodeId: node.id,
+            field: 'installId',
+          })
+        }
       }
     }
     const models = await this.sql<Array<{ public_id: string; enabled: boolean; has_credential: boolean }>>`
@@ -544,6 +593,7 @@ export class WorkflowRepository {
         knowledgeBases: knowledgeIds.size,
         mcpServers: mcpIds.size,
         nodes: version.nodeCount,
+        skills: skillCount,
       },
     }
   }
@@ -717,6 +767,79 @@ export class WorkflowRepository {
       where user_id = ${this.userId} and id = ${internalId}
     `
     return row?.public_id
+  }
+
+  /**
+   * 发布时把技能节点绑定到不可变版本与内容哈希。
+   *
+   * @param transaction 发布事务。
+   * @param definition 当前草稿。
+   * @returns 已冻结技能版本的定义副本。
+   */
+  private async freezeSkillNodes(
+    transaction: Transaction,
+    definition: WorkflowDefinition,
+  ): Promise<WorkflowDefinition> {
+    const nodes = structuredClone(definition.nodes)
+    for (const node of nodes) {
+      if (node.type !== 'skill') continue
+      const config = asRecord(node.config)
+      const installId =
+        typeof config.installId === 'string' ? config.installId : ''
+      const fixedSkillId =
+        typeof config.skillId === 'string' ? config.skillId : ''
+      const fixedHash =
+        typeof config.contentHash === 'string' ? config.contentHash : ''
+      const [version] = fixedSkillId && fixedHash
+        ? await transaction<Array<{
+            id: string
+            skill_id: string
+            content_hash: string
+          }>>`
+            select id, skill_id, content_hash
+            from skill_versions
+            where skill_id = ${fixedSkillId}
+              and content_hash = ${fixedHash}
+            limit 1
+          `
+        : installId
+          ? await transaction<Array<{
+              id: string
+              skill_id: string
+              content_hash: string
+            }>>`
+              select v.id, v.skill_id, v.content_hash
+              from skill_installs si
+              join skill_versions v on v.id = si.version_id
+              where si.user_id = ${this.userId}
+                and si.uninstalled_at is null
+                and si.enabled = true
+                and si.public_id = ${installId}
+              limit 1
+            `
+          : []
+      if (!version) {
+        throw new AppError({
+          code: 'SKILL_VERSION_NOT_READY',
+          message: `${node.title} 的技能未安装、已停用或版本不存在，无法发布。`,
+          status: 409,
+          issues: [{
+            code: 'SKILL_VERSION_NOT_READY',
+            message: '请重新选择已安装技能。',
+            nodeId: node.id,
+            field: 'installId',
+          }],
+        })
+      }
+      node.config = {
+        ...config,
+        installId: installId || undefined,
+        skillId: version.skill_id,
+        versionId: version.id,
+        contentHash: version.content_hash,
+      }
+    }
+    return { ...definition, nodes }
   }
 
   /**

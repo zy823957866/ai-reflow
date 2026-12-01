@@ -18,7 +18,7 @@
         <div class="min-w-0">
           <h1 class="m-0 text-[18px] font-700 text-ink">Dify 插件市场</h1>
           <p class="mb-0 mt-1 text-[12px] leading-[1.6] text-subtle">
-            导入能静态转换为 HTTP 请求的工具；SDK 封装、多步编排会标记为需手动适配。
+            导入能自动转换为 HTTP 请求或本地 JSON 处理的工具；SDK 封装、多步编排会标记为需手动适配。
           </p>
         </div>
 
@@ -343,20 +343,55 @@
                   class="rounded-[7px] border border-line p-3"
                 >
                   <div class="flex flex-wrap items-center justify-between gap-2">
-                    <strong class="text-[12px] text-ink">{{ credential.label }}</strong>
+                    <strong class="text-[12px] text-ink">
+                      {{ credential.label }}
+                      <span v-if="credential.required" class="text-danger">*</span>
+                    </strong>
                     <span
                       class="rounded-[4px] px-1.5 py-0.5 text-[10px]"
-                      :class="credential.required
+                      :class="requiredCredentialKeys.has(credential.key)
                         ? 'bg-warning-soft text-warning'
                         : 'bg-[var(--surface-3)] text-subtle'"
                     >
-                      {{ credential.required ? '必需' : '可选' }}
+                      {{ requiredCredentialKeys.has(credential.key)
+                        ? credential.required
+                          ? '必填'
+                          : '选填'
+                        : readyCount === 0
+                          ? '不会导入'
+                          : '未使用' }}
                     </span>
                   </div>
                   <p class="mb-0 mt-1 font-mono text-[10px] text-subtle">{{ credential.key }}</p>
-                  <code class="mt-2 block break-all rounded-[5px] bg-[var(--surface-2)] px-2 py-1.5 font-mono text-[10px] text-muted">
-                    secret://env/{{ credential.envName }}
-                  </code>
+                  <template v-if="requiredCredentialKeys.has(credential.key)">
+                    <div class="mt-2">
+                      <PluginCredentialField
+                        :model-value="credentialValues[credential.key] ?? ''"
+                        :field="credential"
+                        :input-id="`dify-credential-${credential.key}`"
+                        @update:model-value="setCredentialValue(credential.key, $event)"
+                      />
+                    </div>
+                    <p
+                      v-if="credential.help"
+                      class="mb-0 mt-1.5 text-[10px] leading-[1.5] text-muted"
+                    >
+                      {{ credential.help }}
+                    </p>
+                    <p class="mb-0 mt-1.5 text-[10px] leading-[1.5] text-subtle">
+                      {{ credential.required
+                        ? '必填配置，提交后加密保存到数据库。'
+                        : '选填配置，填写后与插件凭据一起加密保存。' }}
+                    </p>
+                  </template>
+                  <p
+                    v-else
+                    class="mb-0 mt-2 rounded-[5px] bg-[var(--surface-2)] px-2 py-1.5 text-[11px] text-subtle"
+                  >
+                    {{ readyCount === 0
+                      ? '该插件没有可直接导入的工具，因此凭据不会写入。'
+                      : '当前所选工具未使用' }}
+                  </p>
                 </div>
                 <p v-if="!preview.credentials.length" class="mb-0 text-[11px] text-subtle">
                   该插件不需要额外凭据。
@@ -387,17 +422,24 @@
       </div>
 
       <footer class="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-[var(--surface-2)] px-5 py-3">
-        <Button
-          v-if="preview?.snapshot"
-          variant="ghost"
-          size="sm"
-          class="h-8 text-[12px]"
-          @click="copySnapshot"
-        >
-          <Copy :size="13" />
-          复制解析结果 JSON
-        </Button>
-        <span v-else />
+        <div class="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+          <Button
+            v-if="preview?.snapshot"
+            variant="ghost"
+            size="sm"
+            class="h-8 text-[12px]"
+            @click="copySnapshot"
+          >
+            <Copy :size="13" />
+            复制解析结果 JSON
+          </Button>
+          <span
+            v-if="importHint"
+            class="text-[11px] leading-[1.5] text-warning"
+          >
+            {{ importHint }}
+          </span>
+        </div>
         <div class="flex items-center gap-2">
           <Button variant="ghost" size="sm" class="h-8 text-[12px]" @click="setPreviewOpen(false)">
             取消
@@ -406,11 +448,12 @@
             size="sm"
             class="h-8 text-[12px]"
             :disabled="!canImport || importing"
+            :title="importTitle"
             @click="importSelected"
           >
             <LoaderCircle v-if="importing" :size="13" class="animate-spin" />
             <Download v-else :size="13" />
-            {{ importing ? '导入中' : `导入 ${selectedMethodIds.size} 个工具` }}
+            {{ importLabel }}
           </Button>
         </div>
       </footer>
@@ -419,7 +462,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   Button,
@@ -458,6 +501,7 @@ import {
 import PageHeaderActions from '@/components/PageHeaderActions.vue'
 import { notifyError, notifySuccess } from '@/shared/toast'
 import { useAuthStore } from '@/stores'
+import PluginCredentialField from '../components/PluginCredentialField.vue'
 import {
   importDifyPlugin,
   listDifyMarketPlugins,
@@ -492,6 +536,7 @@ const preview = ref<DifyPluginPreview>()
 const activeItem = ref<DifyMarketItem>()
 const selectedMethodIds = ref<Set<string>>(new Set())
 const importing = ref(false)
+const credentialValues = reactive<Record<string, string>>({})
 
 const totalPages = computed(() =>
   Math.max(1, Math.ceil(total.value / PAGE_SIZE)),
@@ -502,9 +547,56 @@ const readyCount = computed(() =>
 const manualCount = computed(() =>
   preview.value?.tools.filter((tool) => tool.status === 'needs_manual').length ?? 0,
 )
-const canImport = computed(() =>
-  Boolean(preview.value && selectedMethodIds.value.size),
+const requiredCredentialKeys = computed(() => {
+  const keys = new Set<string>()
+  for (const tool of preview.value?.tools ?? []) {
+    if (tool.status !== 'ready' || !selectedMethodIds.value.has(tool.id)) continue
+    for (const key of tool.credentialKeys) keys.add(key)
+  }
+  return keys
+})
+const missingCredentialKeys = computed(() =>
+  (preview.value?.credentials ?? [])
+    .filter((credential) =>
+      credential.required
+      && requiredCredentialKeys.value.has(credential.key)
+      && !credentialValues[credential.key]?.trim(),
+    )
+    .map((credential) => credential.label || credential.key),
 )
+const canImport = computed(() =>
+  Boolean(
+    preview.value
+    && selectedMethodIds.value.size
+    && !missingCredentialKeys.value.length,
+  ),
+)
+const importHint = computed(() => {
+  if (!preview.value) return ''
+  if (!readyCount.value) return '该插件的工具都需要手动适配，暂不能直接导入。'
+  if (!selectedMethodIds.value.size) return '请至少选择一个可导入的工具。'
+  if (missingCredentialKeys.value.length) {
+    return `请填写凭据：${missingCredentialKeys.value.join('、')}`
+  }
+  return ''
+})
+const importLabel = computed(() => {
+  if (importing.value) return '导入中'
+  if (!preview.value) return '导入工具'
+  if (!readyCount.value) return '没有可导入工具'
+  if (!selectedMethodIds.value.size) return '请选择工具'
+  if (missingCredentialKeys.value.length) return '请填写凭据'
+  return '导入并启用'
+})
+const importTitle = computed(() => {
+  if (!preview.value) return ''
+  if (!readyCount.value) return '该插件没有可直接转换的 HTTP 工具'
+  if (!selectedMethodIds.value.size) return '请至少选择一个可导入的工具'
+  if (missingCredentialKeys.value.length) {
+    return `请填写当前所选工具需要的凭据：${missingCredentialKeys.value.join('、')}`
+  }
+  return `导入并启用 ${selectedMethodIds.value.size} 个工具`
+})
 
 onMounted(load)
 
@@ -562,6 +654,7 @@ async function openPreview(item: DifyMarketItem) {
   preview.value = undefined
   previewError.value = ''
   selectedMethodIds.value = new Set()
+  clearCredentialInputs()
   previewOpen.value = true
   await fetchPreview()
 }
@@ -572,12 +665,18 @@ async function fetchPreview() {
   previewLoading.value = true
   previewError.value = ''
   preview.value = undefined
+  clearCredentialInputs()
   try {
     const result = await previewDifyPlugin({
       pluginId: item.pluginId,
       version: item.version || undefined,
     })
     preview.value = result
+    for (const credential of result.credentials) {
+      if (credential.default !== undefined) {
+        credentialValues[credential.key] = credential.default
+      }
+    }
     selectedMethodIds.value = new Set(
       result.tools
         .filter((tool) => tool.status === 'ready')
@@ -601,6 +700,7 @@ function setPreviewOpen(open: boolean) {
     activeItem.value = undefined
     previewError.value = ''
     selectedMethodIds.value = new Set()
+    clearCredentialInputs()
   }
 }
 
@@ -619,15 +719,41 @@ function setToolSelected(methodId: string, selected: boolean) {
 async function importSelected() {
   const current = preview.value
   if (!current || importing.value || !selectedMethodIds.value.size) return
+  if (missingCredentialKeys.value.length) {
+    notifyError({
+      title: '凭据未填写',
+      description: `请填写当前所选工具需要的凭据：${missingCredentialKeys.value.join('、')}。`,
+    })
+    return
+  }
+  const credentialsPayload = (current.credentials ?? [])
+    .filter((credential) => requiredCredentialKeys.value.has(credential.key))
+    .filter((credential) =>
+      credential.required || Boolean(credentialValues[credential.key]?.trim()),
+    )
+    .map((credential) => ({
+      key: credential.key,
+      value: credentialValues[credential.key]!.trim(),
+      authType: 'api-key' as const,
+    }))
   importing.value = true
   try {
     const result = await importDifyPlugin({
       pluginId: current.pluginId,
       version: current.version,
       methodIds: [...selectedMethodIds.value],
+      activate: true,
+      credentials: credentialsPayload,
     })
     setPreviewOpen(false)
-    notifySuccess('Dify 插件已导入', result.entry.name)
+    if (result.activation?.status === 'blocked') {
+      notifyError({
+        title: '插件已导入，但未启用',
+        description: result.activation.blockers.join('；') || '安装计划被阻断。',
+      })
+    } else {
+      notifySuccess('Dify 插件已导入并启用', result.entry.name)
+    }
     await router.push({
       path: '/plugins',
       query: { entry: result.entry.id },
@@ -640,6 +766,14 @@ async function importSelected() {
   } finally {
     importing.value = false
   }
+}
+
+function setCredentialValue(key: string, value: string | number) {
+  credentialValues[key] = String(value)
+}
+
+function clearCredentialInputs() {
+  for (const key of Object.keys(credentialValues)) delete credentialValues[key]
 }
 
 async function copySnapshot() {
@@ -664,7 +798,10 @@ function parameterCount(schema: Record<string, unknown>) {
 }
 
 function networkLabel(tool: DifyToolPreview) {
-  return tool.status === 'ready' ? 'HTTP 直连' : '不生成执行方法'
+  if (tool.status !== 'ready') return '不生成执行方法'
+  if (tool.protocol === 'transform') return '本地转换'
+  if (tool.protocol === 'daemon') return '渠道运行时'
+  return 'HTTP 直连'
 }
 
 function formatInstallCount(value: number) {

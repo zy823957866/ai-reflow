@@ -46,6 +46,62 @@ test('agent runtime streams a normal answer', async () => {
   assert.equal(chat.calls[0].messages[0].type, 'system')
 })
 
+test('agent runtime injects prompt skills before the final safety boundary', async () => {
+  const chat = new ScriptedChatProvider([
+    new AIMessageChunk({ content: '已按技能检查。' }),
+  ])
+  const runtime = createAgentRuntime({
+    chat,
+    skills: {
+      async load() {
+        return {
+          skillId: 'acme/tools/review',
+          name: 'Review',
+          version: '1.0.0',
+          contentHash: 'c'.repeat(64),
+          body: '先列风险，再给结论。',
+          scripts: [],
+          type: 'prompt',
+        }
+      },
+    },
+  })
+
+  await runtime.invoke(makeInvocation({
+    definition: agentDefinition({
+      skills: [{ installId: 'ski_1' }],
+    }),
+  }))
+
+  const system = String(chat.calls[0]!.messages[0]!.content)
+  assert.match(system, /先列风险，再给结论/)
+  assert.match(system, /contentHash="c{64}"/)
+  assert.ok(
+    system.lastIndexOf('安全边界：') > system.indexOf('先列风险'),
+    '安全边界必须位于技能说明之后',
+  )
+})
+
+test('agent runtime fails closed when a mounted skill is unavailable', async () => {
+  const runtime = createAgentRuntime({
+    chat: new ScriptedChatProvider([]),
+    skills: {
+      async load() {
+        throw new Error('SKILL_NOT_AVAILABLE')
+      },
+    },
+  })
+
+  await assert.rejects(
+    () => runtime.invoke(makeInvocation({
+      definition: agentDefinition({
+        skills: [{ installId: 'ski_disabled' }],
+      }),
+    })),
+    /SKILL_NOT_AVAILABLE/,
+  )
+})
+
 test('agent runtime executes a tool and sends its result back to the model', async () => {
   const chat = new ScriptedChatProvider([
     toolCallChunk('call_lookup', 'lookup_order', {

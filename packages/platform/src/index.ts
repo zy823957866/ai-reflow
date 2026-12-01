@@ -10,7 +10,23 @@ export {
   type ObjectStorage,
 } from './storage/object-storage'
 export { normalizeFilenameEncoding } from './storage/filename'
-export { configureOutboundProxy } from './outbound-proxy'
+export {
+  computedSkillHash,
+  isExcludedPath,
+  type SkillHashFile,
+} from './skills/content-hash'
+export {
+  auditSkillPackage,
+  type SkillAuditInput,
+} from './skills/audit'
+export {
+  SKILL_PACKAGE_LIMITS,
+  assertSafeEntryPath,
+  stripArchiveRoot,
+  unzipSkillArchive,
+  zipSkillFiles,
+} from './skills/package'
+export { configureOutboundProxy, fetchDirect } from './outbound-proxy'
 export { hashPassword, verifyPassword } from './security/password'
 export { createDatabase } from './db/client'
 export type { DatabaseClient } from './db/client'
@@ -38,12 +54,19 @@ export {
 } from './db/repositories/run-repository'
 export { CatalogRepository } from './db/repositories/catalog-repository'
 export {
+  SkillRepository,
+} from './db/repositories/skill-repository'
+export {
   ModelRepository,
   type ModelConnectionInput,
 } from './db/repositories/model-repository'
 export {
+  decryptPluginCredential,
+  readPluginCredential,
   readExternalSecretReference,
   readModelApiKey,
+  resolvePluginCredentialValue,
+  storePluginCredential,
 } from './db/repositories/credential-store'
 export {
   allowPrivateNetworkAccess,
@@ -54,6 +77,10 @@ export {
   type HostLookupAddress,
 } from './network-safety'
 export { executePluginMethod } from './plugin-executor'
+export {
+  ensureDifyPluginInstalled,
+  executeDifyPluginRuntime,
+} from './dify-plugin-runtime'
 export {
   debugPluginMethod,
   type PluginMethodDebugResult,

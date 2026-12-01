@@ -329,6 +329,7 @@ export interface DesignerServices {
   loadMcpServers?: () => Promise<SelectOption[]>
   loadMcpTools?: (serverId: string) => Promise<SelectOption[]>
   loadWorkflowOptions?: () => Promise<SelectOption[]>
+  loadSkillOptions?: () => Promise<SelectOption[]>
   uploadFile?: (file: File) => Promise<{
     id: string
     name: string

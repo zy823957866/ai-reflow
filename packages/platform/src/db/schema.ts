@@ -406,6 +406,24 @@ export const registryEntries = pgTable('registry_entries', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 })
 
+export const pluginRegistryDismissals = pgTable(
+  'plugin_registry_dismissals',
+  {
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    entryId: text('entry_id')
+      .notNull()
+      .references(() => registryEntries.id, { onDelete: 'cascade' }),
+    dismissedAt: timestamp('dismissed_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.entryId] }),
+  ],
+)
+
 export const templateCatalog = pgTable('template_catalog', {
   id: text('id').primaryKey(),
   name: text('name').notNull(),
@@ -419,6 +437,192 @@ export const templateCatalog = pgTable('template_catalog', {
   usageCount: integer('usage_count').notNull().default(0),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+export const skills = pgTable('skills', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  publisher: text('publisher').notNull(),
+  summary: text('summary').notNull().default(''),
+  type: text('type').notNull(),
+  visibility: text('visibility').notNull().default('verified'),
+  license: text('license').notNull().default('MIT'),
+  metadata: jsonb('metadata').notNull().default({}),
+  source: text('source'),
+  slug: text('slug'),
+  ownerUserId: uuid('owner_user_id').references(() => users.id, {
+    onDelete: 'cascade',
+  }),
+  repoStars: integer('repo_stars').notNull().default(0),
+  firstSeenAt: timestamp('first_seen_at', { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+  installCount: integer('install_count').notNull().default(0),
+  official: boolean('official').notNull().default(false),
+  sourceUrl: text('source_url'),
+  sourceSubdir: text('source_subdir'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+export const skillVersions = pgTable(
+  'skill_versions',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    skillId: text('skill_id')
+      .notNull()
+      .references(() => skills.id, { onDelete: 'cascade' }),
+    version: text('version').notNull(),
+    commitSha: text('commit_sha').notNull(),
+    tarballKey: text('tarball_key').notNull().default(''),
+    archiveSha256: text('archive_sha256').notNull().default(''),
+    contentHash: text('content_hash').notNull(),
+    manifest: jsonb('manifest').notNull().default({}),
+    fileList: jsonb('file_list').notNull().default([]),
+    scripts: jsonb('scripts').notNull().default([]),
+    license: text('license').notNull().default(''),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    unique('uq_skill_versions_content').on(table.skillId, table.contentHash),
+    index('ix_skill_versions_skill_created').on(table.skillId, table.createdAt),
+  ],
+)
+
+export const skillAudits = pgTable('skill_audits', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  skillId: text('skill_id')
+    .notNull()
+    .references(() => skills.id, { onDelete: 'cascade' }),
+  versionId: uuid('version_id').references(() => skillVersions.id, {
+    onDelete: 'cascade',
+  }),
+  provider: text('provider').notNull().default('internal'),
+  status: text('status').notNull().default('unknown'),
+  riskLevel: text('risk_level').notNull().default('none'),
+  summary: text('summary').notNull().default(''),
+  findings: jsonb('findings').notNull().default([]),
+  auditedAt: timestamp('audited_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+export const skillImportPreviews = pgTable('skill_import_previews', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  publicId: text('public_id').notNull(),
+  userId: uuid('user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  source: text('source').notNull(),
+  sourceUrl: text('source_url').notNull(),
+  ref: text('ref'),
+  commitSha: text('commit_sha').notNull(),
+  storageKey: text('storage_key').notNull(),
+  archiveKey: text('archive_key').notNull(),
+  skillCount: integer('skill_count').notNull().default(0),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  consumedAt: timestamp('consumed_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+export const skillInstalls = pgTable('skill_installs', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  publicId: text('public_id').notNull(),
+  userId: uuid('user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  skillId: text('skill_id')
+    .notNull()
+    .references(() => skills.id, { onDelete: 'cascade' }),
+  version: text('version').notNull(),
+  previousVersion: text('previous_version'),
+  versionId: uuid('version_id').references(() => skillVersions.id),
+  manifestSnapshot: jsonb('manifest_snapshot').notNull().default({}),
+  permissions: jsonb('permissions').notNull().default({}),
+  enabled: boolean('enabled').notNull().default(true),
+  status: text('status').notNull().default('active'),
+  uninstalledAt: timestamp('uninstalled_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+export const skillMounts = pgTable('skill_mounts', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  userId: uuid('user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  skillInstallId: uuid('skill_install_id')
+    .notNull()
+    .references(() => skillInstalls.id, { onDelete: 'cascade' }),
+  targetKind: text('target_kind').notNull().default('workflow_node'),
+  agentId: uuid('agent_id').references(() => agents.id, { onDelete: 'cascade' }),
+  workflowId: uuid('workflow_id').references(() => workflows.id, {
+    onDelete: 'cascade',
+  }),
+  nodeId: text('node_id'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+export const skillInstallAudits = pgTable('skill_install_audits', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  userId: uuid('user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  installId: uuid('install_id').references(() => skillInstalls.id, {
+    onDelete: 'cascade',
+  }),
+  skillId: text('skill_id').notNull(),
+  action: text('action').notNull(),
+  metadata: jsonb('metadata').notNull().default({}),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+export const skillPermissionGrants = pgTable('skill_permission_grants', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  userId: uuid('user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  installId: uuid('install_id')
+    .notNull()
+    .references(() => skillInstalls.id, { onDelete: 'cascade' }),
+  kind: text('kind').notNull(),
+  value: text('value').notNull(),
+  grantedAt: timestamp('granted_at', { withTimezone: true }).notNull().defaultNow(),
+  revokedAt: timestamp('revoked_at', { withTimezone: true }),
+})
+
+export const skillRunAudits = pgTable('skill_run_audits', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  userId: uuid('user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  installId: uuid('install_id').references(() => skillInstalls.id, {
+    onDelete: 'set null',
+  }),
+  skillId: text('skill_id').notNull(),
+  versionId: uuid('version_id').references(() => skillVersions.id, {
+    onDelete: 'set null',
+  }),
+  scriptPath: text('script_path').notNull().default(''),
+  status: text('status').notNull().default('pending'),
+  exitCode: integer('exit_code'),
+  durationMs: integer('duration_ms'),
+  networkDomains: jsonb('network_domains').notNull().default([]),
+  detail: jsonb('detail').notNull().default({}),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+export const skillInstallEvents = pgTable('skill_install_events', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  skillId: text('skill_id')
+    .notNull()
+    .references(() => skills.id, { onDelete: 'cascade' }),
+  userId: uuid('user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  installId: uuid('install_id').references(() => skillInstalls.id, {
+    onDelete: 'set null',
+  }),
+  action: text('action').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 })
 
 export const schema = {
@@ -442,5 +646,16 @@ export const schema = {
   knowledgeIngestJobs,
   mcpConnections,
   registryEntries,
+  pluginRegistryDismissals,
   templateCatalog,
+  skills,
+  skillVersions,
+  skillAudits,
+  skillImportPreviews,
+  skillInstalls,
+  skillMounts,
+  skillInstallAudits,
+  skillPermissionGrants,
+  skillRunAudits,
+  skillInstallEvents,
 }

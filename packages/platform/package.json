@@ -14,6 +14,8 @@
     "@ai-reflow/core": "workspace:*",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "drizzle-orm": "^0.44.7",
+    "fflate": "^0.8.3",
+    "jsonpath-plus": "10.4.0",
     "postgres": "^3.4.7",
     "undici": "^7.30.2",
     "zod": "^4.1.12"

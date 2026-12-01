@@ -5,7 +5,7 @@
         <div>
           <DialogTitle class="text-[15px] font-700 text-ink">配置插件凭据</DialogTitle>
           <DialogDescription class="mt-1 block text-[12px] text-subtle">
-            {{ entry?.name }} · 只保存 secret:// 引用，不接收明文密钥
+            {{ entry?.name }} · 密钥会加密保存到数据库，仅显示末四位
           </DialogDescription>
         </div>
         <DialogClose as-child>
@@ -22,27 +22,49 @@
           class="rounded-[7px] border border-line p-3"
         >
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <Label :for="`plugin-credential-${credential.key}`" class="font-mono text-[12px]">
-              {{ credential.key }}
+            <Label :for="`plugin-credential-${credential.key}`" class="text-[12px]">
+              {{ credential.label || credential.key }}
+              <span v-if="credential.required" class="text-danger">*</span>
             </Label>
             <span
               class="rounded-[4px] px-1.5 py-0.5 text-[11px]"
-              :class="credential.state === 'missing'
-                ? 'bg-warning-soft text-warning'
-                : 'bg-success-soft text-success'"
+              :class="!credential.required
+                ? 'bg-[var(--surface-3)] text-subtle'
+                : credential.state === 'missing'
+                  ? 'bg-warning-soft text-warning'
+                  : 'bg-success-soft text-success'"
             >
-              {{ credential.state === 'missing' ? '待配置' : '已配置' }}
+              {{ !credential.required
+                ? '选填'
+                : credential.state === 'missing'
+                  ? '待配置'
+                  : '已配置' }}
             </span>
           </div>
-          <Input
-            :id="inputId(index)"
-            :model-value="inputValue(index)"
-            class="mt-2 h-9 font-mono text-[12px]"
-            :placeholder="inputPlaceholder(index)"
-            @update:model-value="setInputValue(index, $event)"
-          />
+          <p class="mb-0 mt-1 font-mono text-[10px] text-subtle">
+            {{ credential.key }}
+          </p>
+          <div class="mt-2">
+            <PluginCredentialField
+              :model-value="values[credential.key] ?? ''"
+              :field="credential"
+              :input-id="inputId(index)"
+              :placeholder="inputPlaceholder(index)"
+              @update:model-value="setInputValue(index, $event)"
+            />
+          </div>
+          <p
+            v-if="credential.help"
+            class="mb-0 mt-1.5 text-[11px] leading-[1.5] text-muted"
+          >
+            {{ credential.help }}
+          </p>
           <p class="mb-0 mt-1.5 text-[11px] leading-[1.5] text-subtle">
-            已配置凭据留空不会覆盖；缺失凭据必须填写完整 secret:// 引用。
+            {{ !credential.required
+              ? '选填配置，填写后加密保存。'
+              : credential.state === 'missing'
+                ? '必填配置，提交后加密保存。'
+                : '已配置凭据留空保持不变；填写新值将覆盖。' }}
           </p>
         </div>
 
@@ -52,25 +74,7 @@
         >
           高德天气必须使用控制台中“服务平台”为
           <strong class="font-600 text-muted">Web服务</strong>
-          的 Key，不能使用“Web端(JS API)”Key。将 Key 放入 worker 环境变量
-          <code class="mx-1 rounded bg-surface px-1 py-0.5 font-mono text-ink">AMAP_WEB_KEY</code>
-          后填写
-          <code class="ml-1 rounded bg-surface px-1 py-0.5 font-mono text-ink">secret://env/AMAP_WEB_KEY</code>
-        </div>
-
-        <div
-          v-else-if="isDifyPlugin"
-          class="rounded-[7px] border border-line bg-[var(--surface-2)] p-3 text-[11px] leading-[1.6] text-subtle"
-        >
-          该插件来自 Dify。请把密钥写入 server 与 worker 都能读取的环境变量
-          <code
-            v-for="name in difyEnvNames"
-            :key="name"
-            class="mx-1 rounded bg-surface px-1 py-0.5 font-mono text-ink"
-          >{{ name }}</code>
-          ，并保持输入框中的
-          <code class="mx-1 rounded bg-surface px-1 py-0.5 font-mono text-ink">secret://env/</code>
-          引用不变。
+          的 Key，不能使用“Web端(JS API)”Key。
         </div>
 
       </div>
@@ -97,7 +101,6 @@ import {
   DialogDescription,
   DialogFooter,
   DialogTitle,
-  Input,
   Label,
 } from '@ai-reflow/ui'
 import {
@@ -106,6 +109,7 @@ import {
   X,
 } from 'lucide-vue-next'
 import { notifyError } from '@/shared/toast'
+import PluginCredentialField from './PluginCredentialField.vue'
 import {
   configurePluginCredentials,
   setPluginInstallEnabled,
@@ -129,15 +133,12 @@ const emit = defineEmits<{
 const values = reactive<Record<string, string>>({})
 const saving = ref(false)
 const credentialRows = computed(() => props.install?.credentials ?? [])
-const isDifyPlugin = computed(() => props.entry?.id.startsWith('dify_') ?? false)
 const isAmapPlugin = computed(() => {
   const entryId = props.entry?.id.toLowerCase() ?? ''
   if (entryId.includes('amap')) return true
   return credentialRows.value.some((credential) =>
     credential.key.toLowerCase().startsWith('amap_'))
 })
-const difyEnvNames = computed(() =>
-  credentialRows.value.map((credential) => difyEnvName(credential.key)))
 
 watch(
   () => [props.open, props.install?.installId] as const,
@@ -145,39 +146,16 @@ watch(
     if (!open) return
     for (const key of Object.keys(values)) delete values[key]
     for (const credential of props.install?.credentials ?? []) {
-      values[credential.key] =
-        credential.state === 'missing'
-          ? defaultCredentialRef(credential.key)
-          : ''
+      if (
+        credential.default !== undefined
+        && credential.state === 'missing'
+      ) {
+        values[credential.key] = credential.default
+      }
     }
   },
   { immediate: true },
 )
-
-/**
- * Dify 导入的凭据环境变量包含插件 ID 前缀，避免多个插件共用 api_key 时冲突。
- *
- * @param key 凭据键名。
- * @returns 建议填写的 secret://env/NAME 引用。
- */
-function defaultCredentialRef(key: string) {
-  if (!isDifyPlugin.value) return `secret://env/${key}`
-  return `secret://env/${difyEnvName(key)}`
-}
-
-/**
- * 与 server 的 difyEnvName 保持一致，避免建议引用与实际环境变量名不一致。
- *
- * @param key 凭据键名。
- * @returns 大写下划线形式的环境变量名。
- */
-function difyEnvName(key: string) {
-  const entryId = props.entry?.id ?? ''
-  return `${entryId}_${key}`
-    .toUpperCase()
-    .replace(/[^A-Z0-9]+/g, '_')
-    .replace(/^_+|_+$/g, '')
-}
 
 async function save() {
   const install = props.install
@@ -186,11 +164,13 @@ async function save() {
     .filter((credential) => values[credential.key]?.trim())
     .map((credential) => ({
       key: credential.key,
-      secretRef: values[credential.key]!.trim(),
+      value: values[credential.key]!.trim(),
       authType: credential.authType,
     }))
   const missing = install.credentials.filter(
     (credential) =>
+      credential.required
+      &&
       credential.state === 'missing'
       && !values[credential.key]?.trim(),
   )
@@ -201,26 +181,11 @@ async function save() {
     })
     return
   }
-  if (credentials.some((credential) => !credential.secretRef.startsWith('secret://'))) {
-    notifyError({
-      title: '凭据格式错误',
-      description: '凭据必须使用完整 secret:// 引用。',
-    })
-    return
-  }
-  if (!credentials.length) {
-    notifyError({
-      title: '没有可保存的凭据',
-      description: '没有可保存的凭据引用。',
-    })
-    return
-  }
   saving.value = true
   try {
-    let updated = await configurePluginCredentials(
-      install.installId,
-      credentials,
-    )
+    let updated = credentials.length
+      ? await configurePluginCredentials(install.installId, credentials)
+      : install
     if (!updated.enabled) {
       updated = await setPluginInstallEnabled(updated.installId, true)
     }
@@ -250,7 +215,10 @@ function inputValue(index: number) {
 function inputPlaceholder(index: number) {
   const credential = credentialRows.value[index]
   if (!credential) return ''
-  return credential.masked ?? `secret://env/${credential.key}`
+  if (credential.state === 'missing') return `输入 ${credential.key}`
+  return credential.masked
+    ? `已配置（${credential.masked}），留空保持不变`
+    : '已配置，留空保持不变'
 }
 
 function setInputValue(index: number, value: string | number) {

@@ -60,46 +60,41 @@
       <div class="flex shrink-0 items-center gap-1" @click.stop>
         <Button
           v-if="!install"
-          variant="outline"
+          variant="ghost"
           size="xs"
-          class="h-7 px-2 text-[11px]"
+          class="h-7 px-2 text-[11px] text-primary hover:bg-primary-soft hover:text-primary"
           :disabled="activating"
           @click="$emit('activate', entry)"
         >
           <LoaderCircle v-if="activating" :size="12" class="animate-spin" />
-          <Power v-else :size="12" />
           {{ activating ? '启用中' : '启用' }}
         </Button>
         <Button
           v-else
-          variant="outline"
+          variant="ghost"
           size="xs"
-          class="h-7 px-2 text-[11px]"
+          class="h-7 px-2 text-[11px] text-muted hover:bg-[var(--surface-2)] hover:text-ink"
           @click="$emit('toggle', install.installId, !install.enabled)"
         >
-          <PowerOff v-if="install.enabled" :size="12" />
-          <Power v-else :size="12" />
           {{ install.enabled ? '禁用' : '启用' }}
         </Button>
         <Button
-          v-if="install"
           variant="ghost"
           size="xs"
           class="h-7 px-2 text-[11px] text-danger hover:bg-danger-soft hover:text-danger"
-          @click="$emit('uninstall', install)"
+          @click="$emit('uninstall', entry, install)"
         >
-          <Trash2 :size="12" />
           删除
         </Button>
         <Button
           variant="ghost"
-          size="icon-sm"
-          class="!h-7 !w-7 text-subtle"
+          size="xs"
+          class="h-7 px-2 text-[11px] text-subtle"
           title="查看详情"
           aria-label="查看详情"
           @click="$emit('detail', entry)"
         >
-          <ArrowUpRight :size="13" />
+          详情
         </Button>
       </div>
     </div>
@@ -110,7 +105,6 @@
 import { computed } from 'vue'
 import { Button } from '@ai-reflow/ui'
 import {
-  ArrowUpRight,
   BadgeCheck,
   BookOpen,
   CalendarClock,
@@ -125,12 +119,9 @@ import {
   LoaderCircle,
   MessageSquare,
   Plug,
-  Power,
-  PowerOff,
   Shield,
   Sparkles,
   Ticket,
-  Trash2,
 } from 'lucide-vue-next'
 import type {
   PluginEntry,
@@ -153,7 +144,7 @@ defineEmits<{
   activate: [entry: PluginEntry]
   toggle: [installId: string, enabled: boolean]
   detail: [entry: PluginEntry]
-  uninstall: [install: PluginInstall]
+  uninstall: [entry: PluginEntry, install?: PluginInstall]
 }>()
 
 const status = computed(() => pluginEntryStatus(props.entry, props.install))

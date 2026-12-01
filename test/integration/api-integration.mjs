@@ -1,11 +1,16 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { createServer } from 'node:http'
 import { createAgentRuntime } from '@ai-reflow/capabilities'
 import {
   AgentConversationRepository,
   AgentInvocationRepository,
   KnowledgeRepository,
+  SkillRepository,
+  computedSkillHash,
   createDatabase,
+  createObjectStorage,
+  zipSkillFiles,
 } from '@ai-reflow/platform'
 import {
   SESSION_COOKIE_NAME,
@@ -20,9 +25,11 @@ const runStamp = Date.now().toString(36)
 const integrationPluginId = 'com.ai-reflow.integration.fixture'
 const integrationPluginVersions = ['1.0.0', '1.1.0']
 const integrationToolName = 'run_support_integration'
+const integrationTestFilter = process.env.INTEGRATION_TEST?.trim()
 const results = []
 let integrationSessionCookie = ''
 let integrationModelId = ''
+let integrationUserId = ''
 
 /**
  * 使用服务端会话签名建立集成测试管理员会话。
@@ -39,6 +46,7 @@ async function initializeIntegrationSession(sql) {
     limit 1
   `
   if (!admin) throw new Error('缺少启用的管理员用户，无法建立集成测试会话。')
+  integrationUserId = admin.id
   const secret = process.env.SESSION_SECRET ?? process.env.ENCRYPTION_KEY
   if (!secret) throw new Error('缺少 SESSION_SECRET/ENCRYPTION_KEY。')
   const token = signSessionToken({
@@ -67,6 +75,7 @@ async function execute(task) {
  * @param {() => Promise<void>} task 测试逻辑。
  */
 async function test(name, task) {
+  if (integrationTestFilter && !name.includes(integrationTestFilter)) return
   const startedAt = Date.now()
   try {
     await task()
@@ -436,7 +445,6 @@ async function ensureIntegrationModel() {
   const listed = await api(settingPath)
   assert.ok(Array.isArray(listed.data), '模型连接列表必须是数组。')
   const existing = listed.data.find((item) => item.enabled && item.isDefault)
-    ?? listed.data.find((item) => item.enabled)
   if (existing) return existing
   const created = await api(settingPath, {
     method: 'POST',
@@ -550,10 +558,25 @@ async function testModels(sql, baselineModel) {
 
   const fetched = await api(modelSettingPath('openai', modelId))
   assert.equal(fetched.data.id, modelId)
+  const revealed = await api(
+    `${settingPath}/api-key?${new URLSearchParams({
+      provider: 'openai',
+      id: modelId,
+    })}`,
+  )
+  assert.equal(revealed.data.apiKey, apiKey, '编辑时应能读取当前已保存的 API Key。')
   const wrongProvider = await api(modelSettingPath('anthropic', modelId), {
     expectedStatus: [404],
   })
   assert.equal(wrongProvider.data.error?.code, 'NOT_FOUND')
+  const wrongProviderReveal = await api(
+    `${settingPath}/api-key?${new URLSearchParams({
+      provider: 'anthropic',
+      id: modelId,
+    })}`,
+    { expectedStatus: [404] },
+  )
+  assert.equal(wrongProviderReveal.data.error?.code, 'NOT_FOUND')
   const updated = await api(modelSettingPath('openai', modelId), {
     method: 'PATCH',
     body: { contextWindow: 16384, enabled: true, apiKey: replacementKey },
@@ -670,6 +693,13 @@ async function testModels(sql, baselineModel) {
     body: { clearApiKey: true },
   })
   assert.equal(cleared.data.hasApiKey, false, 'clearApiKey 应删除已保存的 API Key。')
+  const clearedReveal = await api(
+    `${settingPath}/api-key?${new URLSearchParams({
+      provider: 'openai',
+      id: modelId,
+    })}`,
+  )
+  assert.equal(clearedReveal.data.apiKey, null, '清除 API Key 后编辑表单不应回显旧值。')
   const [clearedRow] = await sql`
     select m.credential_id
     from model_connections m
@@ -1418,6 +1448,277 @@ async function testPlugins(sql) {
 }
 
 /**
+ * 验证技能预览、多选安装、Agent 挂载、升级和卸载的完整生命周期。
+ *
+ * @param sql 数据库连接。
+ * @param modelId 可用于创建 Agent 的模型连接。
+ */
+async function testSkillLifecycle(sql, modelId) {
+  const source = `integration-${runStamp}/skills`
+  const installIds = []
+  let agentId = ''
+  let mountId = ''
+  const repository = new SkillRepository(
+    sql,
+    integrationUserId,
+    createObjectStorage(),
+  )
+  const review = fixtureSkill(source, 'review', 'Review changes carefully.', '1.0.0')
+  const summarize = fixtureSkill(source, 'summarize', 'Summarize the result.', '1.0.0')
+  const firstPreview = await createFixturePreview(
+    repository,
+    source,
+    [review, summarize],
+  )
+
+  try {
+    const plan = await api('/api/skill-install-plans', {
+      method: 'POST',
+      expectedStatus: [201],
+      body: {
+        previewId: firstPreview.previewId,
+        skillIds: [review.skillId, summarize.skillId],
+      },
+    })
+    assert.equal(plan.data.canInstall, true, JSON.stringify(plan.data.blockers))
+    assert.equal(plan.data.skills.length, 2)
+
+    const installed = await api('/api/skill-installs', {
+      method: 'POST',
+      expectedStatus: [201],
+      headers: { 'Idempotency-Key': `integration-skill-install-${runStamp}` },
+      body: {
+        planId: plan.data.planId,
+        idempotencyKey: `integration-skill-install-${runStamp}`,
+      },
+    })
+    assert.equal(installed.data.length, 2)
+    installIds.push(...installed.data.map((item) => item.installId))
+
+    const catalog = await api(
+      `/api/skills?source=${encodeURIComponent(source)}`,
+    )
+    assert.equal(catalog.status, 200)
+    assert.equal(catalog.data.total, 2)
+    assert.ok(
+      catalog.data.items.every((item) => item.source === source),
+      '来源筛选应只返回目标仓库技能。',
+    )
+    assert.ok(
+      catalog.data.facets.sources.some((item) => item.value === source),
+      '目录应返回来源分面。',
+    )
+
+    const replay = await api('/api/skill-installs', {
+      method: 'POST',
+      expectedStatus: [201],
+      headers: { 'Idempotency-Key': `integration-skill-install-${runStamp}` },
+      body: {
+        planId: plan.data.planId,
+        idempotencyKey: `integration-skill-install-${runStamp}`,
+      },
+    })
+    assert.deepEqual(
+      replay.data.map((item) => item.installId).sort(),
+      [...installIds].sort(),
+    )
+
+    const agent = await api('/api/agents', {
+      method: 'POST',
+      expectedStatus: [201],
+      body: {
+        name: `集成技能 Agent ${runStamp}`,
+        description: '验证技能挂载和卸载保护。',
+        config: {
+          instructions: '按挂载技能完成集成测试。',
+          modelConnectionId: modelId,
+          mcpTools: [],
+          maxSteps: 1,
+          timeoutMs: 5000,
+          memory: { mode: 'run' },
+        },
+      },
+    })
+    agentId = agent.data.id
+    const mounted = await api('/api/skill-mounts', {
+      method: 'POST',
+      expectedStatus: [201],
+      body: {
+        installId: installIds[0],
+        agentId,
+      },
+    })
+    mountId = mounted.data.id
+
+    await api(`/api/skill-installs/${installIds[0]}`, {
+      method: 'DELETE',
+      expectedStatus: [409],
+    })
+    await api(`/api/skill-mounts/${mountId}`, { method: 'DELETE' })
+    mountId = ''
+
+    const upgraded = fixtureSkill(
+      source,
+      'review',
+      'Review changes carefully. Report blocking findings first.',
+      '1.0.1',
+    )
+    const updatePreview = await createFixturePreview(
+      repository,
+      source,
+      [upgraded],
+    )
+    const currentInstall = await api(`/api/skill-installs/${installIds[0]}`)
+    assert.equal(
+      currentInstall.data.skillId,
+      review.skillId,
+      '升级目标应仍是首个已安装技能。',
+    )
+    const upgradePlan = await api(
+      `/api/skill-installs/${installIds[0]}/upgrade-plan`,
+      {
+        method: 'POST',
+        expectedStatus: [201],
+        body: { previewId: updatePreview.previewId },
+      },
+    )
+    assert.equal(
+      upgradePlan.data.canInstall,
+      true,
+      JSON.stringify(upgradePlan.data.blockers),
+    )
+    const upgradedInstall = await api(
+      `/api/skill-installs/${installIds[0]}/upgrade`,
+      {
+        method: 'POST',
+        expectedStatus: [201],
+        headers: { 'Idempotency-Key': `integration-skill-upgrade-${runStamp}` },
+        body: {
+          planId: upgradePlan.data.planId,
+          idempotencyKey: `integration-skill-upgrade-${runStamp}`,
+        },
+      },
+    )
+    assert.equal(upgradedInstall.data.version, '1.0.1')
+    assert.equal(
+      upgradedInstall.data.contentHash,
+      upgraded.entry.contentHash,
+    )
+
+    for (const installId of installIds) {
+      await api(`/api/skill-installs/${installId}`, { method: 'DELETE' })
+    }
+    const remaining = await api('/api/skill-installs')
+    assert.equal(
+      remaining.data.some((item) => installIds.includes(item.installId)),
+      false,
+    )
+  } finally {
+    if (mountId) {
+      await api(`/api/skill-mounts/${mountId}`, { method: 'DELETE' })
+        .catch(() => undefined)
+    }
+    for (const installId of installIds) {
+      await api(`/api/skill-installs/${installId}`, { method: 'DELETE' })
+        .catch(() => undefined)
+    }
+    if (agentId) {
+      await api(`/api/agents/${agentId}`, { method: 'DELETE' })
+        .catch(() => undefined)
+    }
+    await sql`
+      delete from skill_installs
+      where user_id = ${integrationUserId}
+        and skill_id in ${sql([review.skillId, summarize.skillId])}
+    `.catch(() => undefined)
+    await sql`
+      delete from skill_import_previews
+      where user_id = ${integrationUserId}
+        and source = ${source}
+    `.catch(() => undefined)
+    await sql`
+      delete from skills
+      where id in ${sql([review.skillId, summarize.skillId])}
+    `.catch(() => undefined)
+  }
+}
+
+function fixtureSkill(source, slug, body, version) {
+  const raw = [
+    '---',
+    `name: ${slug}`,
+    `description: Integration fixture ${slug}`,
+    `version: ${version}`,
+    'license: MIT',
+    '---',
+    body,
+  ].join('\n')
+  const content = new TextEncoder().encode(raw)
+  return {
+    skillId: `${source}/${slug}`,
+    rawBody: body,
+    path: `skills/${slug}`,
+    entry: {
+      skillId: `${source}/${slug}`,
+      slug,
+      name: slug,
+      description: `Integration fixture ${slug}`,
+      version,
+      license: 'MIT',
+      path: `skills/${slug}`,
+      contentHash: computedSkillHash([{ path: 'SKILL.md', content: raw }]),
+      body,
+      type: 'prompt',
+      files: [{
+        path: 'SKILL.md',
+        size: content.byteLength,
+        sha256: createHash('sha256').update(content).digest('hex'),
+        text: raw,
+      }],
+      scripts: [],
+      audit: {
+        status: 'pass',
+        riskLevel: 'none',
+        summary: '集成测试静态审计通过。',
+        findings: [],
+      },
+    },
+  }
+}
+
+async function createFixturePreview(repository, source, skills) {
+  const root = `integration-${runStamp}`
+  const archive = zipSkillFiles(Object.fromEntries(
+    skills.map((skill) => [
+      `${root}/${skill.path}/SKILL.md`,
+      new TextEncoder().encode(skill.entry.files[0].text),
+    ]),
+  ))
+  return repository.createPreview({
+    source,
+    sourceUrl: `https://github.com/${source}`,
+    commit: createHash('sha1')
+      .update(`${source}:${skills.map((skill) => skill.entry.version).join(',')}`)
+      .digest('hex'),
+    repository: {
+      stars: 0,
+      license: 'MIT',
+      official: false,
+    },
+    archiveKey: `skill-previews/integration/${runStamp}-${Date.now()}.zip`,
+    archiveBytes: archive,
+    artifact: {
+      source,
+      sourceUrl: `https://github.com/${source}`,
+      commit: createHash('sha1')
+        .update(`${source}:${skills.map((skill) => skill.entry.version).join(',')}`)
+        .digest('hex'),
+      skills: skills.map((skill) => skill.entry),
+    },
+  })
+}
+
+/**
  * 验证 MCP initialize、工具发现、运行创建、查询、取消和令牌轮换失效。
  */
 async function testInboundMcp() {
@@ -1565,6 +1866,7 @@ async function runIntegrationSuite() {
     await test('出站 MCP 闭环', testOutboundMcp)
     await test('模板克隆闭环', testTemplates)
     await test('插件生命周期闭环', () => testPlugins(sql))
+    await test('技能市场生命周期闭环', () => testSkillLifecycle(sql, baselineModel.id))
     await test('入站 MCP 协议闭环', testInboundMcp)
     await test('运行时租约与 reindex 保护', () => testRuntimeFencing(sql))
   } finally {

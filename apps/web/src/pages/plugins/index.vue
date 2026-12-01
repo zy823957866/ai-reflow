@@ -19,7 +19,7 @@
   </PageHeaderActions>
 
   <main class="flex min-h-[calc(100vh-62px)] flex-col bg-canvas">
-    <section class="sticky top-0 z-10 border-b border-line bg-canvas/95 px-6 pb-3 pt-5 backdrop-blur max-md:px-4">
+    <section class="bg-white sticky top-0 z-10 border-b border-line bg-canvas/95 px-6 pb-3 pt-5 backdrop-blur max-md:px-4">
       <nav
         class="-mx-1 flex min-w-0 items-center gap-1 overflow-x-auto px-1 pb-1"
         aria-label="插件分类"
@@ -198,7 +198,7 @@
 
   <PluginUninstallDialog
     v-model:open="uninstallOpen"
-    :entry="uninstallInstall ? findEntry(uninstallInstall.entryId) : undefined"
+    :entry="uninstallEntry"
     :install="uninstallInstall"
     @uninstalled="completeUninstall"
   />
@@ -262,6 +262,7 @@ const {
   importOpen,
   importSubmitting,
   uninstallOpen,
+  uninstallEntry,
   uninstallInstall,
   load,
   setCategory,
@@ -281,7 +282,6 @@ const {
   openUninstall,
   completeUninstall,
   clearFilters,
-  findEntry,
 } = usePluginMarket()
 
 const auth = useAuthStore()

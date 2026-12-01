@@ -1,4 +1,9 @@
 import { z } from 'zod'
+import {
+  MAX_AGENT_SKILLS,
+  agentSkillSchema,
+  type AgentSkillConfig,
+} from './skills'
 
 export type AgentMemoryMode = 'none' | 'conversation' | 'run'
 
@@ -35,6 +40,7 @@ export interface AgentDefinition {
   knowledge?: AgentKnowledgeConfig
   mcpTools: AgentMcpToolConfig[]
   pluginMethods?: AgentPluginMethodConfig[]
+  skills?: AgentSkillConfig[]
   maxSteps: number
   timeoutMs: number
   outputSchema?: Record<string, unknown>
@@ -190,6 +196,11 @@ export const agentDefinitionSchema = z.object({
   pluginMethods: z
     .array(agentPluginMethodSchema)
     .max(20)
+    .optional()
+    .default([]),
+  skills: z
+    .array(agentSkillSchema)
+    .max(MAX_AGENT_SKILLS)
     .optional()
     .default([]),
   maxSteps: z.number().int().min(1).max(32).default(8),

@@ -20,7 +20,10 @@ import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import WorkflowDesigner from '@/workflow/WorkflowDesigner.vue'
 import { openapiPort } from '@/workflow/api/openapiPort'
 import { apiGet, apiUpload } from '@/api/client'
-import { listPluginMethodsCompat } from '@/services/reflowApi'
+import {
+  listPluginMethodsCompat,
+  listSkillInstalls,
+} from '@/services/reflowApi'
 import { syncPluginMethodNodes } from '@/workflow/plugins/pluginNodes'
 import type {
   DesignerServices,
@@ -107,6 +110,16 @@ const designerServices: DesignerServices = {
       value: workflow.id,
       label: workflow.name,
     }))
+  },
+  async loadSkillOptions(): Promise<SelectOption[]> {
+    const installs = await listSkillInstalls()
+    return installs
+      .filter((install) => install.enabled)
+      .map((install) => ({
+        value: install.installId,
+        label: `${install.name} · v${install.version}`,
+        description: install.audit.status,
+      }))
   },
   async uploadFile(file) {
     const form = new FormData()

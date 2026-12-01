@@ -7,7 +7,10 @@ import {
   type PluginSnapshotImport,
 } from '@ai-reflow/core'
 import type { DatabaseClient } from '../client'
-import { resolveSecretReference } from './credential-store'
+import {
+  resolveSecretReference,
+  storePluginCredential,
+} from './credential-store'
 import { iso } from './dto'
 import { jsonb, notFound, publicId, type Transaction } from './helpers'
 import {
@@ -106,12 +109,29 @@ interface PermissionDto {
 
 interface CredentialDto {
   key: string
+  label?: string
   authType: 'api-key' | 'oauth' | 'bearer'
   state: 'missing' | 'configured' | 'expiring'
   masked?: string
   expiresAt?: string
   verifiedAt?: string
   required: boolean
+  type?: string
+  options?: Array<{ label: string; value: string }>
+  default?: string
+  placeholder?: string
+  help?: string
+}
+
+interface CredentialDefinition {
+  key: string
+  label: string
+  required: boolean
+  type: string
+  options: Array<{ label: string; value: string }>
+  default?: string
+  placeholder?: string
+  help?: string
 }
 
 interface DependencyDto {
@@ -149,13 +169,16 @@ interface InstallPlanPayload extends Record<string, unknown> {
   canInstall: boolean
 }
 
+interface PluginCredentialInput {
+  key: string
+  value?: string
+  secretRef?: string
+  authType?: 'api-key' | 'oauth' | 'bearer'
+}
+
 interface PluginInstallPatch {
   enabled?: boolean
-  credentials?: Array<{
-    key: string
-    secretRef: string
-    authType?: 'api-key' | 'oauth' | 'bearer'
-  }>
+  credentials?: PluginCredentialInput[]
 }
 
 export interface PluginExecutableMethod {
@@ -205,9 +228,11 @@ export class PluginRepository {
     const versions = await this.versionRows()
     const keyword = query.search?.trim().toLowerCase()
     const installs = await this.installRows()
+    const dismissed = await this.dismissedEntryIds()
     const installed = new Map(installs.map((row) => [row.entry_id, row]))
     return Promise.all(entries
       .filter((entry) => {
+        if (dismissed.has(entry.id)) return false
         const pluginKind = pluginMetadata(entry).kind
         if (query.kind && query.kind !== 'all' && pluginKind !== query.kind) return false
         if (!keyword) return true
@@ -251,6 +276,63 @@ export class PluginRepository {
     await this.requireEntry(entryId)
     const row = await this.requireVersion(entryId, version)
     return this.toVersionDto(row)
+  }
+
+  /**
+   * 从当前用户的插件目录隐藏卡片，并软卸载仍处于活跃状态的安装。
+   *
+   * 目录条目与审计历史保留，隐藏记录只影响当前用户。
+   *
+   * @param entryId registry entry_id。
+   * @returns 删除确认。
+   */
+  async dismissEntry(entryId: string) {
+    await this.requireEntry(entryId)
+    return this.sql.begin(async (transaction) => {
+      const [install] = await transaction<Array<{
+        id: string
+        affected_workflows: unknown[]
+      }>>`
+        select id, affected_workflows
+        from plugin_installs
+        where user_id = ${this.userId}
+          and entry_id = ${entryId}
+          and uninstalled_at is null
+        order by updated_at desc
+        limit 1
+      `
+      if (install) {
+        await transaction`
+          update plugin_installs
+          set
+            uninstalled_at = now(),
+            enabled = false,
+            status = 'disabled',
+            updated_at = now()
+          where user_id = ${this.userId}
+            and id = ${install.id}
+        `
+        await this.appendAudit(transaction, {
+          installId: install.id,
+          entryId,
+          action: 'uninstall',
+          metadata: {
+            historyPreserved: true,
+            affectedWorkflows: install.affected_workflows,
+            credentialsPreserved: true,
+            permissionsPreserved: true,
+            catalogDismissed: true,
+          },
+        })
+      }
+      await transaction`
+        insert into plugin_registry_dismissals (user_id, entry_id)
+        values (${this.userId}, ${entryId})
+        on conflict (user_id, entry_id) do update
+        set dismissed_at = now()
+      `
+      return { deleted: true as const }
+    })
   }
 
   /**
@@ -313,7 +395,7 @@ export class PluginRepository {
       const configuredKeys = credentials
         .filter((credential) => Boolean(credential.credential_id))
         .map((credential) => credential.key)
-      const requiredKeys = stringArray(manifestPermissions(row.manifest_snapshot).secrets)
+      const requiredKeys = requiredCredentialKeys(row.manifest_snapshot)
       for (const method of normalizePluginMethods(row.manifest_snapshot)) {
         methods.push(projectPluginMethod({
           pluginEntryId: row.entry_id,
@@ -377,7 +459,7 @@ export class PluginRepository {
       })
     }
     const credentials = await this.credentialRows(this.sql, install.id)
-    const requiredKeys = stringArray(manifestPermissions(install.manifest_snapshot).secrets)
+    const requiredKeys = requiredCredentialKeys(install.manifest_snapshot)
     const missing = requiredKeys.filter((key) =>
       !credentials.some((credential) => credential.key === key && credential.credential_id),
     )
@@ -426,6 +508,7 @@ export class PluginRepository {
     planId: string
     idempotencyKey?: string
     highRiskConfirmed: boolean
+    credentials?: PluginCredentialInput[]
   }) {
     return this.sql.begin(async (transaction) => {
       const idempotencyKey = input.idempotencyKey ?? `plan:${input.planId}`
@@ -446,18 +529,49 @@ export class PluginRepository {
         values (
           ${publicId('pi')}, ${this.userId}, ${payload.entryId},
           ${payload.toVersion}, ${null}, ${statusForCredentials(payload.credentials)},
-          ${payload.credentials.every((credential) => credential.state !== 'missing')},
+          ${payload.credentials.every((credential) =>
+            !credential.required || credential.state !== 'missing',
+          )},
           ${jsonb(transaction, payload.manifest)},
           ${jsonb(transaction, payload.affectedWorkflowIds)}
         )
         returning id, public_id
       `
       await this.persistInstallSnapshots(transaction, created.id, payload)
+      if (input.credentials?.length) {
+        await this.configureCredentialValues(
+          transaction,
+          {
+            id: created.id,
+            entryId: payload.entryId,
+            entryName: String(payload.manifest.name ?? payload.entryId),
+          },
+          input.credentials,
+        )
+      }
+      const credentials = await this.credentialRows(transaction, created.id)
+      const requiredKeys = new Set(requiredCredentialKeys(payload.manifest))
+      const missing = credentials.some((credential) =>
+        requiredKeys.has(credential.key) && !credential.credential_id,
+      )
+      const enabled = !missing
+      await transaction`
+        update plugin_installs
+        set
+          enabled = ${enabled},
+          status = ${enabled ? 'enabled' : 'config_required'},
+          updated_at = now()
+        where user_id = ${this.userId}
+          and id = ${created.id}
+      `
       await this.appendAudit(transaction, {
         installId: created.id,
         entryId: payload.entryId,
         action: 'install',
-        metadata: auditMetadata(payload, input.planId),
+        metadata: {
+          ...auditMetadata(payload, input.planId),
+          ...credentialAuditMetadata(input.credentials),
+        },
       })
       await this.writeIdempotency(
         transaction,
@@ -470,7 +584,7 @@ export class PluginRepository {
   }
 
   /**
-   * 更新插件启停状态或配置 secret:// 凭据。
+   * 更新插件启停状态或配置凭据。
    *
    * @param installId 外部安装 ID。
    * @param input 启停状态与凭据引用。
@@ -481,46 +595,30 @@ export class PluginRepository {
       const install = await this.requireInstall(installId, transaction)
       const before = await this.credentialRows(transaction, install.id)
       if (input.credentials?.length) {
-        for (const credential of input.credentials) {
-          const expected = before.find((item) => item.key === credential.key)
-          if (!expected) {
-            throw new AppError({
-              code: 'PLUGIN_CREDENTIAL_UNKNOWN',
-              message: `manifest 未声明凭据 ${credential.key}。`,
-              status: 422,
-            })
-          }
-          const credentialId = await resolveSecretReference(
-            transaction,
-            this.userId,
-            credential.secretRef,
-            {
-              kind: credentialKind(credential.authType ?? expected.auth_type),
-              source: install.entry_name,
-            },
-          )
-          await transaction`
-            update plugin_credentials
-            set
-              credential_id = ${credentialId},
-              auth_type = ${credential.authType ?? authTypeForKind(expected.auth_type)},
-              verified_at = now(),
-              updated_at = now()
-            where user_id = ${this.userId}
-              and install_id = ${install.id}
-              and key = ${credential.key}
-          `
-        }
+        await this.configureCredentialValues(
+          transaction,
+          {
+            id: install.id,
+            entryId: install.entry_id,
+            entryName: install.entry_name,
+          },
+          input.credentials,
+          before,
+        )
       }
       const credentials = await this.credentialRows(transaction, install.id)
-      const missing = credentials.some((credential) => !credential.credential_id)
+      const requiredKeys = new Set(requiredCredentialKeys(install.manifest_snapshot))
+      const missingCredentials = credentials.filter((credential) =>
+        requiredKeys.has(credential.key) && !credential.credential_id,
+      )
+      const missing = missingCredentials.length > 0
       const requestedEnabled = input.enabled ?? install.enabled
       if (requestedEnabled && missing) {
         throw new AppError({
           code: 'PLUGIN_CREDENTIAL_REQUIRED',
           message: '必需凭据尚未配置，不能启用插件。',
           status: 409,
-          details: { missing: credentials.filter((item) => !item.credential_id).map((item) => item.key) },
+          details: { missing: missingCredentials.map((item) => item.key) },
         })
       }
       const status: PluginInstallStatus = requestedEnabled
@@ -550,7 +648,7 @@ export class PluginRepository {
         metadata: input.credentials?.length
           ? {
               keys: input.credentials.map((item) => item.key),
-              secretRefOnly: true,
+              ...credentialAuditMetadata(input.credentials),
             }
           : { enabled },
       })
@@ -716,6 +814,11 @@ export class PluginRepository {
       `
       if (existingVersion) {
         if (existingVersion.checksum === snapshot.checksum) {
+          await transaction`
+            delete from plugin_registry_dismissals
+            where user_id = ${this.userId}
+              and entry_id = ${snapshot.entry.id}
+          `
           return { status: 'unchanged' as const }
         }
         throw new AppError({
@@ -769,6 +872,11 @@ export class PluginRepository {
             schemaVersion: '1.0',
           })}
         )
+      `
+      await transaction`
+        delete from plugin_registry_dismissals
+        where user_id = ${this.userId}
+          and entry_id = ${snapshot.entry.id}
       `
       return { status: 'created' as const }
     })
@@ -834,7 +942,7 @@ export class PluginRepository {
         })
       }
       const credentials = await this.credentialRows(transaction, install.id)
-      const requiredKeys = stringArray(manifestPermissions(payload.manifest).secrets)
+      const requiredKeys = requiredCredentialKeys(payload.manifest)
       const missing = requiredKeys.filter(
         (key) => !credentials.some((credential) => credential.key === key && credential.credential_id),
       )
@@ -927,7 +1035,9 @@ export class PluginRepository {
       .forEach((dependency) => blockers.push(`依赖冲突：${dependency.chain ?? dependency.name}`))
     const highRisk = permissions.some((permission) => permission.highRisk)
     const warnings = [
-      ...(credentials.some((credential) => credential.state === 'missing')
+      ...(credentials.some((credential) =>
+        credential.required && credential.state === 'missing',
+      )
         ? ['安装后将进入需配置状态，补齐凭据前不能启用。']
         : []),
       ...(affectedWorkflowIds.length
@@ -1005,25 +1115,24 @@ export class PluginRepository {
     manifest: Record<string, unknown>,
     installInternalId?: string,
   ) {
-    const keys = stringArray(manifestPermissions(manifest).secrets)
+    const definitions = credentialDefinitions(manifest)
     const existing = installInternalId
       ? await this.credentialRows(this.sql, installInternalId)
       : []
-    return keys.map((key): CredentialDto => {
-      const credential = existing.find((item) => item.key === key)
+    return definitions.map((definition): CredentialDto => {
+      const credential = existing.find((item) => item.key === definition.key)
       const state = credential?.credential_id
         ? expiring(credential.expires_at)
           ? 'expiring'
           : 'configured'
         : 'missing'
       return {
-        key,
+        ...definition,
         authType: authTypeForKind(credential?.auth_type ?? 'api_key'),
         state,
         masked: credential?.masked_hint ?? undefined,
         expiresAt: iso(credential?.expires_at),
         verifiedAt: iso(credential?.verified_at),
-        required: true,
       }
     })
   }
@@ -1159,6 +1268,20 @@ export class PluginRepository {
   }
 
   /**
+   * 查询当前用户已从插件目录隐藏的条目。
+   *
+   * @returns registry entry_id 集合。
+   */
+  private async dismissedEntryIds() {
+    const rows = await this.sql<Array<{ entry_id: string }>>`
+      select entry_id
+      from plugin_registry_dismissals
+      where user_id = ${this.userId}
+    `
+    return new Set(rows.map((row) => row.entry_id))
+  }
+
+  /**
    * 查询全部或单个插件的 registry 版本。
    *
    * @param entryId 可选 registry entry_id。
@@ -1196,6 +1319,90 @@ export class PluginRepository {
         and pc.install_id = ${installInternalId}
       order by pc.key
     `
+  }
+
+  /**
+   * 在一个事务内写入插件凭据并更新安装映射。
+   *
+   * @param transaction 当前事务。
+   * @param install 安装内部 ID、插件和展示名称。
+   * @param input 待写入的真实值或兼容引用。
+   * @param rows 已读取的凭据占位；缺省时重新读取。
+   */
+  private async configureCredentialValues(
+    transaction: Transaction,
+    install: {
+      id: string
+      entryId: string
+      entryName: string
+    },
+    input: PluginCredentialInput[],
+    rows?: PluginCredentialRow[],
+  ) {
+    const before = rows ?? await this.credentialRows(transaction, install.id)
+    for (const credential of input) {
+      const expected = before.find((item) => item.key === credential.key)
+      if (!expected) {
+        throw new AppError({
+          code: 'PLUGIN_CREDENTIAL_UNKNOWN',
+          message: `manifest 未声明凭据 ${credential.key}。`,
+          status: 422,
+        })
+      }
+      if (
+        credential.value !== undefined
+        && !credential.value.trim()
+      ) {
+        throw new AppError({
+          code: 'PLUGIN_CREDENTIAL_VALUE_REQUIRED',
+          message: `凭据 ${credential.key} 不能为空。`,
+          status: 422,
+        })
+      }
+      const authType =
+        credential.authType ?? authTypeForKind(expected.auth_type)
+      const credentialId = credential.value !== undefined
+        ? (await storePluginCredential(
+            transaction,
+            this.userId,
+            {
+              entryId: install.entryId,
+              credentialKey: credential.key,
+              value: credential.value,
+              authType,
+              source: install.entryName,
+            },
+          )).credentialId
+        : credential.secretRef
+          ? await resolveSecretReference(
+              transaction,
+              this.userId,
+              credential.secretRef,
+              {
+                kind: credentialKind(authType),
+                source: install.entryName,
+              },
+            )
+          : undefined
+      if (!credentialId) {
+        throw new AppError({
+          code: 'PLUGIN_CREDENTIAL_VALUE_REQUIRED',
+          message: `凭据 ${credential.key} 缺少 value 或 secretRef。`,
+          status: 422,
+        })
+      }
+      await transaction`
+        update plugin_credentials
+        set
+          credential_id = ${credentialId},
+          auth_type = ${authType},
+          verified_at = now(),
+          updated_at = now()
+        where user_id = ${this.userId}
+          and install_id = ${install.id}
+          and key = ${credential.key}
+      `
+    }
   }
 
   /**
@@ -1398,9 +1605,12 @@ export class PluginRepository {
     const configuredKeys = credentials
       .filter((credential) => Boolean(credential.credential_id))
       .map((credential) => credential.key)
-    const requiredKeys = activeManifest
-      ? stringArray(manifestPermissions(activeManifest).secrets)
+    const definitions = activeManifest
+      ? credentialDefinitions(activeManifest)
       : []
+    const requiredKeys = definitions
+      .filter((credential) => credential.required)
+      .map((credential) => credential.key)
     return {
       id: entry.id,
       name: entry.name,
@@ -1420,11 +1630,12 @@ export class PluginRepository {
         activeManifest ? manifestPermissions(activeManifest) : {},
       ),
       credentials: activeManifest
-        ? requiredKeys.map((key) => ({
-            key,
+        ? definitions.map((definition) => ({
+            ...definition,
             authType: 'api-key' as const,
-            state: configuredKeys.includes(key) ? 'configured' as const : 'missing' as const,
-            required: true,
+            state: configuredKeys.includes(definition.key)
+              ? 'configured' as const
+              : 'missing' as const,
           }))
         : [],
       tools: activeManifest ? normalizeTools(activeManifest.tools) : [],
@@ -1501,19 +1712,24 @@ export class PluginRepository {
       enabled: row.enabled,
       status: row.status,
       affectedWorkflows: row.affected_workflows,
-      credentials: credentials.map((credential): CredentialDto => ({
-        key: credential.key,
-        authType: authTypeForKind(credential.auth_type),
-        state: credential.credential_id
-          ? expiring(credential.expires_at)
-            ? 'expiring'
-            : 'configured'
-          : 'missing',
-        masked: credential.masked_hint ?? undefined,
-        expiresAt: iso(credential.expires_at),
-        verifiedAt: iso(credential.verified_at),
-        required: true,
-      })),
+      credentials: credentialDefinitions(row.manifest_snapshot)
+        .map((definition): CredentialDto => {
+          const credential = credentials.find(
+            (item) => item.key === definition.key,
+          )
+          return {
+            ...definition,
+            authType: authTypeForKind(credential?.auth_type ?? 'api_key'),
+            state: credential?.credential_id
+              ? expiring(credential.expires_at)
+                ? 'expiring'
+                : 'configured'
+              : 'missing',
+            masked: credential?.masked_hint ?? undefined,
+            expiresAt: iso(credential?.expires_at),
+            verifiedAt: iso(credential?.verified_at),
+          }
+        }),
       permissions: Object.fromEntries(
         permissions.map((permission) => [
           String(permission.value.group ?? permission.permission),
@@ -1552,6 +1768,62 @@ function manifestPermissions(manifest: Record<string, unknown>) {
   return permissions && typeof permissions === 'object' && !Array.isArray(permissions)
     ? permissions as Record<string, unknown>
     : {}
+}
+
+/**
+ * 读取插件凭据键与 Dify 导入时保留的字段元数据。
+ *
+ * 旧 manifest 没有 credentialFields，此时所有 secrets 仍按必填密钥处理。
+ *
+ * @param manifest 插件 manifest。
+ * @returns 按 secrets 顺序排列的凭据定义。
+ */
+function credentialDefinitions(
+  manifest: Record<string, unknown>,
+): CredentialDefinition[] {
+  const permissions = manifestPermissions(manifest)
+  const keys = stringArray(permissions.secrets)
+  const fields = Array.isArray(permissions.credentialFields)
+    ? permissions.credentialFields.map(asRecord)
+    : []
+  return keys.map((key) => {
+    const field = fields.find((item) => String(item.key ?? '') === key) ?? {}
+    const options = Array.isArray(field.options)
+      ? field.options.map(asRecord).flatMap((option) => {
+          const value = String(option.value ?? '').trim()
+          if (!value) return []
+          return [{
+            label: String(option.label ?? '').trim() || value,
+            value,
+          }]
+        })
+      : []
+    const defaultValue = optionalString(field.default)
+    const placeholder = optionalString(field.placeholder)
+    const help = optionalString(field.help)
+    return {
+      key,
+      label: optionalString(field.label) ?? key,
+      required: field.required !== false,
+      type: optionalString(field.type) ?? 'secret-input',
+      options,
+      ...(defaultValue === undefined ? {} : { default: defaultValue }),
+      ...(placeholder === undefined ? {} : { placeholder }),
+      ...(help === undefined ? {} : { help }),
+    }
+  })
+}
+
+/**
+ * 返回插件真正必需配置的凭据键。
+ *
+ * @param manifest 插件 manifest。
+ * @returns 必填凭据键。
+ */
+function requiredCredentialKeys(manifest: Record<string, unknown>) {
+  return credentialDefinitions(manifest)
+    .filter((credential) => credential.required)
+    .map((credential) => credential.key)
 }
 
 /**
@@ -1697,7 +1969,9 @@ function planKind(action: PluginPlanAction): OperationPlanKind {
  * @returns 安装状态。
  */
 function statusForCredentials(credentials: CredentialDto[]): PluginInstallStatus {
-  return credentials.some((credential) => credential.state === 'missing')
+  return credentials.some((credential) =>
+    credential.required && credential.state === 'missing',
+  )
     ? 'config_required'
     : 'enabled'
 }
@@ -1716,6 +1990,23 @@ function auditMetadata(payload: InstallPlanPayload, planId: string) {
     toVersion: payload.toVersion,
     permissions: payload.permissions.map((permission) => permission.group),
     affectedWorkflows: payload.affectedWorkflowIds,
+  }
+}
+
+/**
+ * 生成不含密钥值的凭据审计字段。
+ *
+ * @param credentials 本次配置的凭据。
+ * @returns 凭据键和存储方式。
+ */
+function credentialAuditMetadata(
+  credentials?: PluginCredentialInput[],
+) {
+  if (!credentials?.length) return {}
+  return {
+    credentialKeys: credentials.map((credential) => credential.key),
+    credentialStorage: [...new Set(credentials.map((credential) =>
+      credential.value !== undefined ? 'database' : 'secret-ref'))],
   }
 }
 
@@ -1747,6 +2038,18 @@ function stringArray(value: unknown) {
   if (typeof value === 'string') return [value]
   if (!Array.isArray(value)) return [] as string[]
   return value.map(String)
+}
+
+/**
+ * 把非空字符串转为去空白文本，其他类型返回 undefined。
+ *
+ * @param value 任意值。
+ * @returns 可选字符串。
+ */
+function optionalString(value: unknown) {
+  if (typeof value !== 'string') return undefined
+  const text = value.trim()
+  return text || undefined
 }
 
 /**

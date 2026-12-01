@@ -104,6 +104,23 @@ export class ModelRepository {
   }
 
   /**
+   * 显式读取连接保存的 API Key，供编辑表单回显。
+   *
+   * 只有 metadata.type 为 model-api-key 的内部凭据会被解密；
+   * secret:// 引用和环境变量兜底密钥不会通过该接口返回。
+   *
+   * @param selector Provider 与可选连接 ID。
+   * @returns 保存的 API Key 明文，未保存时返回 null。
+   */
+  async revealApiKey(selector: ModelConnectionSelector) {
+    const row = selector.id
+      ? await this.require(selector.id)
+      : await this.requireProvider(selector.provider)
+    if (row.provider !== selector.provider) throw notFound('模型连接')
+    return { apiKey: await this.storedApiKey(row) }
+  }
+
+  /**
    * 创建模型连接并保存加密的 API Key 或 secret_ref。
    *
    * @param input 连接配置。

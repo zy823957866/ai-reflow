@@ -6,6 +6,7 @@ import {
 } from 'node:crypto'
 import { AppError } from '@ai-reflow/core'
 import { loadEnvironment } from '../../config'
+import { resolveSecretRef } from '../../secrets'
 import type { DatabaseClient } from '../client'
 import { jsonb, type Transaction } from './helpers'
 
@@ -100,6 +101,169 @@ export async function storeModelApiKey(
     returning id
   `
   return { credentialId: created.id, maskedHint }
+}
+
+/**
+ * 加密保存插件供应商凭据。
+ *
+ * 数据库只保留密文和掩码，插件安装表通过 credential_id 引用该记录。
+ * 凭据名使用随机值，避免不同插件共用 api_key 时发生唯一键冲突。
+ *
+ * @param transaction 当前数据库事务。
+ * @param userId 当前用户内部 ID。
+ * @param input 插件、凭据键、真实值和展示来源。
+ * @returns 凭据内部 ID 与掩码。
+ */
+export async function storePluginCredential(
+  transaction: Transaction,
+  userId: string,
+  input: {
+    entryId: string
+    credentialKey: string
+    value: string
+    authType: 'api-key' | 'oauth' | 'bearer'
+    source: string
+  },
+) {
+  const name = `plugin-credential-${randomBytes(6).toString('hex')}`
+  const encrypted = encryptSecret(input.value)
+  const maskedHint = pluginCredentialMask(input.source, input.value)
+  const [created] = await transaction<Array<{ id: string }>>`
+    insert into credentials (
+      user_id, name, kind, ciphertext, iv, auth_tag, key_version,
+      masked_hint, metadata
+    )
+    values (
+      ${userId}, ${name}, ${credentialKindForAuth(input.authType)},
+      ${encrypted.ciphertext}, ${encrypted.iv}, ${encrypted.authTag}, ${1},
+      ${maskedHint},
+      ${jsonb(transaction, {
+        external: false,
+        type: 'plugin-credential',
+        entryId: input.entryId,
+        credentialKey: input.credentialKey,
+      })}
+    )
+    returning id
+  `
+  return { credentialId: created.id, maskedHint }
+}
+
+/**
+ * 读取插件保存的真实凭据值。
+ *
+ * 只有 metadata 明确标记为同一插件、同一凭据键的内部凭据才会解密；
+ * 模型 API Key、入站 MCP 令牌和旧 secret:// 引用都不会从这里返回。
+ *
+ * @param sql 数据库连接或事务。
+ * @param userId 当前用户内部 ID。
+ * @param credentialId 凭据内部 ID。
+ * @param expected 插件条目与凭据键。
+ * @returns 凭据明文；类型或归属不匹配时返回 null。
+ */
+export async function readPluginCredential(
+  sql: DatabaseClient | Transaction,
+  userId: string,
+  credentialId: string,
+  expected: {
+    entryId: string
+    credentialKey: string
+  },
+) {
+  const [row] = await sql<Array<{
+    ciphertext: string
+    iv: string
+    auth_tag: string
+    metadata: Record<string, unknown> | null
+  }>>`
+    select ciphertext, iv, auth_tag, metadata
+    from credentials
+    where user_id = ${userId}
+      and id = ${credentialId}
+    limit 1
+  `
+  return decryptPluginCredential(
+    row,
+    loadEnvironment().ENCRYPTION_KEY,
+    expected,
+  )
+}
+
+/**
+ * 校验并解密插件凭据。
+ *
+ * @param row 凭据密文和 metadata。
+ * @param encryptionKey 当前部署的加密主密钥。
+ * @param expected 插件条目与凭据键。
+ * @returns 凭据明文；类型或归属不匹配时返回 null。
+ */
+export function decryptPluginCredential(
+  row: {
+    ciphertext: string
+    iv: string
+    auth_tag: string
+    metadata: Record<string, unknown> | null
+  } | undefined,
+  encryptionKey: string,
+  expected: {
+    entryId: string
+    credentialKey: string
+  },
+) {
+  if (
+    !row
+    || row.metadata?.external !== false
+    || row.metadata.type !== 'plugin-credential'
+    || row.metadata.entryId !== expected.entryId
+    || row.metadata.credentialKey !== expected.credentialKey
+  ) {
+    return null
+  }
+  return decryptSecretWithKey(row, encryptionKey)
+}
+
+/**
+ * 解析插件运行所需凭据。
+ *
+ * 新插件凭据直接从数据库解密；尚未重填的旧插件仍可回退到
+ * secret://env/NAME 引用，保证升级期间已有安装继续运行。
+ *
+ * @param sql 数据库连接或事务。
+ * @param userId 当前用户内部 ID。
+ * @param input 插件、凭据键与凭据内部 ID。
+ * @returns 明文与来源；两种来源都不可用时返回 null。
+ */
+export async function resolvePluginCredentialValue(
+  sql: DatabaseClient | Transaction,
+  userId: string,
+  input: {
+    entryId: string
+    credentialKey: string
+    credentialId: string
+  },
+) {
+  const stored = await readPluginCredential(
+    sql,
+    userId,
+    input.credentialId,
+    {
+      entryId: input.entryId,
+      credentialKey: input.credentialKey,
+    },
+  )
+  if (stored !== null) {
+    return { value: stored, source: 'database' as const }
+  }
+  const reference = await readExternalSecretReference(
+    sql,
+    userId,
+    input.credentialId,
+  )
+  if (!reference) return null
+  return {
+    value: await resolveSecretRef(reference),
+    source: 'environment' as const,
+  }
 }
 
 /**
@@ -307,4 +471,30 @@ function decryptSecretWithKey(
  */
 function maskTail(value: string) {
   return value.slice(-4).toUpperCase()
+}
+
+/**
+ * 生成不会暴露短密钥的插件凭据掩码。
+ *
+ * @param source 插件展示名称。
+ * @param value 真实凭据值。
+ * @returns 带来源和受限尾串的掩码。
+ */
+function pluginCredentialMask(source: string, value: string) {
+  const tail = value.length >= 8 ? ` ${maskTail(value)}` : ''
+  return `${source} · ••••${tail}`
+}
+
+/**
+ * 把 API 认证方式映射为数据库凭据类型。
+ *
+ * @param authType 页面认证方式。
+ * @returns 数据库 kind。
+ */
+function credentialKindForAuth(
+  authType: 'api-key' | 'oauth' | 'bearer',
+) {
+  if (authType === 'oauth') return 'oauth2'
+  if (authType === 'bearer') return 'bearer'
+  return 'api_key'
 }

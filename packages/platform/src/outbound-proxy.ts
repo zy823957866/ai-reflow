@@ -1,6 +1,22 @@
-import { EnvHttpProxyAgent, setGlobalDispatcher } from 'undici'
+import { Agent, EnvHttpProxyAgent, setGlobalDispatcher } from 'undici'
 
 let configured = false
+const directAgent = new Agent()
+
+/**
+ * 使用直连 dispatcher 发起 fetch，绕开全局 HTTP(S)_PROXY。
+ *
+ * 仅用于已确认直连可靠的公共目录服务，避免代理链路对大文件下载的干扰。
+ */
+export function fetchDirect(
+  input: string | URL | Request,
+  init?: RequestInit,
+) {
+  return fetch(
+    input,
+    { ...init, dispatcher: directAgent } as RequestInit,
+  )
+}
 
 /**
  * 让 Node 的出站 fetch 复用 HTTP(S)_PROXY 环境变量。

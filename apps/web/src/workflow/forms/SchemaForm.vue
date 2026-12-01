@@ -96,7 +96,7 @@
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem
-                    v-for="option in field.options ?? []"
+                    v-for="option in optionsFor(field)"
                     :key="option.value"
                     :value="option.value"
                   >

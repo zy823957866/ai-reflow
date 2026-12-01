@@ -3,7 +3,7 @@
     <DialogContent class="w-[min(620px,calc(100vw-28px))]">
       <DialogTitle class="m-0 text-[17px] font-700">{{ title }}</DialogTitle>
       <DialogDescription class="mb-[13px] mt-1.5 text-[12px] leading-[1.6] text-subtle">
-        API Key 使用 AES-256-GCM 加密保存，保存后只返回掩码；服务端调用时才会解密。
+        API Key 使用 AES-256-GCM 加密保存，仅编辑表单回显与服务端调用时解密。
       </DialogDescription>
 
       <form class="flex flex-col gap-[11px]" @submit.prevent="submit">
@@ -42,7 +42,7 @@
               id="model-connection-api-key"
               v-model="form.apiKey"
               :type="showApiKey ? 'text' : 'password'"
-              :disabled="submitting || clearApiKey"
+              :disabled="submitting || clearApiKey || apiKeyLoading"
               :placeholder="apiKeyPlaceholder"
               autocomplete="off"
             />
@@ -51,6 +51,7 @@
               size="icon"
               type="button"
               class="shrink-0"
+              :disabled="apiKeyLoading"
               :title="showApiKey ? '隐藏 API Key' : '显示 API Key'"
               @click="showApiKey = !showApiKey"
             >
@@ -184,6 +185,7 @@ import {
 import { Check, CircleAlert, Eye, EyeOff, LoaderCircle, RefreshCw } from 'lucide-vue-next'
 import {
   discoverModelConnection,
+  revealModelConnectionApiKey,
   type ModelConnectionFormValue,
   type ModelConnectionItem,
 } from '../api'
@@ -216,6 +218,7 @@ const form = reactive({
 })
 const showApiKey = ref(false)
 const clearApiKey = ref(false)
+const apiKeyLoading = ref(false)
 const localError = ref('')
 const modelOptions = ref<string[]>([])
 const modelOptionsOpen = ref(false)
@@ -225,17 +228,20 @@ const modelFieldRef = ref<HTMLElement | null>(null)
 const fetchingModels = ref(false)
 const modelFetchHint = ref('')
 const activeModelIndex = ref(-1)
+let apiKeyLoadId = 0
+let originalApiKey = ''
 
 const isEdit = computed(() => Boolean(props.connection))
 const title = computed(() => (isEdit.value ? '编辑模型连接' : '新增模型连接'))
 const displayError = computed(() => localError.value || props.error)
 const apiKeyPlaceholder = computed(() => {
   if (!isEdit.value) return 'sk-…'
+  if (apiKeyLoading.value) return '正在读取已保存的 API Key…'
   return props.connection?.hasApiKey ? '留空保留现有 API Key' : '输入新的 API Key'
 })
 const apiKeyHint = computed(() => {
   if (clearApiKey.value) return '保存后将删除已加密的 API Key，并回退服务端环境变量。'
-  if (isEdit.value && props.connection?.hasApiKey) return '输入新值将覆盖现有密钥；留空则保留。'
+  if (isEdit.value && props.connection?.hasApiKey) return '可直接修改；清空输入不会删除密钥，删除请勾选下方选项。'
   return '留空时回退服务端环境变量 AI_REFLOW_MODEL_API_KEY / OPENAI_API_KEY。'
 })
 const submitLabel = computed(() => {
@@ -268,9 +274,38 @@ watch(
     modelOptionsShowAll.value = false
     modelFetchHint.value = ''
     activeModelIndex.value = -1
+    void loadStoredApiKey(connection)
   },
   { immediate: true },
 )
+
+/**
+ * 编辑时读取已保存的 API Key 并回显到表单。
+ *
+ * @param connection 当前编辑连接；新建或外部凭据时不读取。
+ */
+async function loadStoredApiKey(connection: ModelConnectionItem | null) {
+  const loadId = ++apiKeyLoadId
+  originalApiKey = ''
+  form.apiKey = ''
+  apiKeyLoading.value = false
+  if (!connection?.hasApiKey || connection.secretRef) return
+  apiKeyLoading.value = true
+  try {
+    const result = await revealModelConnectionApiKey({
+      provider: connection.provider,
+      id: connection.id,
+    })
+    if (loadId !== apiKeyLoadId || !props.open) return
+    originalApiKey = result.apiKey ?? ''
+    form.apiKey = originalApiKey
+  } catch (error) {
+    if (loadId !== apiKeyLoadId || !props.open) return
+    localError.value = `API Key 读取失败：${errorText(error)}`
+  } finally {
+    if (loadId === apiKeyLoadId) apiKeyLoading.value = false
+  }
+}
 
 /**
  * 根据弹窗剩余空间决定模型下拉向上还是向下展开。
@@ -418,13 +453,18 @@ function submit() {
     localError.value = '名称与默认模型必填。'
     return
   }
+  const apiKey = form.apiKey.trim()
   emit('submit', {
     name: form.name.trim(),
     provider: form.provider,
     baseUrl: form.baseUrl.trim() || null,
     defaultModel: form.model.trim(),
     contextWindow: form.contextWindow,
-    ...(clearApiKey.value ? { clearApiKey: true } : form.apiKey.trim() ? { apiKey: form.apiKey.trim() } : {}),
+    ...(clearApiKey.value
+      ? { clearApiKey: true }
+      : apiKey && apiKey !== originalApiKey
+        ? { apiKey }
+        : {}),
   })
 }
 </script>

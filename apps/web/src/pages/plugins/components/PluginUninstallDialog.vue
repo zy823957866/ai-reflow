@@ -16,7 +16,7 @@
 import { computed, ref } from 'vue'
 import ConfirmDeleteDialog from '@/components/ConfirmDeleteDialog.vue'
 import { notifyError } from '@/shared/toast'
-import { uninstallPlugin } from '../api'
+import { deleteRegistryEntry } from '../api'
 import type {
   PluginEntry,
   PluginInstall,
@@ -35,17 +35,20 @@ const emit = defineEmits<{
 
 const pending = ref(false)
 const description = computed(() => {
-  if (!props.entry || !props.install) {
-    return '删除后运行历史、凭据 secret:// 引用和审计记录将保留。'
+  if (!props.entry) {
+    return '删除后该插件卡片将从当前列表中移除。'
   }
-  return `确定删除「${props.entry.name}」吗？会影响 ${props.install.affectedWorkflows.length} 个工作流。运行历史、凭据 secret:// 引用和审计记录将保留。`
+  if (!props.install) {
+    return `确定删除「${props.entry.name}」吗？删除后该插件卡片将从当前列表中移除。`
+  }
+  return `确定删除「${props.entry.name}」吗？将卸载当前接入，并影响 ${props.install.affectedWorkflows.length} 个工作流。运行历史、凭据和审计记录将保留。`
 })
 
 async function confirm() {
-  if (!props.install || pending.value) return
+  if (!props.entry || pending.value) return
   pending.value = true
   try {
-    await uninstallPlugin(props.install.installId)
+    await deleteRegistryEntry(props.entry.id)
     emit('uninstalled')
     emit('update:open', false)
   } catch (cause) {

@@ -69,6 +69,27 @@ const secretRefSchema = z
   .string()
   .min(1)
   .regex(/^secret:\/\/[a-zA-Z0-9._/-]+$/, '凭据必须使用 secret:// 引用。')
+export const pluginCredentialValueSchema = z
+  .string()
+  .max(8192, '凭据值不能超过 8192 个字符。')
+  .refine(
+    (value) => value.trim().length > 0,
+    '凭据值不能为空。',
+  )
+export const pluginCredentialInputSchema = z
+  .object({
+    key: z.string().trim().min(1).max(120),
+    value: pluginCredentialValueSchema.optional(),
+    secretRef: secretRefSchema.optional(),
+    authType: z.enum(['api-key', 'oauth', 'bearer']).optional(),
+  })
+  .refine(
+    (value) =>
+      Number(value.value !== undefined)
+      + Number(value.secretRef !== undefined)
+      === 1,
+    '凭据 value 和 secretRef 必须二选一。',
+  )
 const mcpHeaderValueSchema = secretRefSchema.max(2000)
 
 export const createModelConnectionSchema = z.object({
@@ -356,13 +377,7 @@ export const pluginInstallSchema = z.object({
 export const pluginInstallUpdateSchema = z.object({
   enabled: z.boolean().optional(),
   credentials: z
-    .array(
-      z.object({
-        key: z.string().trim().min(1).max(120),
-        secretRef: secretRefSchema,
-        authType: z.enum(['api-key', 'oauth', 'bearer']).optional(),
-      }),
-    )
+    .array(pluginCredentialInputSchema)
     .max(30)
     .optional(),
 })

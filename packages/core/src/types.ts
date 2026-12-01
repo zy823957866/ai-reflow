@@ -302,7 +302,7 @@ export interface NodeRuntimeServices {
     }): Promise<{
       result: unknown
       source: string
-      protocol: 'http' | 'mcp'
+      protocol: 'http' | 'mcp' | 'transform' | 'daemon'
     }>
   }
   knowledge?: {
@@ -319,6 +319,27 @@ export interface NodeRuntimeServices {
       context: string
       total: number
       warnings?: string[]
+    }>
+  }
+  skills?: {
+    /**
+     * 读取已安装技能或固定版本的运行时内容。
+     *
+     * @param input 安装 ID 或技能 ID + contentHash。
+     * @returns SKILL.md 正文与脚本声明。
+     */
+    load(input: {
+      installId?: string
+      skillId?: string
+      contentHash?: string
+    }): Promise<{
+      skillId: string
+      name: string
+      version: string
+      contentHash: string
+      body: string
+      scripts: import('./skills').SkillScriptDeclaration[]
+      type: string
     }>
   }
   agent?: AgentRuntimePort

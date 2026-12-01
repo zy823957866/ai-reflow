@@ -8,6 +8,9 @@ import {
   assertPublicNetworkHost,
   type HostLookup,
 } from './network-safety'
+import { executeDifyFeishuDocument } from './dify-feishu'
+import { executeDifyPluginRuntime } from './dify-plugin-runtime'
+import { executeDifyJsonTransform } from './plugin-transform'
 
 type FetchImpl = (
   input: string | URL | Request,
@@ -34,14 +37,59 @@ export async function executePluginMethod(input: {
   lookupImpl?: HostLookup
 }) {
   const execution = input.method.execution
-  if (!execution || execution.protocol !== 'http') {
+  if (
+    !execution
+    || (
+      execution.protocol !== 'http'
+      && execution.protocol !== 'transform'
+      && execution.protocol !== 'daemon'
+    )
+  ) {
     throw new NodeExecutionError({
       code: 'PLUGIN_PROTOCOL_NOT_SUPPORTED',
-      message: '插件方法不是受支持的 HTTP 执行协议。',
+      message: '插件方法不是受支持的执行协议。',
       nodeType: 'tool',
     })
   }
   validateRequiredArguments(input.method.inputSchema, input.arguments)
+  if (
+    execution.protocol === 'http'
+    && execution.adapter === 'dify-feishu-document'
+  ) {
+    return executeDifyFeishuDocument({
+      operation: String(execution.operation ?? ''),
+      arguments: input.arguments,
+      credentials: input.credentials,
+      allowedHosts: input.allowedHosts,
+      signal: input.signal,
+      timeoutMs: input.timeoutMs,
+      fetchImpl: input.fetchImpl,
+      lookupImpl: input.lookupImpl,
+    })
+  }
+  if (execution.protocol === 'transform') {
+    if (execution.adapter !== 'dify-json') {
+      throw new NodeExecutionError({
+        code: 'PLUGIN_TRANSFORM_ADAPTER_UNSUPPORTED',
+        message: '插件方法使用了未注册的本地转换适配器。',
+        nodeType: 'tool',
+      })
+    }
+    return executeDifyJsonTransform({
+      operation: String(execution.operation ?? ''),
+      arguments: input.arguments,
+    })
+  }
+  if (execution.protocol === 'daemon') {
+    return executeDifyPluginRuntime({
+      execution,
+      arguments: input.arguments,
+      credentials: input.credentials,
+      signal: input.signal,
+      timeoutMs: input.timeoutMs,
+      fetchImpl: input.fetchImpl,
+    })
+  }
   const rawUrl = typeof execution.url === 'string' ? execution.url : ''
   if (!rawUrl) {
     throw new NodeExecutionError({

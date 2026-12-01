@@ -6,7 +6,7 @@ import type {
 } from './types'
 
 /**
- * 当前工作流 schema 支持的 20 个内置节点类型。
+ * 当前工作流 schema 支持的内置节点类型。
  *
  * server 的模板依赖检查和设计器校验共用此清单，避免出现第二份节点目录。
  */
@@ -16,6 +16,7 @@ export const WORKFLOW_NODE_TYPES = new Set([
   'llm',
   'tool',
   'knowledge',
+  'skill',
   'condition',
   'template',
   'variable',
@@ -39,6 +40,7 @@ const OUTPUT_HANDLES: Record<string, Set<string>> = {
   llm: new Set(['out']),
   tool: new Set(['out']),
   knowledge: new Set(['out']),
+  skill: new Set(['out']),
   condition: new Set(['true', 'false', 'default']),
   template: new Set(['out']),
   variable: new Set(['out']),

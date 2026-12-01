@@ -345,6 +345,7 @@ watch(
     if (props.services.loadKnowledgeOptions) options.knowledgeBaseId = await props.services.loadKnowledgeOptions()
     if (props.services.loadMcpServers) options.serverId = await props.services.loadMcpServers()
     if (props.services.loadWorkflowOptions) options.workflowId = await props.services.loadWorkflowOptions()
+    if (props.services.loadSkillOptions) options.installId = await props.services.loadSkillOptions()
     Object.assign(serviceOptions, options)
   },
   { immediate: true },

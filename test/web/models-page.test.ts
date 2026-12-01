@@ -33,6 +33,13 @@ test('default model is an editable combobox with provider discovery', () => {
   assert.match(dialogSource, /discoverModelConnection/)
 })
 
+test('edit dialog loads the saved API Key into the form', () => {
+  assert.match(dialogSource, /revealModelConnectionApiKey/)
+  assert.match(dialogSource, /loadStoredApiKey/)
+  assert.match(dialogSource, /apiKey !== originalApiKey/)
+  assert.match(apiSource, /revealModelConnectionApiKey/)
+})
+
 test('model connection form no longer lets users edit capabilities', () => {
   assert.doesNotMatch(dialogSource, /capabilities/)
   assert.doesNotMatch(dialogSource, /CheckboxGroup/)

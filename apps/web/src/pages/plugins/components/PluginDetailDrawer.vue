@@ -217,7 +217,7 @@
             variant="destructive"
             size="sm"
             class="h-8 text-[12px]"
-            @click="$emit('uninstall', install)"
+            @click="requestUninstall(entry, install)"
           >
             <Trash2 :size="13" />
             删除
@@ -283,7 +283,7 @@ const emit = defineEmits<{
   'request-activate': [entry: PluginEntry]
   'request-credentials': [entry: PluginEntry]
   toggle: [installId: string, enabled: boolean]
-  uninstall: [install: PluginInstall]
+  uninstall: [entry: PluginEntry, install?: PluginInstall]
   'add-method': [entry: PluginEntry, method: PluginMethod]
 }>()
 
@@ -326,5 +326,9 @@ function requestCredentials(entry?: PluginEntry) {
 
 function requestActivate(entry?: PluginEntry) {
   if (entry) emit('request-activate', entry)
+}
+
+function requestUninstall(entry?: PluginEntry, install?: PluginInstall) {
+  if (entry) emit('uninstall', entry, install)
 }
 </script>

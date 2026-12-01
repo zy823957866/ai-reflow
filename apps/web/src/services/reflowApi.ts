@@ -424,6 +424,8 @@ export interface AgentDefinitionDto {
   mcpTools: AgentMcpToolConfig[]
   /** 允许调用的插件方法列表 */
   pluginMethods: AgentPluginMethodConfig[]
+  /** 挂载的已安装技能 */
+  skills?: AgentSkillConfigDto[]
   /** 单次执行的最大步数 */
   maxSteps: number
   /** 执行超时时间（毫秒） */
@@ -435,6 +437,13 @@ export interface AgentDefinitionDto {
     /** 记忆模式（不记忆 / 按会话 / 按运行） */
     mode: AgentMemoryMode
   }
+}
+
+export interface AgentSkillConfigDto {
+  installId: string
+  versionId?: string
+  contentHash?: string
+  description?: string
 }
 
 export interface AgentDto {
@@ -621,6 +630,201 @@ export interface SkillDto {
   version: string
   /** Skill 状态 */
   status: string
+  /** owner/repo */
+  source: string
+  /** 技能 slug */
+  slug: string
+  /** 官方标识 */
+  official: boolean
+  /** 安装量 */
+  installCount: number
+  /** 仓库 Star */
+  repoStars?: number
+  /** 首次收录时间 */
+  firstSeenAt?: string
+  /** 许可证 */
+  license?: string
+  /** 内容哈希 */
+  contentHash?: string
+  /** 审计摘要 */
+  audit: SkillAuditDto
+  /** 当前用户安装状态 */
+  installed?: {
+    installId: string
+    enabled: boolean
+    version: string
+    updateAvailable?: boolean
+  }
+}
+
+export interface SkillAuditFindingDto {
+  code: string
+  level: 'info' | 'warn' | 'fail'
+  message: string
+}
+
+export interface SkillAuditDto {
+  status: 'pass' | 'warn' | 'fail' | 'unknown'
+  riskLevel: 'none' | 'low' | 'medium' | 'high' | 'critical'
+  summary: string
+  findings: SkillAuditFindingDto[]
+  auditedAt?: string
+}
+
+export interface SkillFileDto {
+  path: string
+  size: number
+  sha256: string
+  text?: string
+  binary?: boolean
+}
+
+export interface SkillCatalogPageDto {
+  items: SkillDto[]
+  total: number
+  page: number
+  pageSize: number
+  facets?: {
+    sources: Array<{
+      value: string
+      count: number
+    }>
+  }
+}
+
+export interface WebSkillDto {
+  id: string
+  name: string
+  source: string
+  slug: string
+  summary: string
+  category: string
+  categoryLabel: string
+  categories: string[]
+  installs: number
+  official: boolean
+  sourceUrl: string
+}
+
+export interface WebSkillCatalogPageDto {
+  items: WebSkillDto[]
+  total: number
+  page: number
+  pageSize: number
+  facets: {
+    categories: Array<{
+      value: string
+      label: string
+      count: number
+    }>
+    sources: Array<{
+      value: string
+      count: number
+    }>
+  }
+}
+
+export interface SkillDetailDto extends SkillDto {
+  sourceUrl?: string
+  sourceSubdir?: string
+  readme?: string
+  files: SkillFileDto[]
+  scripts: Array<Record<string, unknown>>
+  versions: Array<{
+    version: string
+    commit: string
+    contentHash: string
+    createdAt: string
+  }>
+  audits: SkillAuditDto[]
+  related: Array<{ id: string; name: string; summary: string }>
+}
+
+export interface SkillPreviewSkillDto {
+  skillId: string
+  slug: string
+  name: string
+  description: string
+  version: string
+  license: string
+  path: string
+  contentHash: string
+  body: string
+  type: string
+  files: SkillFileDto[]
+  scripts: Array<Record<string, unknown>>
+  audit: SkillAuditDto
+}
+
+export interface SkillImportPreviewDto {
+  previewId: string
+  source: string
+  sourceUrl: string
+  commit: string
+  ref?: string
+  sourceSubdir?: string
+  expiresAt: string
+  skills: SkillPreviewSkillDto[]
+}
+
+export interface SkillInstallPlanDto {
+  planId: string
+  expiresAt: string
+  canInstall: boolean
+  blockers: string[]
+  skills: Array<{
+    skillId: string
+    name: string
+    version: string
+    contentHash: string
+    auditStatus: string
+    auditSummary: string
+  }>
+}
+
+export interface SkillInstallDto {
+  installId: string
+  skillId: string
+  name: string
+  source: string
+  slug: string
+  type: string
+  version: string
+  contentHash: string
+  enabled: boolean
+  audit: SkillAuditDto
+  mountCount: number
+  installedAt: string
+  updatedAt: string
+}
+
+export interface SkillMountDto {
+  id: string
+  installId: string
+  skillName: string
+  agentId: string
+  agentName: string
+  createdAt: string
+}
+
+export interface SkillUpdateCheckDto {
+  previewId: string
+  expiresAt: string
+  commit: string
+  currentVersion: string
+  currentContentHash: string
+  latestVersion: string
+  latestContentHash: string
+  changed: boolean
+  audit: SkillAuditDto
+  files: SkillFileDto[]
+  changes: {
+    addedFiles: string[]
+    removedFiles: string[]
+    addedFindings: SkillAuditFindingDto[]
+    previousAuditStatus: string
+    nextAuditStatus: string
+  }
 }
 
 export interface McpServerDto {
@@ -1069,7 +1273,7 @@ export interface PluginMethodDescriptorDto {
   /** 凭据状态 */
   credentialState: PluginMethodCredentialState
   /** 运行时协议 */
-  protocol: 'http' | 'mcp' | 'unavailable'
+  protocol: 'http' | 'mcp' | 'transform' | 'unavailable'
   /** 当前是否可以添加并执行 */
   available: boolean
 }
@@ -1085,6 +1289,8 @@ export type PluginKindDto =
 export type PluginCredentialDto = {
   /** 凭据键名 */
   key: string
+  /** 凭据显示名称 */
+  label?: string
   /** 认证类型（API Key / OAuth / Bearer） */
   authType: 'api-key' | 'oauth' | 'bearer'
   /** 凭据状态（缺失 / 已配置 / 即将过期） */
@@ -1097,6 +1303,16 @@ export type PluginCredentialDto = {
   verifiedAt?: string
   /** 是否必需 */
   required: boolean
+  /** Dify 凭据控件类型 */
+  type?: 'secret-input' | 'select' | 'text-input' | string
+  /** 下拉选项 */
+  options?: Array<{ label: string; value: string }>
+  /** 默认值 */
+  default?: string
+  /** 输入提示 */
+  placeholder?: string
+  /** 字段说明 */
+  help?: string
 }
 
 export type PluginPermissionDto = {
@@ -1468,6 +1684,22 @@ export function updateModelConnection(
 }
 
 /**
+ * 读取单个模型连接保存的 API Key，仅供编辑表单回显。
+ *
+ * @param selector Provider 与可选模型连接 ID。
+ * @returns 已保存的 API Key 明文；未保存时为空。
+ */
+export function revealModelConnectionApiKey(selector: ModelConnectionSelector) {
+  return apiGet<{ apiKey: string | null }>(
+    '/api/model-connections/model_setting/api-key',
+    {
+      provider: selector.provider,
+      ...(selector.id ? { id: selector.id } : {}),
+    },
+  )
+}
+
+/**
  * 删除模型连接。
  *
  * @param selector Provider 与可选模型连接 ID。
@@ -1743,12 +1975,246 @@ export function getKnowledgeSource(documentId: string) {
 }
 
 /**
- * 查询 P1 Skills 目录。
+ * 分页查询技能市场目录。
  *
- * @returns Skills 目录条目。
+ * @param query 搜索、筛选、排序与分页。
+ * @returns 当前页技能。
  */
-export function listSkills() {
-  return apiGet<SkillDto[]>('/api/skills')
+export function listSkills(query: {
+  q?: string
+  type?: string
+  source?: string
+  visibility?: string
+  official?: boolean
+  audit?: string
+  sort?: 'name' | 'installs' | 'updated'
+  page?: number
+  pageSize?: number
+} = {}) {
+  return apiGet<SkillCatalogPageDto>('/api/skills', {
+    ...query,
+    official: query.official ? '1' : undefined,
+  })
+}
+
+/**
+ * 查询 skills.sh 网页技能目录。
+ *
+ * @param query 搜索、分类、来源与分页。
+ * @returns 网页技能卡片与筛选分面。
+ */
+export function listWebSkills(query: {
+  q?: string
+  category?: string
+  source?: string
+  page?: number
+  pageSize?: number
+} = {}) {
+  return apiGet<WebSkillCatalogPageDto>('/api/skills/web', query)
+}
+
+/**
+ * 查询技能详情。
+ *
+ * @param id owner/repo/slug。
+ * @returns 文件、审计与版本历史。
+ */
+export function getSkillDetail(id: string) {
+  return apiGet<SkillDetailDto>('/api/skills/detail', { id })
+}
+
+/**
+ * 从当前用户的技能目录删除技能；已安装时先卸载。
+ *
+ * @param id owner/repo/slug。
+ * @returns 删除确认。
+ */
+export function deleteCatalogSkill(id: string) {
+  return apiDelete<{ deleted: true }>(`/api/skills/${encodeURIComponent(id)}`)
+}
+
+/**
+ * 预览 GitHub 或 skills.sh 来源。
+ *
+ * @param input 来源与可选 ref。
+ * @returns 仓库内可导入技能。
+ */
+export function previewSkillImport(input: {
+  sourceUrl: string
+  ref?: string
+}) {
+  return apiPost<SkillImportPreviewDto>('/api/skill-imports/preview', input)
+}
+
+/**
+ * 预览本地技能压缩包。
+ *
+ * @param file 包含 SKILL.md 的 ZIP 包。
+ * @returns 可安装的技能预览。
+ */
+export function previewLocalSkillImport(file: File) {
+  const formData = new FormData()
+  formData.append('file', file)
+  return apiUpload<SkillImportPreviewDto>('/api/skill-imports/local', formData)
+}
+
+/**
+ * 基于预览创建安装计划。
+ *
+ * @param input 预览与选中技能。
+ * @returns 待确认计划。
+ */
+export function createSkillInstallPlan(input: {
+  previewId: string
+  skillIds: string[]
+}) {
+  return apiPost<SkillInstallPlanDto>('/api/skill-install-plans', input)
+}
+
+/**
+ * 执行技能安装计划。
+ *
+ * @param input 计划、幂等键与高风险确认。
+ * @returns 新安装记录。
+ */
+export function installSkills(input: {
+  planId: string
+  idempotencyKey?: string
+  highRiskConfirmed?: boolean
+  confirmationReason?: string
+}) {
+  return apiPost<SkillInstallDto[]>('/api/skill-installs', input)
+}
+
+/**
+ * 查询已安装技能。
+ *
+ * @returns 当前用户安装记录。
+ */
+export function listSkillInstalls() {
+  return apiGet<SkillInstallDto[]>('/api/skill-installs')
+}
+
+/**
+ * 启用或停用技能。
+ *
+ * @param installId 安装 ID。
+ * @param enabled 是否启用。
+ * @returns 更新后的安装记录。
+ */
+export function updateSkillInstall(installId: string, enabled: boolean) {
+  return apiPatch<SkillInstallDto>(`/api/skill-installs/${installId}`, {
+    enabled,
+  })
+}
+
+/**
+ * 卸载技能。
+ *
+ * @param installId 安装 ID。
+ * @returns 卸载确认。
+ */
+export function uninstallSkill(installId: string) {
+  return apiDelete<{ deleted: true }>(`/api/skill-installs/${installId}`)
+}
+
+/**
+ * 检查技能上游更新。
+ *
+ * @param installId 安装 ID。
+ * @returns 新版预览与文件差异。
+ */
+export function checkSkillUpdate(installId: string) {
+  return apiPost<SkillUpdateCheckDto>(
+    `/api/skill-installs/${installId}/check-update`,
+  )
+}
+
+/**
+ * 创建技能升级计划。
+ *
+ * @param installId 安装 ID。
+ * @param previewId 更新预览 ID。
+ * @returns 升级计划。
+ */
+export function createSkillUpgradePlan(
+  installId: string,
+  previewId: string,
+) {
+  return apiPost<SkillInstallPlanDto>(
+    `/api/skill-installs/${installId}/upgrade-plan`,
+    { previewId },
+  )
+}
+
+/**
+ * 执行技能升级。
+ *
+ * @param installId 安装 ID。
+ * @param input 计划与高风险确认。
+ * @returns 更新后的安装记录。
+ */
+export function upgradeSkill(
+  installId: string,
+  input: {
+    planId: string
+    idempotencyKey?: string
+    highRiskConfirmed?: boolean
+    confirmationReason?: string
+  },
+) {
+  return apiPost<SkillInstallDto>(
+    `/api/skill-installs/${installId}/upgrade`,
+    input,
+  )
+}
+
+/**
+ * 查询技能挂载。
+ *
+ * @param query 按安装或 Agent 过滤。
+ * @returns 挂载列表。
+ */
+export function listSkillMounts(query: {
+  installId?: string
+  agentId?: string
+} = {}) {
+  return apiGet<SkillMountDto[]>('/api/skill-mounts', query)
+}
+
+/**
+ * 把技能挂载到 Agent。
+ *
+ * @param installId 安装 ID。
+ * @param agentId Agent ID。
+ * @returns 新挂载。
+ */
+export function mountSkill(installId: string, agentId: string) {
+  return apiPost<SkillMountDto>('/api/skill-mounts', { installId, agentId })
+}
+
+/**
+ * 解除技能挂载。
+ *
+ * @param mountId 挂载 ID。
+ * @returns 解除确认。
+ */
+export function unmountSkill(mountId: string) {
+  return apiDelete<{ deleted: true }>(`/api/skill-mounts/${mountId}`)
+}
+
+/**
+ * 读取安装技能中的文本文件。
+ *
+ * @param installId 安装 ID。
+ * @param path 技能目录内相对路径。
+ * @returns 文件文本与内容哈希。
+ */
+export function getSkillInstallFile(installId: string, path = 'SKILL.md') {
+  return apiGet<{ path: string; content: string; contentHash: string }>(
+    `/api/skill-installs/${installId}/files`,
+    { path },
+  )
 }
 
 /**
@@ -2158,6 +2624,18 @@ export function getRegistryEntry(entryId: string) {
 }
 
 /**
+ * 从当前用户的插件目录删除卡片。
+ *
+ * @param entryId registry entry ID。
+ * @returns 删除确认。
+ */
+export function deleteRegistryEntry(entryId: string) {
+  return apiDelete<{ deleted: true }>(
+    `/api/registry/entries/${encodeURIComponent(entryId)}`,
+  )
+}
+
+/**
  * 导入经过校验的插件 JSON 快照。
  *
  * @param snapshot 插件条目、版本、权限和逐方法执行定义。
@@ -2191,15 +2669,21 @@ export interface DifyToolPreviewDto {
   title: string
   description: string
   status: 'ready' | 'needs_manual'
+  protocol: 'http' | 'transform' | 'daemon' | 'unavailable'
   reason?: string
   inputSchema: Record<string, unknown>
+  credentialKeys: string[]
 }
 
 export interface DifyCredentialPreviewDto {
   key: string
-  envName: string
   required: boolean
   label: string
+  type: 'secret-input' | 'select' | 'text-input' | string
+  options: Array<{ label: string; value: string }>
+  default?: string
+  placeholder?: string
+  help?: string
 }
 
 export interface DifyPluginPreviewDto {
@@ -2215,6 +2699,16 @@ export interface DifyPluginPreviewDto {
   network: string[]
   warnings: string[]
   snapshot?: Record<string, unknown>
+}
+
+export interface DifyImportResultDto extends PluginImportResultDto {
+  /** 一键启用后的插件安装 */
+  install?: PluginInstallDto
+  /** 导入已成功时的安装启用结果 */
+  activation?: {
+    status: 'enabled' | 'blocked'
+    blockers: string[]
+  }
 }
 
 /**
@@ -2255,8 +2749,14 @@ export function importDifyPlugin(input: {
   pluginId: string
   version?: string
   methodIds: string[]
+  activate?: boolean
+  credentials?: Array<{
+    key: string
+    value: string
+    authType?: 'api-key' | 'oauth' | 'bearer'
+  }>
 }) {
-  return apiPost<PluginImportResultDto>('/api/plugins/import/dify', input)
+  return apiPost<DifyImportResultDto>('/api/plugins/import/dify', input)
 }
 
 /**
@@ -2342,17 +2842,18 @@ export function setPluginInstallEnabled(installId: string, enabled: boolean) {
 }
 
 /**
- * 配置插件必需凭据，只提交 secret:// 引用。
+ * 配置插件必需凭据。新客户端提交真实值，旧客户端仍可提交 secret:// 引用。
  *
  * @param installId 安装 ID。
- * @param credentials 凭据 key 与 secret_ref。
+ * @param credentials 凭据 key 与 value 或兼容 secretRef。
  * @returns 更新后的安装。
  */
 export function configurePluginCredentials(
   installId: string,
   credentials: Array<{
     key: string
-    secretRef: string
+    value?: string
+    secretRef?: string
     authType?: 'api-key' | 'oauth' | 'bearer'
   }>,
 ) {
@@ -2455,7 +2956,7 @@ export function uninstallPlugin(installId: string) {
 
 export interface PluginMethodDebugDto {
   /** 实际使用的执行协议 */
-  protocol: 'http' | 'mcp'
+  protocol: 'http' | 'mcp' | 'transform'
   /** 从校验到返回的总耗时（毫秒） */
   durationMs: number
   /** 归一化后的方法返回值 */

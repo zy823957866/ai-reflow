@@ -199,6 +199,7 @@
         :agent="selectedAgent"
         :models="models"
         :knowledge-bases="knowledgeBases"
+        :skill-installs="skillInstalls"
         :saving="savingSettings"
         :error="settingsError"
         @save="saveAgent"
@@ -292,6 +293,7 @@
           :agent="selectedAgent"
           :models="models"
           :knowledge-bases="knowledgeBases"
+          :skill-installs="skillInstalls"
           :saving="savingSettings"
           :error="settingsError"
           @save="saveAgent"
@@ -329,6 +331,7 @@
           :agent="selectedAgent"
           :models="models"
           :knowledge-bases="knowledgeBases"
+          :skill-installs="skillInstalls"
           :saving="savingSettings"
           :error="settingsError"
           @save="saveAgent"
@@ -454,6 +457,7 @@ import {
   listAgentMessages,
   listAgents,
   listKnowledgeBases,
+  listSkillInstalls,
   listModelConnections,
   retryAgentMessage,
   sendAgentMessage,
@@ -465,6 +469,7 @@ import {
   type AgentMessageDto,
   type KnowledgeBaseDto,
   type ModelConnectionDto,
+  type SkillInstallDto,
 } from '@/services/reflowApi'
 import type {
   AgentCreateDraft,
@@ -487,6 +492,7 @@ const activeInvocation = ref<AgentInvocationDto>()
 const toolItems = ref<ToolTimelineItem[]>([])
 const models = ref<ModelConnectionDto[]>([])
 const knowledgeBases = ref<KnowledgeBaseDto[]>([])
+const skillInstalls = ref<SkillInstallDto[]>([])
 const loadingAgents = ref(false)
 const wideSettings = ref(false)
 const loadingConversations = ref(false)
@@ -605,16 +611,20 @@ async function loadResources() {
   loadingAgents.value = true
   pageError.value = ''
   try {
-    const [agentList, modelList, knowledgeList] = await Promise.all([
+    const [agentList, modelList, knowledgeList, skillList] = await Promise.all([
       listAgents(),
       resourcesLoaded ? Promise.resolve(models.value) : listModelConnections(),
       resourcesLoaded
         ? Promise.resolve(knowledgeBases.value)
         : listKnowledgeBases(),
+      resourcesLoaded
+        ? Promise.resolve(skillInstalls.value)
+        : listSkillInstalls(),
     ])
     agents.value = agentList
     models.value = modelList
     knowledgeBases.value = knowledgeList
+    skillInstalls.value = skillList
     resourcesLoaded = true
     if (!createDraft.modelConnectionId && modelList[0]) {
       createDraft.modelConnectionId = modelList[0].id

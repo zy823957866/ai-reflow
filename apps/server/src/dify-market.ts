@@ -2,8 +2,10 @@ import { AppError } from '@ai-reflow/core'
 import {
   allowPrivateNetworkAccess,
   assertPublicNetworkHost,
+  fetchDirect,
   type HostLookup,
 } from '@ai-reflow/platform'
+import { pluginCredentialValueSchema } from '@ai-reflow/core'
 import { z } from 'zod'
 
 const MARKETPLACE_ORIGIN = 'https://marketplace.dify.ai'
@@ -51,7 +53,24 @@ export const difyImportRequestSchema = z.object({
     .array(z.string().trim().min(1).max(80))
     .min(1, '请至少选择一个可自动转换的工具。')
     .max(100),
-})
+  activate: z.boolean().default(false),
+  credentials: z
+    .array(
+      z.object({
+        key: z.string().trim().min(1).max(120),
+        value: pluginCredentialValueSchema,
+        authType: z.enum(['api-key', 'oauth', 'bearer']).optional(),
+      }).strict(),
+    )
+    .max(30)
+    .optional(),
+}).refine(
+  (input) => !input.credentials?.length || input.activate,
+  {
+    message: '随导入提交凭据时必须在同一请求中完成安装启用。',
+    path: ['activate'],
+  },
+)
 
 export type DifyMarketQuery = z.infer<typeof difyMarketQuerySchema>
 
@@ -81,6 +100,7 @@ export interface DifyPluginDetail {
   brief: string
   iconUrl: string
   version: string
+  packageIdentifier: string
   installCount: number
   tags: string[]
 }
@@ -112,6 +132,7 @@ const marketPluginSchema = z.object({
   tags: z.array(marketTagSchema).nullable().optional(),
   install_count: z.coerce.number().nullable().optional(),
   latest_version: z.string().nullable().optional(),
+  latest_package_identifier: z.string().nullable().optional(),
   version_updated_at: z.string().nullable().optional(),
 })
 
@@ -225,6 +246,7 @@ export async function fetchDifyPluginDetail(
     brief: item.brief,
     iconUrl: item.iconUrl,
     version: item.version,
+    packageIdentifier: plugin.latest_package_identifier ?? '',
     installCount: item.installCount,
     tags: item.tags,
   }
@@ -305,7 +327,7 @@ async function requestMarketResponse(
   }
   let response: Response
   try {
-    response = await (options.fetchImpl ?? fetch)(target, {
+    response = await (options.fetchImpl ?? fetchDirect)(target, {
       ...init,
       signal: AbortSignal.timeout(options.timeoutMs ?? 30_000),
       redirect: 'manual',

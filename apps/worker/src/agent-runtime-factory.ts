@@ -164,6 +164,7 @@ export function createAgentRuntimeFactory(
   const runtime = createAgentRuntime({
     chat,
     knowledge: input.services.knowledge,
+    skills: input.services.skills,
     mcp: input.services.mcp,
     plugins: input.services.plugins,
     checkpointer: input.checkpointer,

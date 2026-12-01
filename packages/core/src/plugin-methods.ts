@@ -1,4 +1,9 @@
-export type PluginMethodRuntimeProtocol = 'http' | 'mcp' | 'unavailable'
+export type PluginMethodRuntimeProtocol =
+  | 'http'
+  | 'mcp'
+  | 'transform'
+  | 'daemon'
+  | 'unavailable'
 
 export type PluginMethodCredentialState =
   | 'not_installed'
@@ -13,12 +18,17 @@ export interface PluginMethodAnnotations {
 }
 
 export interface PluginMethodExecution extends Record<string, unknown> {
-  protocol: 'http' | 'mcp'
+  protocol: 'http' | 'mcp' | 'transform' | 'daemon'
   adapter?: string
+  operation?: string
   method?: string
   url?: string
   serverId?: string
   toolName?: string
+  pluginId?: string
+  pluginUniqueIdentifier?: string
+  provider?: string
+  credentialType?: string
 }
 
 export interface PluginMethodDefinition {
@@ -215,7 +225,14 @@ export function pluginMethodAddability(
 
 function normalizeExecution(value: unknown): PluginMethodExecution | undefined {
   const record = asRecord(value)
-  if (record.protocol !== 'http' && record.protocol !== 'mcp') return undefined
+  if (
+    record.protocol !== 'http'
+    && record.protocol !== 'mcp'
+    && record.protocol !== 'transform'
+    && record.protocol !== 'daemon'
+  ) {
+    return undefined
+  }
   return {
     ...record,
     protocol: record.protocol,

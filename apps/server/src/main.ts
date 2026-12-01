@@ -8,6 +8,7 @@ import {
   ExecutionContext,
   ExceptionFilter,
   Get,
+  Header,
   Headers,
   HttpCode,
   HttpException,
@@ -43,6 +44,12 @@ import {
   pluginLifecycleSchema,
   productionRunSchema,
   publishWorkflowSchema,
+  skillInstallInputSchema,
+  skillInstallPlanInputSchema,
+  skillInstallUpdateSchema,
+  skillMountInputSchema,
+  skillSourceInputSchema,
+  skillUpgradePlanInputSchema,
   templateClonePlanSchema,
   templateCloneSchema,
   updateKnowledgeBaseSchema,
@@ -73,12 +80,15 @@ import {
   ModelRepository,
   PluginRepository,
   RunRepository,
+  SkillRepository,
   TemplateRepository,
   WorkflowRepository,
   UserRepository,
   configureOutboundProxy,
+  createObjectStorage,
   createDatabase,
   debugPluginMethod,
+  ensureDifyPluginInstalled,
   loadEnvironment,
   resolveMcpRequestUserId,
   verifyPassword,
@@ -118,6 +128,16 @@ import {
   selectReadyMethods,
   unzipDifyPackage,
 } from './dify-plugin'
+import {
+  activateImportedDifyPlugin,
+  validateDifyActivationCredentials,
+} from './dify-import'
+import {
+  buildLocalSkillImportPreview,
+  buildSkillImportPreview,
+  buildSkillUpdatePreview,
+} from './skill-import'
+import { listWebSkills } from './skills-sh-catalog'
 import {
   assertAdmin,
   assertCanChangeUserStatus,
@@ -678,6 +698,19 @@ class ApiController {
   }
 
   /**
+   * 创建技能市场、安装与挂载仓库。
+   *
+   * @returns 技能仓库。
+   */
+  private skills() {
+    return new SkillRepository(
+      this.database.sql,
+      this.currentUserId(),
+      createObjectStorage(),
+    )
+  }
+
+  /**
    * 下载并静态解析一个 Dify 工具插件包。
    *
    * 预览和正式导入共用该流程，导入时由服务端重新解析，不信任前端快照。
@@ -690,10 +723,16 @@ class ApiController {
     const detail = await fetchDifyPluginDetail(pluginId)
     const resolvedVersion = version ?? detail.version
     const packageBytes = await downloadDifyPlugin(pluginId, resolvedVersion)
-    return buildDifyPluginPreview({
+    const runtimeEnabled = Boolean(
+      String(process.env.PLUGIN_DAEMON_URL ?? '').trim()
+      && String(process.env.PLUGIN_DAEMON_KEY ?? '').trim(),
+    )
+    const preview = buildDifyPluginPreview({
       files: unzipDifyPackage(packageBytes),
       pluginId,
       version: resolvedVersion,
+      packageIdentifier: detail.packageIdentifier,
+      runtimeEnabled,
       detail: {
         name: detail.name,
         publisher: detail.publisher,
@@ -702,6 +741,7 @@ class ApiController {
         tags: detail.tags,
       },
     })
+    return { preview, packageBytes, packageIdentifier: detail.packageIdentifier }
   }
 
   /**
@@ -1588,6 +1628,19 @@ class ApiController {
   }
 
   /**
+   * 读取单个模型连接保存的 API Key，仅供编辑表单回显。
+   *
+   * @param query Provider 与可选连接 ID。
+   * @returns 已保存的 API Key 明文；secret_ref 或环境变量兜底时为空。
+   */
+  @Get('model-connections/model_setting/api-key')
+  @Header('Cache-Control', 'no-store')
+  revealModelConnectionApiKey(@Query() query: Record<string, string>) {
+    const selector = parseBody(modelSettingSelectorSchema, query)
+    return this.modelsRepository().revealApiKey(selector)
+  }
+
+  /**
    * 创建模型连接。
    *
    * @param body 连接配置、API Key 或 secret_ref。
@@ -2055,6 +2108,17 @@ class ApiController {
   }
 
   /**
+   * 从当前用户的插件目录删除卡片。
+   *
+   * @param id registry entry_id。
+   * @returns 删除确认。
+   */
+  @Delete('registry/entries/:id')
+  deleteRegistryEntry(@Param('id') id: string) {
+    return this.plugins().dismissEntry(id)
+  }
+
+  /**
    * 查询指定 registry 版本的不可变 manifest。
    *
    * @param id registry entry_id。
@@ -2300,7 +2364,8 @@ class ApiController {
   async difyPreview(@Query() query: Record<string, string>) {
     assertAdmin(this.request.authUser)
     const input = parseBody(difyPreviewQuerySchema, query)
-    return this.loadDifyPreview(input.pluginId, input.version)
+    const loaded = await this.loadDifyPreview(input.pluginId, input.version)
+    return loaded.preview
   }
 
   /**
@@ -2314,11 +2379,76 @@ class ApiController {
   async importDifyPlugin(@Body() body: unknown) {
     assertAdmin(this.request.authUser)
     const input = parseBody(difyImportRequestSchema, body)
-    const preview = await this.loadDifyPreview(input.pluginId, input.version)
+    const { preview, packageBytes, packageIdentifier } =
+      await this.loadDifyPreview(input.pluginId, input.version)
     const snapshot = selectReadyMethods(preview, input.methodIds)
-    return this.plugins().importSnapshot(
-      preparePluginSnapshot(snapshot),
+    const usesRuntime = preview.tools.some(
+      (tool) =>
+        input.methodIds.includes(tool.id) && tool.protocol === 'daemon',
     )
+    if (usesRuntime) {
+      await ensureDifyPluginInstalled({
+        packageBytes,
+        pluginId: input.pluginId,
+        packageIdentifier,
+      })
+    }
+    const prepared = preparePluginSnapshot(snapshot)
+    const permissions =
+      snapshot.permissions && typeof snapshot.permissions === 'object'
+        ? snapshot.permissions as Record<string, unknown>
+        : {}
+    const allowedKeys = Array.isArray(permissions.secrets)
+      ? permissions.secrets.map(String)
+      : []
+    const requiredKeys = allowedKeys.filter((key) =>
+      preview.credentials.find((credential) => credential.key === key)?.required
+        !== false,
+    )
+    const credentials = input.activate
+      ? validateDifyActivationCredentials({
+          declaredKeys: preview.credentials.map((credential) => credential.key),
+          allowedKeys,
+          requiredKeys,
+          credentials: input.credentials ?? [],
+        })
+      : []
+    const imported = await this.plugins().importSnapshot(prepared)
+    if (!input.activate) return imported
+    const repository = this.plugins()
+    try {
+      const activation = await activateImportedDifyPlugin({
+        entryId: imported.entry.id,
+        version: imported.version.version,
+        credentials,
+        listInstalls: () => repository.listInstalls(),
+        createInstallPlan: (plan) => repository.createInstallPlan(plan),
+        install: (install) => repository.install(install),
+        updateInstall: (installId, update) =>
+          repository.updateInstall(installId, update),
+      })
+      return { ...imported, ...activation }
+    } catch (error) {
+      const appError = error instanceof AppError
+        ? error
+        : new AppError({
+            code: 'DIFY_PLUGIN_INSTALL_FAILED',
+            message: error instanceof Error ? error.message : String(error),
+            status: 500,
+          })
+      throw new AppError({
+        code: appError.code,
+        message: appError.message,
+        status: appError.status,
+        retryable: appError.retryable,
+        details: {
+          ...appError.details,
+          entryId: imported.entry.id,
+          imported: true,
+        },
+        issues: appError.issues,
+      })
+    }
   }
 
   /**
@@ -2336,8 +2466,269 @@ class ApiController {
    * @returns Skills DTO。
    */
   @Get('skills')
-  skills() {
-    return this.catalog().skills()
+  skillsCatalog(@Query() query: Record<string, string>) {
+    return this.skills().listCatalog({
+      q: query.q,
+      type: query.type,
+      source: query.source,
+      visibility: query.visibility,
+      official: query.official === '1' || query.official === 'true',
+      audit: query.audit,
+      sort: query.sort === 'installs' || query.sort === 'updated'
+        ? query.sort
+        : 'name',
+      page: Number(query.page ?? 1) || 1,
+      pageSize: Number(query.pageSize ?? 24) || 24,
+    })
+  }
+
+  /**
+   * 查询 skills.sh 网页技能目录。
+   *
+   * @param query 搜索、分类、来源与分页。
+   */
+  @Get('skills/web')
+  webSkillsCatalog(@Query() query: Record<string, string>) {
+    return listWebSkills({
+      q: query.q,
+      category: query.category,
+      source: query.source,
+      page: Number(query.page ?? 1) || 1,
+      pageSize: Number(query.pageSize ?? 24) || 24,
+    })
+  }
+
+  /**
+   * 查询技能详情。
+   *
+   * @param id 技能标识。
+   */
+  @Get('skills/detail')
+  skillDetail(@Query('id') id: string) {
+    if (!id) {
+      throw new AppError({
+        code: 'SKILL_ID_REQUIRED',
+        message: '缺少技能标识。',
+        status: 422,
+      })
+    }
+    return this.skills().detail(id)
+  }
+
+  /**
+   * 从当前用户的技能目录删除技能；已安装时先卸载。
+   *
+   * @param id 技能标识。
+   * @returns 删除确认。
+   */
+  @Delete('skills/:id')
+  deleteSkill(@Param('id') id: string) {
+    return this.skills().dismissCatalogSkill(id)
+  }
+
+  /**
+   * 预览 GitHub 或 skills.sh 来源中的技能。
+   *
+   * @param body 来源地址与可选 ref。
+   */
+  @Post('skill-imports/preview')
+  previewSkillImport(@Body() body: unknown) {
+    const input = parseBody(skillSourceInputSchema, body)
+    return buildSkillImportPreview({
+      repository: this.skills(),
+      sourceUrl: input.sourceUrl,
+      ref: input.ref,
+    })
+  }
+
+  /**
+   * 预览用户上传的本地技能 ZIP。
+   *
+   * @param file 包含一个或多个 SKILL.md 的压缩包。
+   */
+  @Post('skill-imports/local')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: { fileSize: 20 * 1024 * 1024 },
+      defParamCharset: 'utf8',
+    }),
+  )
+  previewLocalSkillImport(@UploadedFile() file?: MultipartFile) {
+    if (!file) {
+      throw new AppError({
+        code: 'SKILL_FILE_REQUIRED',
+        message: '请选择包含 SKILL.md 的技能文件夹或 ZIP 包。',
+        status: 400,
+      })
+    }
+    return buildLocalSkillImportPreview({
+      repository: this.skills(),
+      archiveBytes: file.buffer,
+      filename: file.originalname,
+      userId: this.currentUserId(),
+    })
+  }
+
+  /**
+   * 创建技能安装计划。
+   *
+   * @param body 预览与选中的技能。
+   */
+  @Post('skill-install-plans')
+  createSkillInstallPlan(@Body() body: unknown) {
+    const input = parseBody(skillInstallPlanInputSchema, body)
+    return this.skills().createInstallPlan(input.previewId, input.skillIds)
+  }
+
+  /**
+   * 按计划安装技能。
+   *
+   * @param body 计划、幂等键与高风险确认。
+   */
+  @Post('skill-installs')
+  @HttpCode(201)
+  installSkills(@Body() body: unknown) {
+    return this.skills().install(parseBody(skillInstallInputSchema, body))
+  }
+
+  /**
+   * 查询已安装技能。
+   */
+  @Get('skill-installs')
+  skillInstalls() {
+    return this.skills().listInstalls()
+  }
+
+  /**
+   * 查询技能安装详情。
+   *
+   * @param id 外部安装 ID。
+   */
+  @Get('skill-installs/:id')
+  skillInstall(@Param('id') id: string) {
+    return this.skills().getInstall(id)
+  }
+
+  /**
+   * 启用或停用技能。
+   *
+   * @param id 外部安装 ID。
+   * @param body 启停状态。
+   */
+  @Patch('skill-installs/:id')
+  updateSkillInstall(@Param('id') id: string, @Body() body: unknown) {
+    return this.skills().updateInstall(
+      id,
+      parseBody(skillInstallUpdateSchema, body),
+    )
+  }
+
+  /**
+   * 卸载技能。
+   *
+   * @param id 外部安装 ID。
+   */
+  @Delete('skill-installs/:id')
+  uninstallSkill(@Param('id') id: string) {
+    return this.skills().uninstall(id)
+  }
+
+  /**
+   * 查询技能安装审计。
+   *
+   * @param id 外部安装 ID。
+   */
+  @Get('skill-installs/:id/audits')
+  skillInstallAudits(@Param('id') id: string) {
+    return this.skills().installAudits(id)
+  }
+
+  /**
+   * 读取安装技能中的文本文件。
+   *
+   * @param id 外部安装 ID。
+   * @param query 文件相对路径。
+   */
+  @Get('skill-installs/:id/files')
+  skillInstallFile(
+    @Param('id') id: string,
+    @Query('path') path?: string,
+  ) {
+    return this.skills().fileText(id, path || 'SKILL.md')
+  }
+
+  /**
+   * 检查技能上游更新。
+   *
+   * @param id 外部安装 ID。
+   */
+  @Post('skill-installs/:id/check-update')
+  checkSkillUpdate(@Param('id') id: string) {
+    return buildSkillUpdatePreview({
+      repository: this.skills(),
+      installId: id,
+    })
+  }
+
+  /**
+   * 创建技能升级计划。
+   *
+   * @param id 外部安装 ID。
+   * @param body 升级预览。
+   */
+  @Post('skill-installs/:id/upgrade-plan')
+  createSkillUpgradePlan(@Param('id') id: string, @Body() body: unknown) {
+    const input = parseBody(skillUpgradePlanInputSchema, body)
+    return this.skills().createUpgradePlan(id, input.previewId)
+  }
+
+  /**
+   * 执行技能升级。
+   *
+   * @param id 外部安装 ID。
+   * @param body 计划、幂等键与高风险确认。
+   */
+  @Post('skill-installs/:id/upgrade')
+  upgradeSkill(@Param('id') id: string, @Body() body: unknown) {
+    return this.skills().upgrade(
+      id,
+      parseBody(skillInstallInputSchema, body),
+    )
+  }
+
+  /**
+   * 查询技能挂载。
+   *
+   * @param query 按安装或 Agent 过滤。
+   */
+  @Get('skill-mounts')
+  skillMounts(@Query() query: Record<string, string>) {
+    return this.skills().listMounts({
+      installId: query.installId,
+      agentId: query.agentId,
+    })
+  }
+
+  /**
+   * 把技能挂载到 Agent。
+   *
+   * @param body 安装与 Agent 标识。
+   */
+  @Post('skill-mounts')
+  @HttpCode(201)
+  mountSkill(@Body() body: unknown) {
+    const input = parseBody(skillMountInputSchema, body)
+    return this.skills().mountToAgent(input.installId, input.agentId)
+  }
+
+  /**
+   * 解除技能挂载。
+   *
+   * @param id 挂载 ID。
+   */
+  @Delete('skill-mounts/:id')
+  unmountSkill(@Param('id') id: string) {
+    return this.skills().unmount(id)
   }
 }
 

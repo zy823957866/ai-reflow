@@ -5,13 +5,12 @@ import {
 import type { DatabaseClient } from './db/client'
 import { McpRepository } from './db/repositories/mcp-repository'
 import { PluginRepository } from './db/repositories/plugin-repository'
-import { readExternalSecretReference } from './db/repositories/credential-store'
+import { resolvePluginCredentialValue } from './db/repositories/credential-store'
 import { executePluginMethod } from './plugin-executor'
-import { resolveSecretRef } from './secrets'
 
 export interface PluginMethodDebugResult {
   /** 实际使用的执行协议 */
-  protocol: 'http' | 'mcp'
+  protocol: 'http' | 'mcp' | 'transform' | 'daemon'
   /** 从校验到返回的总耗时 */
   durationMs: number
   /** 归一化后的方法返回值 */
@@ -65,20 +64,17 @@ export async function debugPluginMethod(input: {
   }
   const credentials: Record<string, string> = {}
   for (const credential of resolved.credentials) {
-    const reference = await readExternalSecretReference(
-      input.sql,
-      input.userId,
-      credential.credentialId,
-    )
-    if (!reference) {
-      throw new NodeExecutionError({
-        code: 'PLUGIN_CREDENTIAL_MISSING',
-        message: `插件凭据 ${credential.key} 没有可解析的 secret:// 引用。`,
-        nodeType: 'tool',
-      })
-    }
+    let stored: Awaited<ReturnType<typeof resolvePluginCredentialValue>>
     try {
-      credentials[credential.key] = await resolveSecretRef(reference)
+      stored = await resolvePluginCredentialValue(
+        input.sql,
+        input.userId,
+        {
+          entryId: input.entryId,
+          credentialKey: credential.key,
+          credentialId: credential.credentialId,
+        },
+      )
     } catch (error) {
       throw new NodeExecutionError({
         code: error instanceof AppError
@@ -89,6 +85,14 @@ export async function debugPluginMethod(input: {
         retryable: false,
       })
     }
+    if (!stored) {
+      throw new NodeExecutionError({
+        code: 'PLUGIN_CREDENTIAL_MISSING',
+        message: `插件凭据 ${credential.key} 没有可用的数据库密文或 secret:// 引用。`,
+        nodeType: 'tool',
+      })
+    }
+    credentials[credential.key] = stored.value
   }
   const result = await executePluginMethod({
     method: resolved.method,
@@ -98,7 +102,7 @@ export async function debugPluginMethod(input: {
     timeoutMs: 20_000,
   })
   return {
-    protocol: 'http',
+    protocol: execution.protocol,
     durationMs: Math.round(performance.now() - startedAt),
     result,
   }

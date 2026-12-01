@@ -1,17 +1,29 @@
-import type { SkillDto } from '@/services/reflowApi'
+import type {
+  SkillDto,
+  SkillDetailDto,
+  SkillFileDto,
+  SkillInstallDto,
+  SkillPreviewSkillDto,
+  SkillUpdateCheckDto,
+} from '@/services/reflowApi'
 
 export type SkillEntry = SkillDto
-export type SkillType = 'prompt' | 'tool' | 'code'
-export type SkillVisibility = 'official' | 'verified' | 'community'
+export type SkillDetail = SkillDetailDto
+export type { SkillFileDto }
+export type SkillInstall = SkillInstallDto
+export type SkillPreviewSkill = SkillPreviewSkillDto
+export type { SkillUpdateCheckDto }
+
+export type SkillView = 'discover' | 'installed'
+export type SkillType = 'prompt' | 'tool' | 'code' | 'script' | 'hybrid'
 export type SkillTypeFilter = 'all' | SkillType
-export type SkillVisibilityFilter = 'all' | SkillVisibility
-export type SkillSortMode = 'name' | 'publisher' | 'version'
+export type SkillSortMode = 'name' | 'installs' | 'updated'
+export type SkillAuditFilter = 'all' | 'pass' | 'warn' | 'fail' | 'unknown'
 
 export interface SkillMarketFilters {
   search: string
   type: SkillTypeFilter
-  visibility: SkillVisibilityFilter
-  sort: SkillSortMode
+  source: string
 }
 
 export interface SkillTypeOption {
@@ -21,8 +33,13 @@ export interface SkillTypeOption {
 
 export interface SkillTypeMeta {
   label: string
-  shortLabel: string
   description: string
-  icon: 'prompt' | 'tool' | 'code'
+  icon: 'prompt' | 'tool' | 'code' | 'script'
   accent: 'violet' | 'mint' | 'amber'
+}
+
+export interface SkillDraftSelection {
+  skillIds: string[]
+  highRiskConfirmed: boolean
+  confirmationReason: string
 }

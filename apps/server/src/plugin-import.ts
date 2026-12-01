@@ -35,6 +35,23 @@ const methodExecutionSchema = z.discriminatedUnion('protocol', [
       toolName: z.string().trim().min(1).max(160),
     })
     .catchall(z.unknown()),
+  z
+    .object({
+      protocol: z.literal('transform'),
+      adapter: z.literal('dify-json'),
+      operation: z.enum(['parse', 'delete', 'replace', 'insert']),
+    })
+    .catchall(z.unknown()),
+  z
+    .object({
+      protocol: z.literal('daemon'),
+      pluginId: z.string().trim().min(1).max(160),
+      provider: z.string().trim().min(1).max(160),
+      toolName: z.string().trim().min(1).max(160),
+      credentialType: z.enum(['api-key', 'unauthorized']).optional(),
+      pluginUniqueIdentifier: z.string().trim().min(1).max(240).optional(),
+    })
+    .catchall(z.unknown()),
 ])
 
 const methodSchema = z

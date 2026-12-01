@@ -8,6 +8,8 @@ export type OperationPlanKind =
   | 'plugin_install'
   | 'plugin_upgrade'
   | 'plugin_rollback'
+  | 'skill_install'
+  | 'skill_upgrade'
 
 interface OperationPlanRow {
   public_id: string

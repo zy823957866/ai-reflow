@@ -1,55 +1,83 @@
 <template>
   <article
-    class="flex h-full min-h-[224px] cursor-pointer flex-col overflow-hidden rounded-[8px] border border-line bg-surface transition-colors hover:border-primary/35"
+    class="group flex h-full min-h-[176px] cursor-pointer flex-col overflow-hidden rounded-[8px] border border-line bg-surface p-4 transition-[border-color,box-shadow] hover:border-primary/35 hover:shadow-sm"
+    tabindex="0"
+    role="button"
     @click="$emit('detail', entry)"
+    @keydown.enter="$emit('detail', entry)"
   >
-    <div class="flex items-start gap-3 p-4 pb-3">
+    <div class="flex items-start gap-3">
       <span
-        class="flex h-12 w-12 shrink-0 items-center justify-center rounded-[8px]"
-        :style="iconStyle"
+        class="flex h-11 w-11 shrink-0 items-center justify-center rounded-[8px]"
+        :style="typeStyle"
       >
-        <component :is="typeIcon" :size="22" />
+        <component :is="typeIcon" :size="20" />
       </span>
       <div class="min-w-0 flex-1">
         <div class="flex min-w-0 items-center gap-1.5">
-          <h2 class="m-0 truncate text-[15px] font-700 text-ink">{{ entry.name }}</h2>
+          <h2 class="m-0 truncate text-[14px] font-700 text-ink">
+            {{ entry.name }}
+          </h2>
           <span
-            v-if="entry.visibility !== 'community'"
+            v-if="entry.official"
             class="flex shrink-0 items-center gap-0.5 rounded-[4px] bg-primary-soft px-1.5 py-0.5 text-[10px] text-primary"
           >
-            <BadgeCheck :size="11" />
-            {{ skillVisibilityLabel(entry.visibility) }}
+            <BadgeCheck :size="10" />
+            官方
           </span>
         </div>
-        <p class="mb-0 mt-1 truncate text-[11px] text-subtle">{{ entry.publisher }}</p>
+        <div class="mt-1.5 flex min-w-0 items-center gap-1.5">
+          <span
+            class="shrink-0 rounded-[4px] px-1.5 py-0.5 text-[10px] font-600"
+            :class="typeChipClass"
+          >
+            {{ typeMeta.label }}
+          </span>
+          <span class="truncate font-mono text-[10px] text-subtle">
+            {{ skillSourceLabel(entry.source) }}
+          </span>
+        </div>
       </div>
     </div>
 
-    <div class="flex flex-1 flex-col px-4 pb-3">
-      <p class="mb-0 line-clamp-2 min-h-[38px] text-[12px] leading-[1.6] text-muted">
-        {{ entry.summary }}
-      </p>
-      <div class="mt-3 flex flex-wrap items-center gap-1.5">
-        <span class="rounded-[4px] bg-primary-soft px-1.5 py-0.5 text-[11px] text-primary">
-          {{ typeMeta.label }}
+    <p class="mb-0 mt-3 line-clamp-2 min-h-[38px] text-[12px] leading-[1.6] text-muted">
+      {{ entry.summary || '暂无说明' }}
+    </p>
+
+    <div class="mt-auto flex items-center justify-between gap-2 pt-3">
+      <div class="flex min-w-0 flex-wrap items-center gap-1.5">
+        <span
+          class="rounded-[4px] px-1.5 py-0.5 text-[10px]"
+          :class="skillAuditTone(entry.audit.status)"
+        >
+          {{ skillAuditLabel(entry.audit.status) }}
         </span>
-        <span class="rounded-[4px] border border-line bg-surface px-1.5 py-0.5 text-[11px] text-subtle">
-          {{ skillVisibilityLabel(entry.visibility) }}
-        </span>
-        <span class="rounded-[4px] bg-[var(--surface-3)] px-1.5 py-0.5 font-mono text-[10px] text-subtle">
+        <span class="font-mono text-[10px] text-subtle">
           v{{ entry.version }}
         </span>
+        <span
+          v-if="entry.installed"
+          class="rounded-[4px] bg-success-soft px-1.5 py-0.5 text-[10px] text-success"
+        >
+          已安装
+        </span>
       </div>
-    </div>
-
-    <div class="flex items-center justify-between gap-2 border-t border-line px-4 py-2.5">
-      <span class="min-w-0 truncate font-mono text-[10px] text-subtle">
-        {{ entry.id }}
-      </span>
-      <span class="flex shrink-0 items-center gap-1 text-[11px] font-600 text-primary">
-        查看详情
-        <ArrowUpRight :size="12" />
-      </span>
+      <div class="flex shrink-0 items-center gap-1">
+        <span class="inline-flex items-center gap-1 text-[11px] tabular-nums text-subtle">
+          <Download :size="12" />
+          {{ compactNumber(entry.installCount) }}
+        </span>
+        <button
+          type="button"
+          class="flex h-6 w-6 items-center justify-center rounded-[4px] text-subtle transition-colors hover:bg-danger-soft hover:text-danger"
+          title="删除技能"
+          aria-label="删除技能"
+          @click.stop="$emit('delete', entry)"
+          @keydown.stop
+        >
+          <Trash2 :size="13" />
+        </button>
+      </div>
     </div>
   </article>
 </template>
@@ -57,16 +85,21 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import {
-  ArrowUpRight,
   BadgeCheck,
-  BrainCircuit,
-  Code2,
+  Braces,
+  Download,
+  Package,
+  Sparkles,
+  Trash2,
   Wrench,
 } from 'lucide-vue-next'
 import type { SkillEntry } from '../types'
 import {
+  compactNumber,
+  skillAuditLabel,
+  skillAuditTone,
+  skillSourceLabel,
   skillTypeMeta,
-  skillVisibilityLabel,
 } from '../utils'
 
 const props = defineProps<{
@@ -75,21 +108,33 @@ const props = defineProps<{
 
 defineEmits<{
   detail: [entry: SkillEntry]
+  delete: [entry: SkillEntry]
 }>()
 
 const typeMeta = computed(() => skillTypeMeta(props.entry.type))
 const typeIcon = computed(() => {
   if (typeMeta.value.icon === 'tool') return Wrench
-  if (typeMeta.value.icon === 'code') return Code2
-  return BrainCircuit
+  if (typeMeta.value.icon === 'code') return Braces
+  if (typeMeta.value.icon === 'script') return Package
+  return Sparkles
 })
-const iconStyle = computed(() => {
+
+const typeStyle = computed(() => {
   const palette = {
-    violet: ['var(--primary)', 'var(--primary-soft)'],
-    mint: ['var(--success)', 'var(--success-soft)'],
-    amber: ['var(--warning)', 'var(--warning-soft)'],
-  } as const
-  const [color, background] = palette[typeMeta.value.accent]
-  return { color, background }
+    prompt: { color: 'var(--primary)', background: 'var(--primary-soft)' },
+    tool: { color: 'var(--success)', background: 'var(--success-soft)' },
+    code: { color: 'var(--warning)', background: 'var(--warning-soft)' },
+    script: { color: 'var(--warning)', background: 'var(--warning-soft)' },
+    hybrid: { color: 'var(--warning)', background: 'var(--warning-soft)' },
+  }
+  return palette[props.entry.type as keyof typeof palette] ?? palette.prompt
+})
+
+const typeChipClass = computed(() => {
+  if (props.entry.type === 'tool') return 'bg-success-soft text-success'
+  if (['code', 'script', 'hybrid'].includes(props.entry.type)) {
+    return 'bg-warning-soft text-warning'
+  }
+  return 'bg-primary-soft text-primary'
 })
 </script>

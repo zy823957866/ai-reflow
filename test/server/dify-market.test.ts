@@ -73,6 +73,33 @@ test('Dify market search fixes category to tool, maps items and caches results',
   clearDifySearchCache()
 })
 
+test('Dify market requests use a dedicated direct dispatcher', async () => {
+  clearDifySearchCache()
+  const originalFetch = globalThis.fetch
+  let dispatcher: unknown
+  globalThis.fetch = async (_input, init) => {
+    dispatcher = (init as RequestInit & { dispatcher?: unknown }).dispatcher
+    return jsonResponse({
+      code: 0,
+      data: {
+        plugins: [],
+        total: 0,
+      },
+    })
+  }
+  try {
+    await searchDifyToolPlugins(
+      { q: '', page: 1, pageSize: 20, sort: 'install_count' },
+      { lookupImpl: PUBLIC_LOOKUP },
+    )
+  } finally {
+    globalThis.fetch = originalFetch
+    clearDifySearchCache()
+  }
+
+  assert.ok(dispatcher, 'Dify 市场请求应绕开全局代理 dispatcher')
+})
+
 test('Dify market maps rate limits, missing plugins and invalid payloads', async () => {
   await assert.rejects(
     searchDifyToolPlugins(

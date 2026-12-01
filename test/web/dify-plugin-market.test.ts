@@ -39,6 +39,23 @@ test('Dify page exposes search, sorting, pagination and preview import flow', ()
   assert.doesNotMatch(page, /<button\b|<\/button>/)
 })
 
+test('Dify page explains when a plugin has no directly importable tools', () => {
+  const page = readSource('apps/web/src/pages/plugins/dify/index.vue')
+
+  assert.match(page, /没有可导入工具/)
+  assert.match(page, /该插件的工具都需要手动适配/)
+  assert.match(page, /HTTP 请求或本地 JSON/)
+  assert.match(page, /本地转换/)
+  assert.match(page, /importHint/)
+})
+
+test('Dify preview marks credentials as skipped when no tool is importable', () => {
+  const page = readSource('apps/web/src/pages/plugins/dify/index.vue')
+
+  assert.match(page, /不会导入/)
+  assert.match(page, /该插件没有可直接导入的工具，因此凭据不会写入/)
+})
+
 test('Dify entry button is visible to administrators on the plugin market', () => {
   const page = readSource('apps/web/src/pages/plugins/index.vue')
   const adminBlock = page.slice(
@@ -67,15 +84,20 @@ test('Dify request wrappers stay in the plugin API boundary', () => {
   assert.match(types, /DifyPluginPreview/)
 })
 
-test('Dify credentials suggest a plugin-scoped env reference', () => {
+test('plugin credentials are encrypted in the database', () => {
   const dialog = readSource(
     'apps/web/src/pages/plugins/components/PluginCredentialDialog.vue',
   )
+  const field = readSource(
+    'apps/web/src/pages/plugins/components/PluginCredentialField.vue',
+  )
 
-  assert.match(dialog, /isDifyPlugin/)
-  assert.match(dialog, /startsWith\('dify_'\)/)
-  assert.match(dialog, /defaultCredentialRef/)
-  assert.match(dialog, /difyEnvName/)
-  assert.match(dialog, /secret:\/\/env\//)
+  assert.match(dialog, /加密保存到数据库/)
+  assert.match(dialog, /value:\s*/)
+  assert.match(dialog, /PluginCredentialField/)
+  assert.match(field, /EyeOff|Eye/)
+  assert.match(field, /['"]password['"]/)
+  assert.doesNotMatch(dialog, /secret:\/\/env\//)
+  assert.doesNotMatch(dialog, /isDifyPlugin|defaultCredentialRef|difyEnvName/)
   assert.match(dialog, /isAmapPlugin/)
 })

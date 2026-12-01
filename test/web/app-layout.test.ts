@@ -14,6 +14,10 @@ const menuSource = readFileSync(
   new URL('../../apps/web/src/components/Menu.vue', import.meta.url),
   'utf8',
 )
+const sonnerSource = readFileSync(
+  new URL('../../packages/ui/src/components/sonner/Sonner.vue', import.meta.url),
+  'utf8',
+)
 
 test('application header exposes the global logout action', () => {
   assert.match(
@@ -32,6 +36,17 @@ test('the toast container is mounted once for every layout', () => {
   assert.match(appSource, /<AppToaster \/>/)
   assert.match(appSource, /import AppToaster from '@\/components\/AppToaster\.vue'/)
   assert.doesNotMatch(appLayoutSource, /<AppToaster \/>/)
+})
+
+test('toast icons use a success palette for completed actions', () => {
+  assert.match(
+    sonnerSource,
+    /success:\s*'\[&_\[data-icon\]\]:bg-success-soft \[&_\[data-icon\]\]:text-success'/,
+  )
+  assert.match(
+    sonnerSource,
+    /error:\s*'\[&_\[data-icon\]\]:bg-danger-soft \[&_\[data-icon\]\]:text-danger'/,
+  )
 })
 
 test('logout button is icon only', () => {

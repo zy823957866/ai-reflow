@@ -208,6 +208,51 @@
         :disabled="saving"
       />
 
+      <section class="border-b border-line px-3.5 py-3">
+        <div class="mb-3 flex items-center justify-between gap-2">
+          <span class="text-[12px] font-650 uppercase tracking-[0.02em] text-subtle">
+            技能
+          </span>
+          <span class="text-[12px] text-subtle">
+            {{ selectedSkillIds.length }} / 5
+          </span>
+        </div>
+        <div class="flex flex-col gap-1.5">
+          <button
+            v-for="skill in skillInstalls"
+            :key="skill.installId"
+            type="button"
+            class="flex items-center gap-2 rounded-[6px] border px-2.5 py-2 text-left transition-colors"
+            :class="selectedSkillIds.includes(skill.installId)
+              ? 'border-primary/40 bg-primary-soft/40'
+              : 'border-line hover:border-border-strong'"
+            :disabled="saving || (!selectedSkillIds.includes(skill.installId) && selectedSkillIds.length >= 5)"
+            @click="toggleSkill(skill)"
+          >
+            <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-[5px] bg-primary-soft text-primary">
+              <Sparkles :size="13" />
+            </span>
+            <span class="min-w-0 flex-1">
+              <span class="block truncate text-[12px] font-600 text-ink">{{ skill.name }}</span>
+              <span class="mt-0.5 block truncate text-[10px] text-subtle">
+                {{ skill.type }} · v{{ skill.version }} · {{ skill.audit.status }}
+              </span>
+            </span>
+            <Check
+              v-if="selectedSkillIds.includes(skill.installId)"
+              :size="14"
+              class="shrink-0 text-primary"
+            />
+          </button>
+          <div
+            v-if="!skillInstalls.length"
+            class="flex h-9 items-center justify-center rounded-[6px] border border-dashed border-border-strong text-[12px] text-subtle"
+          >
+            暂无已安装技能
+          </div>
+        </div>
+      </section>
+
       <section
         v-if="agent?.config.mcpTools?.length"
         class="border-b border-line px-3.5 py-3"
@@ -272,17 +317,21 @@ import {
   Textarea,
 } from '@ai-reflow/ui'
 import {
+  Check,
   CircleAlert,
   LoaderCircle,
   Save,
+  Sparkles,
   Settings2,
 } from 'lucide-vue-next'
 import type {
   AgentDto,
   AgentMemoryMode,
   AgentPluginMethodConfig,
+  AgentSkillConfigDto,
   KnowledgeBaseDto,
   ModelConnectionDto,
+  SkillInstallDto,
 } from '@/services/reflowApi'
 import type { AgentSavedInput } from './types'
 import AgentPluginMethodPicker from './AgentPluginMethodPicker.vue'
@@ -291,6 +340,7 @@ const props = defineProps<{
   agent?: AgentDto
   models: ModelConnectionDto[]
   knowledgeBases: KnowledgeBaseDto[]
+  skillInstalls: SkillInstallDto[]
   saving?: boolean
   error?: string
 }>()
@@ -313,6 +363,7 @@ const maxSteps = ref(8)
 const timeoutMs = ref(120_000)
 const memoryMode = ref<AgentMemoryMode>('run')
 const pluginMethods = ref<AgentPluginMethodConfig[]>([])
+const selectedSkillIds = ref<string[]>([])
 const outputSchemaText = ref('')
 const validationError = ref('')
 
@@ -349,6 +400,8 @@ watch(
     pluginMethods.value = structuredClone(
       agent.config.pluginMethods ?? [],
     )
+    selectedSkillIds.value = (agent.config.skills ?? [])
+      .map((skill) => skill.installId)
     outputSchemaText.value = agent.config.outputSchema
       ? JSON.stringify(agent.config.outputSchema, null, 2)
       : ''
@@ -366,6 +419,21 @@ function toggleKnowledge(knowledgeBaseId: string) {
   const index = selectedKnowledgeIds.value.indexOf(knowledgeBaseId)
   if (index >= 0) selectedKnowledgeIds.value.splice(index, 1)
   else selectedKnowledgeIds.value.push(knowledgeBaseId)
+}
+
+/**
+ * 切换挂载技能，最多 5 个。
+ *
+ * @param skill 已安装技能。
+ */
+function toggleSkill(skill: SkillInstallDto) {
+  const index = selectedSkillIds.value.indexOf(skill.installId)
+  if (index >= 0) {
+    selectedSkillIds.value.splice(index, 1)
+    return
+  }
+  if (selectedSkillIds.value.length >= 5) return
+  selectedSkillIds.value.push(skill.installId)
 }
 
 /**
@@ -406,6 +474,15 @@ function submit() {
         }
       : {}),
     pluginMethods: pluginMethods.value,
+    skills: selectedSkillIds.value.map((installId) => {
+      const install = props.skillInstalls.find(
+        (item) => item.installId === installId,
+      )
+      return {
+        installId,
+        contentHash: install?.contentHash,
+      } satisfies AgentSkillConfigDto
+    }),
     maxSteps: clamp(maxSteps.value, 1, 32),
     timeoutMs: clamp(timeoutMs.value, 1000, 3_600_000),
     ...(outputSchema ? { outputSchema } : {}),

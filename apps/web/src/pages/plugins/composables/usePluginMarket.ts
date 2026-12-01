@@ -68,7 +68,9 @@ export function usePluginMarket() {
   const detailLoading = ref(false)
 
   const credentialOpen = ref(false)
+  const credentialEntryId = ref('')
   const uninstallOpen = ref(false)
+  const uninstallEntry = ref<PluginEntry>()
   const uninstallInstall = ref<PluginInstall>()
   const pendingMethod = ref<PluginMethod>()
   const workflowPickerOpen = ref(false)
@@ -98,13 +100,14 @@ export function usePluginMarket() {
       ? installForEntry(installs.value, detailEntry.value.id)
       : undefined,
   )
-  const credentialEntry = computed(() =>
-    pendingMethod.value
-      ? entries.value.find(
-          (entry) => entry.id === pendingMethod.value?.pluginEntryId,
-        )
-      : undefined,
-  )
+  const credentialEntry = computed(() => {
+    const entryId = credentialEntryId.value
+      || pendingMethod.value?.pluginEntryId
+      || ''
+    return entryId
+      ? entries.value.find((entry) => entry.id === entryId)
+      : undefined
+  })
   const credentialInstall = computed(() =>
     credentialEntry.value
       ? installForEntry(installs.value, credentialEntry.value.id)
@@ -223,6 +226,7 @@ export function usePluginMarket() {
       return
     }
     if (addability === 'configure_credentials') {
+      credentialEntryId.value = entry.id
       credentialOpen.value = true
       return
     }
@@ -262,8 +266,14 @@ export function usePluginMarket() {
       replaceInstall(install)
       await load()
       if (pending && !pendingMethod.value) pendingMethod.value = pending
-      notifySuccess('插件已启用', entry.name)
+      notifySuccess(
+        pluginNeedsCredentials(install)
+          ? '插件已接入，配置凭据后启用'
+          : '插件已启用',
+        entry.name,
+      )
       if (pluginNeedsCredentials(install)) {
+        credentialEntryId.value = entry.id
         credentialOpen.value = true
       } else if (pendingMethod.value) {
         openWorkflowPicker()
@@ -289,11 +299,13 @@ export function usePluginMarket() {
       })
       return
     }
+    credentialEntryId.value = entry.id
     credentialOpen.value = true
   }
 
   function setCredentialOpen(open: boolean) {
     credentialOpen.value = open
+    if (!open) credentialEntryId.value = ''
     if (!open && !keepPendingOnClose) pendingMethod.value = undefined
     if (!open) keepPendingOnClose = false
   }
@@ -303,6 +315,7 @@ export function usePluginMarket() {
     if (pending) keepPendingOnClose = true
     replaceInstall(install)
     credentialOpen.value = false
+    credentialEntryId.value = ''
     await load()
     if (pending && !pendingMethod.value) pendingMethod.value = pending
     const continueToWorkflow = Boolean(pendingMethod.value)
@@ -365,22 +378,28 @@ export function usePluginMarket() {
     }
   }
 
-  function openUninstall(install: PluginInstall) {
+  function openUninstall(entry: PluginEntry, install?: PluginInstall) {
+    uninstallEntry.value = entry
     uninstallInstall.value = install
     uninstallOpen.value = true
   }
 
   async function completeUninstall() {
+    const entry = uninstallEntry.value
     const install = uninstallInstall.value
-    if (!install) return
-    installs.value = installs.value.filter(
-      (item) => item.installId !== install.installId,
-    )
+    if (!entry) return
+    entries.value = entries.value.filter((item) => item.id !== entry.id)
+    if (install) {
+      installs.value = installs.value.filter(
+        (item) => item.installId !== install.installId,
+      )
+    }
     await load()
     uninstallOpen.value = false
+    uninstallEntry.value = undefined
     uninstallInstall.value = undefined
-    if (detailEntryId.value === install.entryId) closeDetail()
-    notifySuccess('插件已删除')
+    if (detailEntryId.value === entry.id) closeDetail()
+    notifySuccess('插件已删除', entry.name)
   }
 
   async function syncCatalog() {
@@ -464,6 +483,7 @@ export function usePluginMarket() {
     importOpen,
     importSubmitting,
     uninstallOpen,
+    uninstallEntry,
     uninstallInstall,
     load,
     setCategory,

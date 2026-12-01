@@ -3,6 +3,7 @@ import {
   deleteModelConnection,
   discoverModelConnection,
   listModelConnections,
+  revealModelConnectionApiKey,
   testModelConnection,
   updateModelConnection,
   type ModelConnectionDto,
@@ -14,6 +15,7 @@ export {
   deleteModelConnection,
   discoverModelConnection,
   listModelConnections,
+  revealModelConnectionApiKey,
   testModelConnection,
   updateModelConnection,
 }

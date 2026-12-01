@@ -8,12 +8,14 @@ import {
   type NodeRuntimeServices,
 } from '@ai-reflow/core'
 import {
+  createObjectStorage,
   executePluginMethod,
   KnowledgeRepository,
   PluginRepository,
-  readExternalSecretReference,
   readModelApiKey,
+  resolvePluginCredentialValue,
   resolveSecretRef,
+  SkillRepository,
   type DatabaseClient,
 } from '@ai-reflow/platform'
 import { resolveMcpRequestHeaders } from './mcp-headers'
@@ -31,6 +33,11 @@ export function createRuntimeServices(
 ): NodeRuntimeServices {
   const knowledgeRepository = new KnowledgeRepository(sql, userId)
   const knowledgeRetriever = createKnowledgeRetriever(knowledgeRepository)
+  const skillRepository = new SkillRepository(
+    sql,
+    userId,
+    createObjectStorage(),
+  )
   const services: NodeRuntimeServices = {
     secrets: {
       /**
@@ -279,6 +286,17 @@ export function createRuntimeServices(
       })
     },
     },
+    skills: {
+      /**
+       * 读取已安装或固定版本的技能内容。
+       *
+       * @param input 安装 ID 或技能 ID + contentHash。
+       * @returns 运行时技能正文与脚本声明。
+       */
+      async load(input) {
+        return skillRepository.runtimeSkill(input)
+      },
+    },
     plugins: {
       /**
        * 重新校验插件安装状态后执行方法适配器。
@@ -323,19 +341,23 @@ export function createRuntimeServices(
         }
         const credentials: Record<string, string> = {}
         for (const credential of resolved.credentials) {
-          const reference = await readExternalSecretReference(
+          const stored = await resolvePluginCredentialValue(
             sql,
             userId,
-            credential.credentialId,
+            {
+              entryId: input.entryId,
+              credentialKey: credential.key,
+              credentialId: credential.credentialId,
+            },
           )
-          if (!reference) {
+          if (!stored) {
             throw new NodeExecutionError({
               code: 'PLUGIN_CREDENTIAL_MISSING',
-              message: `插件凭据 ${credential.key} 没有可解析的 secret:// 引用。`,
+              message: `插件凭据 ${credential.key} 没有可用的数据库密文或 secret:// 引用。`,
               nodeType: 'tool',
             })
           }
-          credentials[credential.key] = await resolveSecretRef(reference)
+          credentials[credential.key] = stored.value
         }
         const result = await executePluginMethod({
           method: resolved.method,
@@ -348,7 +370,7 @@ export function createRuntimeServices(
         return {
           result,
           source: input.entryId,
-          protocol: 'http',
+          protocol: execution.protocol,
         }
       },
     },

@@ -82,6 +82,53 @@ test('plugin snapshot import rejects reserved server secret names', () => {
   )
 })
 
+test('plugin snapshot import accepts the built-in Dify JSON transform adapter', () => {
+  const snapshot = preparePluginSnapshot(
+    validSnapshot({
+      permissions: {},
+      methods: [{
+        id: 'json_parse',
+        title: 'JSON 解析',
+        execution: {
+          protocol: 'transform',
+          adapter: 'dify-json',
+          operation: 'parse',
+        },
+      }],
+    }),
+  )
+
+  assert.equal(
+    snapshot.manifest.methods[0]?.execution?.protocol,
+    'transform',
+  )
+  assert.equal(
+    snapshot.manifest.methods[0]?.execution?.operation,
+    'parse',
+  )
+})
+
+test('plugin snapshot import rejects unknown transform adapters', () => {
+  assert.throws(
+    () =>
+      preparePluginSnapshot(
+        validSnapshot({
+          permissions: {},
+          methods: [{
+            id: 'unsafe_transform',
+            execution: {
+              protocol: 'transform',
+              adapter: 'eval-python',
+              operation: 'parse',
+            },
+          }],
+        }),
+      ),
+    (error: unknown) =>
+      error instanceof AppError && error.code === 'PLUGIN_IMPORT_INVALID',
+  )
+})
+
 function validSnapshot(
   overrides: Record<string, unknown> = {},
 ): Record<string, unknown> {
