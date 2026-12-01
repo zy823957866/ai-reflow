@@ -12,6 +12,7 @@ export {}
 declare module 'vue' {
   export interface GlobalComponents {
     Button: typeof import('@ai-reflow/ui')['Button']
+    Checkbox: typeof import('@ai-reflow/ui')['Checkbox']
     Dialog: typeof import('@ai-reflow/ui')['Dialog']
     DialogClose: typeof import('@ai-reflow/ui')['DialogClose']
     DialogContent: typeof import('@ai-reflow/ui')['DialogContent']

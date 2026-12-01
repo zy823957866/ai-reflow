@@ -101,6 +101,7 @@ import {
   Wrench,
 } from 'lucide-vue-next'
 import { notifyError } from '@/shared/toast'
+import { clonePlain } from '@/shared/clone'
 import { listPluginMethodsCompat } from '../api'
 import type {
   AgentPluginMethodConfig,
@@ -251,7 +252,7 @@ function createConfig(
     entryId: method.pluginEntryId,
     methodId: method.methodId,
     description: method.description,
-    inputSchema: structuredClone(method.inputSchema),
+    inputSchema: clonePlain(method.inputSchema),
     defaultArguments: {},
     hiddenArguments: [],
   }

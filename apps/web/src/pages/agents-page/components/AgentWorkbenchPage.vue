@@ -379,6 +379,12 @@ async function handleCreated(agent: AgentDto) {
   }
 }
 
+@media (max-width: 767.9px) {
+  .agent-workbench-grid {
+    display: none;
+  }
+}
+
 @media (min-width: 1280px) {
   .agent-workbench-grid :deep(.agent-sidebar-footer) {
     display: none;

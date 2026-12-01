@@ -295,6 +295,7 @@ import type {
   SkillInstallDto,
 } from '@/services/reflowApi'
 import type { AgentSavedInput } from '../types'
+import { clonePlain } from '@/shared/clone'
 import AgentKnowledgePicker from './AgentKnowledgePicker.vue'
 import AgentPluginMethodPicker from './AgentPluginMethodPicker.vue'
 import AgentSkillPicker from './AgentSkillPicker.vue'
@@ -379,13 +380,11 @@ watch(
     maxSteps.value = agent.config.maxSteps
     timeoutMs.value = agent.config.timeoutMs
     memoryMode.value = agent.config.memory.mode
-    pluginMethods.value = structuredClone(
-      agent.config.pluginMethods ?? [],
-    )
+    pluginMethods.value = clonePlain(agent.config.pluginMethods ?? [])
     selectedSkillIds.value = (agent.config.skills ?? [])
       .map((skill) => skill.installId)
     outputSchema.value = agent.config.outputSchema
-      ? structuredClone(agent.config.outputSchema)
+      ? clonePlain(agent.config.outputSchema)
       : undefined
     outputSchemaValidation.value = ''
     validationError.value = ''
