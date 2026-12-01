@@ -213,46 +213,12 @@
         />
 
         <section class="border-b border-line px-3.5 py-3">
-          <div class="mb-2.5 flex items-center justify-between gap-2">
-            <span class="text-[12px] font-600 text-ink">技能</span>
-            <span class="text-[12px] text-subtle">
-              {{ selectedSkillIds.length }} / 5
-            </span>
-          </div>
-          <div class="flex flex-col gap-1.5">
-            <button
-              v-for="skill in skillInstalls"
-              :key="skill.installId"
-              type="button"
-              class="flex items-center gap-2 rounded-[6px] border px-2.5 py-2 text-left transition-colors"
-              :class="selectedSkillIds.includes(skill.installId)
-                ? 'border-primary/40 bg-primary-soft/40'
-                : 'border-line hover:border-border-strong'"
-              :disabled="saving || (!selectedSkillIds.includes(skill.installId) && selectedSkillIds.length >= 5)"
-              @click="toggleSkill(skill)"
-            >
-              <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-[5px] bg-primary-soft text-primary">
-                <Sparkles :size="13" />
-              </span>
-              <span class="min-w-0 flex-1">
-                <span class="block truncate text-[12px] font-600 text-ink">{{ skill.name }}</span>
-                <span class="mt-0.5 block truncate text-[12px] text-subtle">
-                  {{ skill.type }} · v{{ skill.version }} · {{ skill.audit.status }}
-                </span>
-              </span>
-              <Check
-                v-if="selectedSkillIds.includes(skill.installId)"
-                :size="14"
-                class="shrink-0 text-primary"
-              />
-            </button>
-            <div
-              v-if="!skillInstalls.length"
-              class="flex h-9 items-center justify-center rounded-[6px] border border-dashed border-border-strong text-[12px] text-subtle"
-            >
-              暂无已安装技能
-            </div>
-          </div>
+          <AgentSkillPicker
+            v-model="selectedSkillIds"
+            :skill-installs="skillInstalls"
+            :disabled="saving"
+            :max="5"
+          />
         </section>
 
         <section
@@ -322,12 +288,10 @@ import {
   Textarea,
 } from '@ai-reflow/ui'
 import {
-  Check,
   CircleAlert,
   LoaderCircle,
   Save,
   Settings2,
-  Sparkles,
 } from 'lucide-vue-next'
 import type {
   AgentDto,
@@ -341,6 +305,7 @@ import type {
 import type { AgentSavedInput } from '../types'
 import AgentKnowledgePicker from './AgentKnowledgePicker.vue'
 import AgentPluginMethodPicker from './AgentPluginMethodPicker.vue'
+import AgentSkillPicker from './AgentSkillPicker.vue'
 
 type SettingsTab = 'basic' | 'capabilities' | 'output'
 
@@ -432,21 +397,6 @@ watch(
   },
   { immediate: true },
 )
-
-/**
- * 切换挂载技能，最多 5 个。
- *
- * @param skill 已安装技能。
- */
-function toggleSkill(skill: SkillInstallDto) {
-  const index = selectedSkillIds.value.indexOf(skill.installId)
-  if (index >= 0) {
-    selectedSkillIds.value.splice(index, 1)
-    return
-  }
-  if (selectedSkillIds.value.length >= 5) return
-  selectedSkillIds.value.push(skill.installId)
-}
 
 /**
  * 校验并提交可序列化 AgentDefinition。

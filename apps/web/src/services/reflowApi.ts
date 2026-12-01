@@ -786,6 +786,7 @@ export interface SkillInstallDto {
   installId: string
   skillId: string
   name: string
+  description: string
   source: string
   slug: string
   type: string

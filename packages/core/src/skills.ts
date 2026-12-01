@@ -157,6 +157,7 @@ export interface SkillInstallSummary {
   installId: string
   skillId: string
   name: string
+  description: string
   source: string
   slug: string
   type: SkillType

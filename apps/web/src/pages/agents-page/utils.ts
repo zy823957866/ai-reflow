@@ -10,6 +10,26 @@ export interface AgentKnowledgeOption {
   status: AgentKnowledgeStatus
 }
 
+export interface MultiSelectOption {
+  id: string
+  title: string
+  description?: string
+  disabled?: boolean
+  unavailableReason?: string
+}
+
+export interface MultiSelectGroup {
+  id: string
+  label: string
+  options: MultiSelectOption[]
+}
+
+export interface SelectedResourceItem {
+  id: string
+  title: string
+  description?: string
+}
+
 /**
  * 从 API 异常提取可读文案。
  *

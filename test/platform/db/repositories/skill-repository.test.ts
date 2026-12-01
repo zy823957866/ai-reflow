@@ -48,6 +48,44 @@ test('local skills only appear in the catalog while installed', async () => {
   assert.match(sqlText, /from skill_catalog_dismissals/)
 })
 
+test('skill install summaries expose the pinned manifest description', async () => {
+  const sql = createSql(async (query) => {
+    if (!query.includes('from skill_installs')) return []
+    return [{
+      id: 'install-row-1',
+      public_id: 'ski_description',
+      skill_id: 'acme/tools/review',
+      version: '1.0.0',
+      previous_version: null,
+      version_id: 'version-1',
+      enabled: true,
+      status: 'active',
+      manifest_snapshot: {
+        name: 'Review',
+        description: '检查代码变更并给出可执行建议。',
+      },
+      created_at: new Date('2026-12-01T00:00:00.000Z'),
+      updated_at: new Date('2026-12-01T00:00:00.000Z'),
+      skill_name: 'Review',
+      skill_source: 'acme/tools',
+      skill_slug: 'review',
+      skill_type: 'prompt',
+      content_hash: 'a'.repeat(64),
+      audit_status: 'pass',
+      audit_risk: 'none',
+      audit_summary: '通过',
+      audit_findings: [],
+      audit_at: new Date('2026-12-01T00:00:00.000Z'),
+      mount_count: 0,
+    }]
+  })
+  const repository = new SkillRepository(sql as never, userId, {} as never)
+
+  const [install] = await repository.listInstalls()
+
+  assert.equal(install.description, '检查代码变更并给出可执行建议。')
+})
+
 test('dismissing a catalog skill uninstalls it and hides it for the user', async () => {
   const queries: string[] = []
   const sql = createSql(async (query) => {

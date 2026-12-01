@@ -1730,6 +1730,10 @@ function toInstallSummary(row: InstallRow): SkillInstallSummary {
     installId: row.public_id,
     skillId: row.skill_id,
     name: row.skill_name,
+    description:
+      typeof row.manifest_snapshot.description === 'string'
+        ? row.manifest_snapshot.description
+        : '',
     source: row.skill_source ?? '',
     slug: row.skill_slug ?? row.skill_id.split('/').at(-1) ?? row.skill_id,
     type: row.skill_type,
