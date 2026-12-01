@@ -285,6 +285,72 @@ export const updateMcpServerSchema = z.object({
   enabled: z.boolean().optional(),
 })
 
+const remoteMcpTransportSchema = z.enum(['streamable-http', 'sse'])
+const mcpMarketAuthSchema = z.enum(['none', 'bearer', 'custom-header'])
+const mcpConnectionTimeoutSchema = z
+  .object({
+    connectMs: z.number().int().min(1000).max(120_000).optional(),
+    requestMs: z.number().int().min(1000).max(300_000).optional(),
+    sseMs: z.number().int().min(1000).max(600_000).optional(),
+  })
+  .optional()
+  .default({})
+const mcpConnectionHeadersSchema = z
+  .record(z.string().trim().min(1).max(120), z.string().max(4000))
+  .optional()
+  .default({})
+
+/**
+ * 市场连接计划只接受远程 MCP 配置，凭据值由服务端加密保存。
+ */
+export const mcpConnectPlanSchema = z
+  .object({
+    version: z.string().trim().min(1).max(120).optional(),
+    name: z.string().trim().min(1).max(120).optional(),
+    slug: z
+      .string()
+      .trim()
+      .min(1)
+      .max(80)
+      .regex(/^[a-z0-9][a-z0-9_-]*$/)
+      .optional(),
+    transport: remoteMcpTransportSchema.optional().default('streamable-http'),
+    endpoint: z.string().trim().url().max(4000).optional(),
+    endpointIsSecret: z.boolean().optional().default(false),
+    authType: mcpMarketAuthSchema.optional().default('none'),
+    token: z.string().min(1).max(4000).optional(),
+    headers: mcpConnectionHeadersSchema,
+    allowlist: z.array(z.string().trim().min(1).max(255)).max(50).optional().default([]),
+    toolAllowlist: z.array(z.string().trim().min(1).max(200)).max(200).optional().default([]),
+    timeouts: mcpConnectionTimeoutSchema,
+  })
+  .strict()
+
+/**
+ * 手动连接必须提供名称、slug 和完整远程 endpoint。
+ */
+export const mcpManualConnectionSchema = z
+  .object({
+    name: z.string().trim().min(1).max(120),
+    slug: z
+      .string()
+      .trim()
+      .min(1)
+      .max(80)
+      .regex(/^[a-z0-9][a-z0-9_-]*$/, 'slug 只能包含小写字母、数字、下划线和短横线。'),
+    description: z.string().max(2000).optional().default(''),
+    transport: remoteMcpTransportSchema,
+    endpoint: z.string().trim().url().max(4000),
+    endpointIsSecret: z.boolean().optional().default(false),
+    authType: mcpMarketAuthSchema.optional().default('none'),
+    token: z.string().min(1).max(4000).optional(),
+    headers: mcpConnectionHeadersSchema,
+    allowlist: z.array(z.string().trim().min(1).max(255)).max(50).optional().default([]),
+    toolAllowlist: z.array(z.string().trim().min(1).max(200)).max(200).optional().default([]),
+    timeouts: mcpConnectionTimeoutSchema,
+  })
+  .strict()
+
 export const mcpToolCallSchema = z.object({
   arguments: z.record(z.string(), z.unknown()).optional().default({}),
 })

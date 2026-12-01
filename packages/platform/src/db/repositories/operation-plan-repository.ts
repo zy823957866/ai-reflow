@@ -10,6 +10,8 @@ export type OperationPlanKind =
   | 'plugin_rollback'
   | 'skill_install'
   | 'skill_upgrade'
+  | 'mcp_connect'
+  | 'mcp_upgrade'
 
 interface OperationPlanRow {
   public_id: string
@@ -30,7 +32,7 @@ interface OperationPlanRow {
  * @returns 计划 ID 与过期时间。
  */
 export async function createOperationPlan(
-  sql: DatabaseClient,
+  sql: DatabaseClient | Transaction,
   userId: string,
   kind: OperationPlanKind,
   payload: Record<string, unknown>,

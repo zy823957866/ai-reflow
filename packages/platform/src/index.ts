@@ -63,10 +63,12 @@ export {
 export {
   decryptPluginCredential,
   readPluginCredential,
+  readMcpSecret,
   readExternalSecretReference,
   readModelApiKey,
   resolvePluginCredentialValue,
   storePluginCredential,
+  storeMcpSecret,
 } from './db/repositories/credential-store'
 export {
   allowPrivateNetworkAccess,
@@ -129,8 +131,16 @@ export {
 } from './db/repositories/knowledge-ingest-repository'
 export {
   McpRepository,
+  toMcpConnectionDto,
+  type McpConnectionRow,
+  type McpProvisioningInput,
   type McpServerInput,
 } from './db/repositories/mcp-repository'
+export {
+  McpMarketRepository,
+  type McpConnectPlanInput,
+  type McpMarketQuery,
+} from './db/repositories/mcp-market-repository'
 export {
   McpExposureRepository,
   resolveMcpRequestUserId,

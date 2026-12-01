@@ -6,6 +6,7 @@ import {
 } from 'node:crypto'
 import { AppError } from '@ai-reflow/core'
 import { loadEnvironment } from '../../config'
+import { sanitizeEndpoint } from '../../mcp-market/normalize'
 import { resolveSecretRef } from '../../secrets'
 import type { DatabaseClient } from '../client'
 import { jsonb, type Transaction } from './helpers'
@@ -101,6 +102,102 @@ export async function storeModelApiKey(
     returning id
   `
   return { credentialId: created.id, maskedHint }
+}
+
+/**
+ * 加密保存 MCP endpoint 或认证材料。
+ *
+ * endpoint 的完整 URL 可能直接包含访问凭证，因此只允许写入 credentials，
+ * 调用方不得把明文复制到连接表、操作计划、日志或事件。
+ */
+export async function storeMcpSecret(
+  transaction: Transaction,
+  userId: string,
+  input: {
+    type: 'mcp-endpoint' | 'mcp-auth'
+    value: string
+    label: string
+    authType?: string
+    entryId?: string
+  },
+) {
+  const name = `mcp-secret-${randomBytes(6).toString('hex')}`
+  const encrypted = encryptSecret(input.value)
+  const endpoint = input.type === 'mcp-endpoint'
+    ? sanitizeEndpoint(input.value)
+    : undefined
+  const maskedHint = input.type === 'mcp-endpoint'
+    ? `MCP 地址 · ${endpoint!.endpointLabel}`
+    : `MCP 凭据 · •••• ${maskTail(input.value)}`
+  const [created] = await transaction<Array<{ id: string }>>`
+    insert into credentials (
+      user_id, name, kind, ciphertext, iv, auth_tag, key_version,
+      masked_hint, metadata
+    )
+    values (
+      ${userId}, ${name}, ${input.type === 'mcp-auth' ? 'bearer' : 'api_key'},
+      ${encrypted.ciphertext}, ${encrypted.iv}, ${encrypted.authTag}, ${1},
+      ${maskedHint},
+      ${jsonb(transaction, {
+        external: false,
+        type: input.type,
+        label: input.label,
+        ...(endpoint
+          ? {
+              host: endpoint.host,
+              endpointLabel: endpoint.endpointLabel,
+            }
+          : {}),
+        ...(input.authType ? { authType: input.authType } : {}),
+        ...(input.entryId ? { entryId: input.entryId } : {}),
+      })}
+    )
+    returning id
+  `
+  return {
+    credentialId: created.id,
+    maskedHint,
+    name,
+    host: endpoint?.host,
+    endpointLabel: endpoint?.endpointLabel,
+  }
+}
+
+/**
+ * 读取指定类型的 MCP 加密材料。
+ *
+ * @param sql 数据库连接或事务。
+ * @param userId 当前用户内部 ID。
+ * @param credentialId 凭据内部 ID。
+ * @param expectedType endpoint 或认证材料类型。
+ * @returns 解密后的明文；类型、归属或记录不匹配时返回 null。
+ */
+export async function readMcpSecret(
+  sql: DatabaseClient | Transaction,
+  userId: string,
+  credentialId: string,
+  expectedType: 'mcp-endpoint' | 'mcp-auth',
+) {
+  const [row] = await sql<Array<{
+    ciphertext: string
+    iv: string
+    auth_tag: string
+    metadata: Record<string, unknown> | null
+  }>>`
+    select ciphertext, iv, auth_tag, metadata
+    from credentials
+    where user_id = ${userId}
+      and id = ${credentialId}
+    limit 1
+  `
+  if (
+    !row
+    || row.metadata?.external !== false
+    || row.metadata.type !== expectedType
+  ) {
+    return null
+  }
+  return decryptSecretWithKey(row, loadEnvironment().ENCRYPTION_KEY)
 }
 
 /**

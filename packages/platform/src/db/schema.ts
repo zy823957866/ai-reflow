@@ -367,6 +367,69 @@ export const knowledgeIngestJobs = pgTable('knowledge_ingest_jobs', {
   unique('uq_knowledge_ingest_jobs_workspace_public').on(table.userId, table.publicId),
 ])
 
+export const mcpMarketSources = pgTable('mcp_market_sources', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  kind: text('kind').notNull(),
+  name: text('name').notNull(),
+  baseUrl: text('base_url'),
+  enabled: boolean('enabled').notNull().default(true),
+  syncCursor: text('sync_cursor'),
+  lastSyncedAt: timestamp('last_synced_at', { withTimezone: true }),
+  lastError: text('last_error'),
+  config: jsonb('config').notNull().default({}),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  unique('uq_mcp_market_sources_kind_name').on(table.kind, table.name),
+])
+
+export const mcpMarketEntries = pgTable('mcp_market_entries', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  publicId: text('public_id').notNull(),
+  sourceId: uuid('source_id').notNull(),
+  sourceName: text('source_name'),
+  slug: text('slug').notNull(),
+  name: text('name').notNull(),
+  title: text('title').notNull(),
+  description: text('description').notNull().default(''),
+  publisher: text('publisher').notNull().default(''),
+  publisherVerified: boolean('publisher_verified').notNull().default(false),
+  official: boolean('official').notNull().default(false),
+  featured: boolean('featured').notNull().default(false),
+  iconUrl: text('icon_url').notNull().default(''),
+  websiteUrl: text('website_url').notNull().default(''),
+  repositoryUrl: text('repository_url').notNull().default(''),
+  categories: jsonb('categories').notNull().default([]),
+  transportKinds: jsonb('transport_kinds').notNull().default([]),
+  authKinds: jsonb('auth_kinds').notNull().default([]),
+  toolPreview: jsonb('tool_preview').notNull().default([]),
+  riskLevel: text('risk_level').notNull().default('unknown'),
+  latestVersion: text('latest_version').notNull().default('latest'),
+  status: text('status').notNull().default('active'),
+  metadata: jsonb('metadata').notNull().default({}),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  unique('uq_mcp_market_entries_public').on(table.publicId),
+  unique('uq_mcp_market_entries_source_name').on(table.sourceId, table.sourceName),
+  index('ix_mcp_market_entries_featured_name').on(table.featured, table.name),
+])
+
+export const mcpMarketVersions = pgTable('mcp_market_versions', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  entryId: uuid('entry_id').notNull(),
+  version: text('version').notNull(),
+  manifest: jsonb('manifest').notNull().default({}),
+  manifestHash: text('manifest_hash').notNull(),
+  remotes: jsonb('remotes').notNull().default([]),
+  packages: jsonb('packages').notNull().default([]),
+  publishedAt: timestamp('published_at', { withTimezone: true }),
+  status: text('status').notNull().default('active'),
+  syncedAt: timestamp('synced_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  unique('uq_mcp_market_versions_entry_version').on(table.entryId, table.version),
+])
+
 export const mcpConnections = pgTable('mcp_connections', {
   id: uuid('id').defaultRandom().primaryKey(),
   publicId: text('public_id').notNull(),
@@ -389,6 +452,16 @@ export const mcpConnections = pgTable('mcp_connections', {
   enabled: boolean('enabled').notNull().default(true),
   healthStatus: text('health_status').notNull().default('healthy'),
   lastCheckedAt: timestamp('last_checked_at', { withTimezone: true }),
+  marketEntryId: uuid('market_entry_id'),
+  marketVersion: text('market_version'),
+  installSource: text('install_source').notNull().default('manual'),
+  manifestHash: text('manifest_hash'),
+  provisioningStatus: text('provisioning_status').notNull().default('connected'),
+  provisioningError: jsonb('provisioning_error').notNull().default({}),
+  lastSyncAt: timestamp('last_sync_at', { withTimezone: true }),
+  endpointCredentialId: uuid('endpoint_credential_id'),
+  endpointIsSecret: boolean('endpoint_is_secret').notNull().default(false),
+  endpointLabel: text('endpoint_label').notNull().default(''),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 })
@@ -644,6 +717,9 @@ export const schema = {
   agentInvocationEvents,
   agentToolCalls,
   knowledgeIngestJobs,
+  mcpMarketSources,
+  mcpMarketEntries,
+  mcpMarketVersions,
   mcpConnections,
   registryEntries,
   pluginRegistryDismissals,

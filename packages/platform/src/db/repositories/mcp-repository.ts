@@ -6,11 +6,17 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
 import { AppError } from '@ai-reflow/core'
 import type { DatabaseClient } from '../client'
-import { resolveSecretReference } from './credential-store'
+import { sanitizeEndpoint } from '../../mcp-market/normalize'
+import {
+  readMcpSecret,
+  resolveSecretReference,
+  storeMcpSecret,
+} from './credential-store'
 import { iso } from './dto'
 import { jsonb, notFound, publicId, type Transaction } from './helpers'
+import { consumeOperationPlan } from './operation-plan-repository'
 
-interface McpConnectionRow {
+export interface McpConnectionRow {
   id: string
   public_id: string
   scope_type: string
@@ -33,6 +39,16 @@ interface McpConnectionRow {
   enabled: boolean
   health_status: 'healthy' | 'degraded' | 'offline' | 'error'
   last_checked_at: Date | null
+  market_entry_id: string | null
+  market_version: string | null
+  install_source: 'manual' | 'official_registry' | 'curated'
+  manifest_hash: string | null
+  provisioning_status: 'draft' | 'testing' | 'connected' | 'failed'
+  provisioning_error: Record<string, unknown>
+  last_sync_at: Date | null
+  endpoint_credential_id: string | null
+  endpoint_is_secret: boolean
+  endpoint_label: string
   created_at: Date
   updated_at: Date
   tool_count: number
@@ -88,6 +104,31 @@ export interface McpServerInput {
     sseMs?: number
   }
   enabled?: boolean
+}
+
+export interface McpProvisioningInput {
+  name: string
+  slug: string
+  description?: string
+  transport: 'streamable-http' | 'sse'
+  endpoint: string
+  endpointIsSecret?: boolean
+  authType?: 'none' | 'bearer' | 'custom-header'
+  token?: string
+  headers?: Record<string, string>
+  allowlist?: string[]
+  toolAllowlist?: string[]
+  timeouts?: {
+    connectMs?: number
+    requestMs?: number
+    sseMs?: number
+  }
+  installSource?: 'manual' | 'official_registry' | 'curated'
+  marketEntryId?: string
+  marketVersion?: string
+  manifestHash?: string
+  endpointCredentialId?: string
+  authCredentialId?: string
 }
 
 /**
@@ -192,6 +233,259 @@ export class McpRepository {
    */
   async get(serverId: string) {
     return this.toDto(await this.require(serverId))
+  }
+
+  /**
+   * 手动添加远程 MCP 连接。
+   *
+   * 连接始终先以停用的 draft 状态创建，测试和工具发现完成后仍保持停用，
+   * 由用户明确确认后再启用。
+   */
+  async manualProvision(input: McpProvisioningInput) {
+    await validateRemoteEndpoint(input.endpoint, input.allowlist ?? [])
+    const serverId = await this.sql.begin(async (transaction) => {
+      return this.insertProvisioned(transaction, input)
+    })
+    return this.finishProvisioning(serverId)
+  }
+
+  /**
+   * 消费一次性连接计划并创建、测试远程 MCP 连接。
+   *
+   * 计划中只保存加密凭据 ID；完整 endpoint、Bearer token 和 header
+   * 明文不会进入 operation_plans。
+   */
+  async provisionFromPlan(planId: string) {
+    const serverId = await this.sql.begin(async (transaction) => {
+      const payload = await consumeOperationPlan(
+        transaction,
+        this.userId,
+        'mcp_connect',
+        planId,
+      )
+      return this.insertProvisioned(
+        transaction,
+        provisioningInputFromPlan(payload),
+      )
+    })
+    return this.finishProvisioning(serverId)
+  }
+
+  /**
+   * 刷新已存在连接的工具缓存；不改变用户的 enabled 选择。
+   */
+  async refreshTools(serverId: string) {
+    const server = await this.require(serverId)
+    if (server.transport === 'stdio') {
+      throw new AppError({
+        code: 'MCP_STDIO_REQUIRES_WORKER',
+        message: 'stdio 连接只能由自托管 worker 启动，控制面 API 不执行命令。',
+        status: 501,
+      })
+    }
+    return this.finishProvisioning(serverId)
+  }
+
+  private async insertProvisioned(
+    transaction: Transaction,
+    input: McpProvisioningInput,
+  ) {
+    if ((input.transport as string) === 'stdio') {
+      throw new AppError({
+        code: 'MCP_STDIO_UNSUPPORTED',
+        message: '本地 stdio 连接暂不支持。',
+        status: 422,
+      })
+    }
+    const endpoint = sanitizeEndpoint(input.endpoint)
+    const endpointCredential = input.endpointIsSecret && !input.endpointCredentialId
+      ? await storeMcpSecret(transaction, this.userId, {
+          type: 'mcp-endpoint',
+          value: input.endpoint,
+          label: input.name,
+          entryId: input.marketEntryId,
+        })
+      : null
+    const authType = input.authType ?? 'none'
+    let authCredentialId: string | null = input.authCredentialId ?? null
+    if (authType !== 'none') {
+      if (!authCredentialId) {
+        const value = authType === 'custom-header'
+          ? JSON.stringify(input.headers ?? {})
+          : input.token
+        if (!value) {
+          throw new AppError({
+            code: 'MCP_CREDENTIAL_REQUIRED',
+            message: '选择的认证方式需要填写凭据。',
+            status: 422,
+          })
+        }
+        const stored = await storeMcpSecret(transaction, this.userId, {
+          type: 'mcp-auth',
+          value,
+          label: input.name,
+          authType,
+          entryId: input.marketEntryId,
+        })
+        authCredentialId = stored.credentialId
+      }
+    }
+    const publicHeaders = authType === 'custom-header'
+      ? Object.fromEntries(
+          Object.keys(input.headers ?? {}).map((name) => [name, '']),
+        )
+      : {}
+    const [created] = await transaction<Array<{ public_id: string }>>`
+      insert into mcp_connections (
+        public_id, user_id, scope_type, name, slug, description, transport,
+        endpoint, command, args, auth_type, credential_id, headers,
+        allowed_hosts, tool_allowlist, timeouts, enabled, health_status,
+        market_entry_id, market_version, install_source, manifest_hash,
+        provisioning_status, endpoint_credential_id, endpoint_is_secret,
+        endpoint_label
+      )
+      values (
+        ${publicId('mcp')}, ${this.userId}, ${'workspace'}, ${input.name},
+        ${input.slug}, ${input.description ?? ''}, ${input.transport},
+        ${endpoint.endpoint}, ${null}, ${jsonb(transaction, [])},
+        ${authType}, ${authCredentialId}, ${jsonb(transaction, publicHeaders)},
+        ${jsonb(transaction, input.allowlist ?? [])},
+        ${jsonb(transaction, input.toolAllowlist ?? [])},
+        ${jsonb(transaction, input.timeouts ?? {})}, ${false}, ${'offline'},
+        ${input.marketEntryId ?? null}, ${input.marketVersion ?? null},
+        ${input.installSource ?? 'manual'}, ${input.manifestHash ?? null},
+        ${'draft'}, ${endpointCredential?.credentialId ?? input.endpointCredentialId ?? null},
+        ${Boolean(input.endpointIsSecret)}, ${endpoint.endpointLabel}
+      )
+      returning public_id
+    `
+    return created.public_id
+  }
+
+  private async finishProvisioning(serverId: string) {
+    await this.sql`
+      update mcp_connections
+      set
+        provisioning_status = 'testing',
+        provisioning_error = '{}'::jsonb,
+        updated_at = now()
+      where user_id = ${this.userId} and public_id = ${serverId}
+    `
+    const server = await this.require(serverId)
+    const startedAt = performance.now()
+    let phase: 'address' | 'connect' | 'initialize' | 'tools' | 'schema' = 'connect'
+    let connection: Awaited<ReturnType<McpRepository['connect']>> | undefined
+    try {
+      phase = 'address'
+      await validateRemoteEndpoint(
+        server.endpoint_is_secret
+          ? await this.resolveEndpoint(server)
+          : server.endpoint,
+        server.allowed_hosts,
+      )
+      phase = 'connect'
+      connection = await this.connect(server)
+      phase = 'tools'
+      const tools = await this.discoverTools(
+        connection.client,
+        connection.requestTimeoutMs,
+      )
+      const latencyMs = Math.round(performance.now() - startedAt)
+      const protocolVersion =
+        'protocolVersion' in connection.transport
+          ? String(connection.transport.protocolVersion ?? '')
+          : ''
+      await connection.close()
+      connection = undefined
+      phase = 'schema'
+      const changes = await this.cacheTools(server, tools)
+      await this.sql`
+        update mcp_connections
+        set
+          provisioning_status = 'connected',
+          provisioning_error = '{}'::jsonb,
+          health_status = 'healthy',
+          last_checked_at = now(),
+          last_sync_at = now(),
+          updated_at = now()
+        where user_id = ${this.userId} and id = ${server.id}
+      `
+      return {
+        connection: await this.get(serverId),
+        test: {
+          ok: true as const,
+          latencyMs,
+          protocolVersion: protocolVersion || undefined,
+          toolCount: tools.length,
+          schemaChanges: changes,
+        },
+      }
+    } catch (error) {
+      const normalized = normalizeMcpError(error, {
+        code: phase === 'connect'
+          ? 'MCP_CONNECT_ERROR'
+          : phase === 'tools'
+            ? 'MCP_DISCOVERY_ERROR'
+            : 'MCP_PROVISIONING_ERROR',
+        message: phase === 'connect'
+          ? '无法连接外部 MCP Server。'
+          : phase === 'tools'
+            ? '已连接，但读取 tools/list 失败。'
+            : phase === 'address'
+              ? 'MCP 地址校验失败。'
+              : '工具 schema 保存失败。',
+        details: { phase },
+      })
+      const summary = {
+        code: normalized.code,
+        message: normalized.message,
+        phase,
+      }
+      await this.sql`
+        update mcp_connections
+        set
+          provisioning_status = 'failed',
+          provisioning_error = ${jsonb(this.sql, summary)},
+          health_status = 'offline',
+          last_checked_at = now(),
+          updated_at = now()
+        where user_id = ${this.userId} and id = ${server.id}
+      `
+      return {
+        connection: await this.get(serverId),
+        test: {
+          ok: false as const,
+          phase,
+          error: summary,
+        },
+      }
+    } finally {
+      await connection?.close().catch(() => undefined)
+    }
+  }
+
+  private async resolveEndpoint(server: McpConnectionRow) {
+    if (!server.endpoint_credential_id) {
+      throw new AppError({
+        code: 'MCP_ENDPOINT_CREDENTIAL_MISSING',
+        message: 'MCP 地址凭据缺失，请重新添加连接。',
+        status: 422,
+      })
+    }
+    const endpoint = await readMcpSecret(
+      this.sql,
+      this.userId,
+      server.endpoint_credential_id,
+      'mcp-endpoint',
+    )
+    if (!endpoint) {
+      throw new AppError({
+        code: 'MCP_ENDPOINT_CREDENTIAL_UNRESOLVED',
+        message: '无法读取加密保存的 MCP 地址，请重新添加连接。',
+        status: 422,
+      })
+    }
+    return endpoint
   }
 
   /**
@@ -673,7 +967,11 @@ export class McpRepository {
         m.transport, m.endpoint, m.command, m.args, m.auth_type,
         m.credential_id, c.name as credential_name, m.headers, m.allowed_hosts,
         m.tool_allowlist, m.timeouts, m.retry_policy, m.enabled,
-        m.health_status, m.last_checked_at, m.created_at, m.updated_at,
+        m.health_status, m.last_checked_at, m.market_entry_id,
+        m.market_version, m.install_source, m.manifest_hash,
+        m.provisioning_status, m.provisioning_error, m.last_sync_at,
+        m.endpoint_credential_id, m.endpoint_is_secret, m.endpoint_label,
+        m.created_at, m.updated_at,
         count(distinct t.id)::int as tool_count,
         count(a.id)::int as call_count,
         avg(a.duration_ms)::int as latency_ms
@@ -698,8 +996,11 @@ export class McpRepository {
     const timeouts = server.timeouts
     const connectTimeoutMs = numberValue(timeouts.connectMs, 10_000)
     const requestTimeoutMs = numberValue(timeouts.requestMs, 30_000)
-    const endpoint = await validateRemoteEndpoint(server.endpoint, server.allowed_hosts)
-    const headers = await resolveMcpHeaders(server)
+    const rawEndpoint = server.endpoint_is_secret
+      ? await this.resolveEndpoint(server)
+      : server.endpoint
+    const endpoint = await validateRemoteEndpoint(rawEndpoint, server.allowed_hosts)
+    const headers = await resolveMcpHeaders(server, this.sql, this.userId)
     const client = new Client(
       { name: 'ai-reflow-control-plane', version: '0.1.0' },
       { capabilities: {} },
@@ -849,31 +1150,51 @@ export class McpRepository {
    * @returns 不含密文和明文的 DTO。
    */
   private toDto(row: McpConnectionRow) {
-    return {
-      id: row.public_id,
-      name: row.name,
-      slug: row.slug,
-      description: row.description,
-      scopeType: row.scope_type,
-      endpoint: row.endpoint ?? row.command ?? '',
-      transport: row.transport,
-      status: row.health_status,
-      enabled: row.enabled,
-      tools: row.tool_count,
-      calls: row.call_count,
-      latencyMs: row.latency_ms ?? 0,
-      secretRef: row.credential_name
-        ? `secret://workspace/${row.credential_name}`
-        : undefined,
-      authType: row.auth_type,
-      headers: row.headers,
-      allowlist: row.allowed_hosts,
-      toolAllowlist: row.tool_allowlist,
-      timeouts: row.timeouts,
-      lastCheckedAt: iso(row.last_checked_at),
-      createdAt: iso(row.created_at)!,
-      updatedAt: iso(row.updated_at)!,
-    }
+    return toMcpConnectionDto(row)
+  }
+}
+
+/**
+ * 将 MCP 连接数据库行映射为公共 DTO。
+ *
+ * endpoint 被标记为敏感时只返回脱敏 host 与展示名称；凭据、密文和
+ * 完整 URL 均不会进入 API 响应。
+ */
+export function toMcpConnectionDto(row: McpConnectionRow) {
+  const host = endpointHostFromValue(row.endpoint)
+  return {
+    id: row.public_id,
+    name: row.name,
+    slug: row.slug,
+    description: row.description,
+    scopeType: row.scope_type,
+    endpoint: row.endpoint_is_secret ? '' : row.endpoint ?? row.command ?? '',
+    endpointLabel: row.endpoint_label || host,
+    host,
+    transport: row.transport,
+    status: row.health_status,
+    enabled: row.enabled,
+    tools: row.tool_count,
+    calls: row.call_count,
+    latencyMs: row.latency_ms ?? 0,
+    secretRef: row.credential_name && !/^mcp-(secret|endpoint|auth)-/.test(row.credential_name)
+      ? `secret://workspace/${row.credential_name}`
+      : undefined,
+    authType: row.auth_type,
+    headers: row.headers,
+    allowlist: row.allowed_hosts,
+    toolAllowlist: row.tool_allowlist,
+    timeouts: row.timeouts,
+    marketEntryId: row.market_entry_id ?? undefined,
+    marketVersion: row.market_version ?? undefined,
+    installSource: row.install_source,
+    manifestHash: row.manifest_hash ?? undefined,
+    provisioningStatus: row.provisioning_status,
+    provisioningError: row.provisioning_error,
+    lastSyncAt: iso(row.last_sync_at),
+    lastCheckedAt: iso(row.last_checked_at),
+    createdAt: iso(row.created_at)!,
+    updatedAt: iso(row.updated_at)!,
   }
 }
 
@@ -901,6 +1222,82 @@ function numberValue(value: unknown, fallback: number) {
   return typeof value === 'number' && Number.isFinite(value) && value > 0
     ? Math.round(value)
     : fallback
+}
+
+function provisioningInputFromPlan(
+  payload: Record<string, unknown>,
+): McpProvisioningInput {
+  const name = stringValue(payload.name)
+  const slug = stringValue(payload.slug)
+  const endpoint = stringValue(payload.endpoint)
+  if (!name || !slug || !endpoint) {
+    throw new AppError({
+      code: 'MCP_CONNECT_PLAN_INVALID',
+      message: '连接计划内容不完整，请重新创建。',
+      status: 422,
+    })
+  }
+  const transport = payload.transport === 'sse' ? 'sse' : 'streamable-http'
+  const authType = payload.authType === 'bearer'
+    || payload.authType === 'custom-header'
+    ? payload.authType
+    : 'none'
+  return {
+    name,
+    slug,
+    description: stringValue(payload.description),
+    transport,
+    endpoint,
+    endpointIsSecret: Boolean(payload.endpointIsSecret),
+    authType,
+    headers: stringRecord(payload.headerNames),
+    allowlist: stringArray(payload.allowlist),
+    toolAllowlist: stringArray(payload.toolAllowlist),
+    timeouts: recordValue(payload.timeouts),
+    installSource: payload.installSource === 'official_registry'
+      || payload.installSource === 'curated'
+      ? payload.installSource
+      : 'manual',
+    marketEntryId: stringValue(payload.marketEntryId) || undefined,
+    marketVersion: stringValue(payload.marketVersion) || undefined,
+    manifestHash: stringValue(payload.manifestHash) || undefined,
+    endpointCredentialId: stringValue(payload.endpointCredentialId) || undefined,
+    authCredentialId: stringValue(payload.authCredentialId) || undefined,
+  }
+}
+
+function endpointHostFromValue(value: string | null) {
+  if (!value) return ''
+  try {
+    return new URL(value).hostname
+  } catch {
+    return ''
+  }
+}
+
+function stringValue(value: unknown) {
+  return typeof value === 'string' ? value : ''
+}
+
+function stringArray(value: unknown) {
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === 'string')
+    : []
+}
+
+function stringRecord(value: unknown) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+  return Object.fromEntries(
+    Object.entries(value).flatMap(([key, item]) =>
+      typeof item === 'string' ? [[key, item]] : [],
+    ),
+  )
+}
+
+function recordValue(value: unknown) {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : {}
 }
 
 /**
@@ -1016,13 +1413,41 @@ function isPrivateHostname(hostname: string) {
  * @param server MCP Server 行。
  * @returns 不含日志的请求头。
  */
-async function resolveMcpHeaders(server: McpConnectionRow) {
+async function resolveMcpHeaders(
+  server: McpConnectionRow,
+  sql: DatabaseClient,
+  userId: string,
+) {
   const headers = new Headers()
   for (const [key, value] of Object.entries(server.headers ?? {})) {
+    if (!value) continue
     headers.set(key, normalizeAuthHeader(key, resolveHeaderSecret(String(value))))
   }
   if (server.auth_type === 'none') return headers
   if (headers.has('authorization') || headers.has('x-api-key')) return headers
+  if (server.credential_id) {
+    const stored = await readMcpSecret(
+      sql,
+      userId,
+      server.credential_id,
+      'mcp-auth',
+    )
+    if (stored) {
+      if (server.auth_type === 'custom-header') {
+        const custom = parseHeaderRecord(stored)
+        for (const [key, value] of Object.entries(custom)) {
+          headers.set(key, normalizeAuthHeader(key, value))
+        }
+        return headers
+      }
+      if (server.auth_type === 'api-key') {
+        headers.set('X-API-Key', stored)
+        return headers
+      }
+      headers.set('Authorization', `Bearer ${stored}`)
+      return headers
+    }
+  }
   const envKey = [
     `AI_REFLOW_MCP_${server.slug.toUpperCase().replaceAll('-', '_')}_TOKEN`,
     `MCP_${server.slug.toUpperCase().replaceAll('-', '_')}_TOKEN`,
@@ -1050,6 +1475,20 @@ async function resolveMcpHeaders(server: McpConnectionRow) {
   }
   headers.set('Authorization', `Bearer ${token}`)
   return headers
+}
+
+function parseHeaderRecord(value: string) {
+  try {
+    const parsed = JSON.parse(value) as unknown
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+    return Object.fromEntries(
+      Object.entries(parsed).flatMap(([key, item]) =>
+        typeof item === 'string' ? [[key, item]] : [],
+      ),
+    )
+  } catch {
+    return {}
+  }
 }
 
 /**
@@ -1192,9 +1631,16 @@ function normalizeMcpError(
     retryable: true,
     details: {
       ...fallback.details,
-      reason: message.slice(0, 300),
+      reason: redactMcpErrorReason(message),
     },
   })
+}
+
+function redactMcpErrorReason(message: string) {
+  return message
+    .replace(/https?:\/\/[^\s"'<>]+/gi, '[endpoint]')
+    .replace(/(token|secret|authorization)([=:]\s*)\S+/gi, '$1$2[redacted]')
+    .slice(0, 300)
 }
 
 /**
