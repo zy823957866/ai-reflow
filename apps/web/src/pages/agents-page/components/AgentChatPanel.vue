@@ -253,8 +253,8 @@ import type {
   AgentInvocationDto,
   AgentMessageDto,
 } from '@/services/reflowApi'
-import { renderAgentMarkdown } from './markdown'
-import type { ToolTimelineItem } from './types'
+import { renderAgentMarkdown } from '../markdown'
+import type { ToolTimelineItem } from '../types'
 
 const props = defineProps<{
   messages: AgentMessageDto[]

@@ -333,7 +333,7 @@ import type {
   ModelConnectionDto,
   SkillInstallDto,
 } from '@/services/reflowApi'
-import type { AgentSavedInput } from './types'
+import type { AgentSavedInput } from '../types'
 import AgentPluginMethodPicker from './AgentPluginMethodPicker.vue'
 
 const props = defineProps<{
