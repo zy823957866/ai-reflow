@@ -1,5 +1,15 @@
 import type { ModelConnectionDto } from './api'
 
+export type AgentKnowledgeStatus = 'ready' | 'indexing' | 'failed'
+
+export interface AgentKnowledgeOption {
+  id: string
+  name: string
+  description: string
+  documents: number
+  status: AgentKnowledgeStatus
+}
+
 /**
  * 从 API 异常提取可读文案。
  *
