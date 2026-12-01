@@ -137,40 +137,41 @@ test('agent workbench routes and API boundaries are registered', async () => {
 })
 
 test('agent workbench restores invocations and uses safe Markdown', async () => {
-  const page = await readFile(
-    path.join(root, 'apps/web/src/pages/agents-page/index.vue'),
+  const workspace = await readFile(
+    path.join(root, 'apps/web/src/pages/agents-page/composables/useAgentWorkspace.ts'),
     'utf8',
   )
   const markdown = await readFile(
     path.join(root, 'apps/web/src/pages/agents-page/markdown.ts'),
     'utf8',
   )
-  assert.doesNotMatch(page, /\bfetch\(/)
-  assert.doesNotMatch(page, /localStorage/)
-  assert.match(page, /route\.query/)
-  assert.match(page, /invocationId/)
+  assert.doesNotMatch(workspace, /\bfetch\(/)
+  assert.doesNotMatch(workspace, /localStorage/)
+  assert.match(workspace, /route\.query/)
+  assert.match(workspace, /invocationId/)
   assert.match(markdown, /html:\s*false/)
 })
 
 test('agent settings scope form ids and conversation previews stay accurate', async () => {
   const settings = await readFile(
-    path.join(root, 'apps/web/src/pages/agents-page/AgentSettingsPanel.vue'),
+    path.join(root, 'apps/web/src/pages/agents-page/components/AgentSettingsPanel.vue'),
     'utf8',
   )
   const conversations = await readFile(
-    path.join(root, 'apps/web/src/pages/agents-page/ConversationList.vue'),
+    path.join(root, 'apps/web/src/pages/agents-page/components/ConversationList.vue'),
     'utf8',
   )
-  const page = await readFile(
-    path.join(root, 'apps/web/src/pages/agents-page/index.vue'),
+  const workbench = await readFile(
+    path.join(root, 'apps/web/src/pages/agents-page/components/AgentWorkbenchPage.vue'),
     'utf8',
   )
   assert.match(settings, /useId\(\)/)
   assert.doesNotMatch(settings, /id="agent-instructions"/)
   assert.match(conversations, /messageCount\s*\?\s*['"]等待回复['"]/)
-  assert.match(page, /matchMedia\('\(min-width: 1540px\)'\)/)
-  assert.match(page, /selectedAgent\s*&&\s*wideSettings/)
-  assert.match(page, /!wideSettings/)
+  const panes = [...workbench.matchAll(/data-pane="([^"]+)"/g)].map(
+    (match) => match[1],
+  )
+  assert.deepEqual(panes, ['agents', 'config', 'chat', 'conversations'])
 })
 
 test('agent page line heights are explicit ratios', async () => {

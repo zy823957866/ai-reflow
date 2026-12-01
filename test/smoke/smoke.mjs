@@ -569,7 +569,7 @@ async function auditKnowledgeErrorToast(browser, failures, outputDir) {
 }
 
 /**
- * 验收 Agent 工作台桌面三栏与移动端标签布局。
+ * 验收 Agent 工作台桌面四栏与移动端标签布局。
  * @param browser Playwright 浏览器实例。
  * @param failures 失败列表。
  * @param outputDir 截图目录。
@@ -606,15 +606,17 @@ async function auditAgentWorkbench(browser, failures, outputDir) {
       const box = await children.nth(index).boundingBox()
       if (box) boxes.push(box)
     }
-    if (boxes.length < 3) {
-      failures.push('Agent 桌面端工作台可见栏位少于 3 个')
+    if (boxes.length < 4) {
+      failures.push('Agent 桌面端工作台可见栏位少于 4 个')
     } else if (
       Math.abs(boxes[0].y - boxes[1].y) > 2 ||
       Math.abs(boxes[1].y - boxes[2].y) > 2 ||
+      Math.abs(boxes[2].y - boxes[3].y) > 2 ||
       boxes[0].x >= boxes[1].x ||
-      boxes[1].x >= boxes[2].x
+      boxes[1].x >= boxes[2].x ||
+      boxes[2].x >= boxes[3].x
     ) {
-      failures.push('Agent 桌面端三栏未按左中右并排')
+      failures.push('Agent 桌面端四栏未按左到右并排')
     }
   }
   const desktopOverflow = await horizontalOverflow(page)
@@ -634,9 +636,9 @@ async function auditAgentWorkbench(browser, failures, outputDir) {
   const mobilePage = await mobile.newPage()
   await openRoute(mobilePage, `/agents/${encodeURIComponent(agentId)}`)
   if (await mobilePage.locator('.agent-workbench-grid:visible').count()) {
-    failures.push('Agent 移动端仍渲染桌面三栏')
+    failures.push('Agent 移动端仍渲染桌面四栏')
   }
-  for (const label of ['Agent', '会话', '对话', '配置']) {
+  for (const label of ['Agent', '配置', '对话', '会话']) {
     const tab = mobilePage.getByRole('button', { name: label, exact: true }).first()
     if (!(await tab.isVisible())) {
       failures.push(`Agent 移动端缺少“${label}”标签`)
