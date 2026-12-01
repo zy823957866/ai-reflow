@@ -20,8 +20,8 @@
           </div>
           <div class="flex flex-wrap items-center justify-end gap-2">
             <Button variant="outline" @click="settingsOpen = true"><Settings2 :size="14" /> 网关设置</Button>
-            <Button variant="outline" @click="openCatalogImport"><PackagePlus :size="14" /> 从目录导入</Button>
-            <Button @click="addOpen = true"><Plus :size="14" /> 添加 Server</Button>
+            <Button v-if="view === 'connections'" variant="outline" @click="openCatalogImport"><PackagePlus :size="14" /> 从目录导入</Button>
+            <Button v-if="view === 'connections'" @click="addOpen = true"><Plus :size="14" /> 添加 Server</Button>
           </div>
         </section>
 
@@ -126,7 +126,12 @@
                     <StatusBadge :status="server.enabled ? server.status : 'disabled'" />
                     <Switch
                       :model-value="server.enabled"
-                      :title="server.enabled ? '停用 Server' : '启用 Server'"
+                      :title="server.enabled
+                        ? '停用 Server'
+                        : canEnableMcpConnection(server.provisioningStatus)
+                          ? '启用 Server'
+                          : '连接测试通过后才能启用'"
+                      :disabled="!server.enabled && !canEnableMcpConnection(server.provisioningStatus)"
                       @update:model-value="toggleServer(server)"
                       @click.stop
                     />
@@ -160,7 +165,7 @@
               <div class="flex min-h-14 items-center justify-between gap-3.5 border-b border-line px-3.5 py-2.5">
                 <div>
                   <h2 class="m-0 text-[14px]">工具目录 <span class="ml-1 rounded-[4px] bg-primary-soft px-1.5 py-0.5 text-[12px] font-500 text-primary">{{ selectedServer?.name }}</span></h2>
-                  <p class="mb-0 mt-1 font-mono text-[12px] text-subtle">schema hash {{ schemaHash }} · {{ schemaRefreshed }}</p>
+                  <p class="mb-0 mt-1 font-mono text-[12px] text-subtle">schema hash {{ schemaHash }} · {{ schemaRefreshed }} · 已启用 {{ enabledToolCount }} / {{ selectedTools.length }} 个工具</p>
                 </div>
                 <Button variant="link" size="xs" class="gap-[5px] text-[12px]" @click="refreshSchema">
                   <RefreshCw :size="12" /> 刷新 schema
@@ -172,6 +177,7 @@
                     <tr>
                       <th>工具</th>
                       <th>注解</th>
+                      <th>启用</th>
                       <th>调用</th>
                       <th>延迟</th>
                       <th />
@@ -189,6 +195,13 @@
                         <span class="rounded-[4px] px-1.5 py-0.5 text-[12px]" :class="tool.destructive ? 'bg-warning-soft text-warning' : tool.readOnly ? 'bg-success-soft text-success' : 'bg-[var(--surface-3)] text-subtle'">
                           {{ tool.destructive ? '写操作' : tool.readOnly ? '只读' : '交互' }}
                         </span>
+                      </td>
+                      <td>
+                        <Switch
+                          :model-value="tool.enabled"
+                          :title="tool.enabled ? '停用工具' : '启用工具'"
+                          @update:model-value="toggleTool(tool)"
+                        />
                       </td>
                       <td>{{ tool.calls }}</td>
                       <td>{{ tool.latencyMs }}ms</td>
@@ -291,25 +304,15 @@
         </div>
         </template>
 
-        <section v-else-if="view === 'market'" class="surface flex min-h-[320px] flex-col items-center justify-center gap-3 px-6 py-12 text-center">
-          <span class="flex h-11 w-11 items-center justify-center rounded-[8px] bg-primary-soft text-primary">
-            <Store :size="21" />
-          </span>
-          <div>
-            <h2 class="m-0 text-[16px]">MCP 市场</h2>
-            <p class="mb-0 mt-1.5 max-w-[520px] text-[12px] leading-[1.6] text-subtle">市场条目即将在此展示。连接前会校验远程地址，并由服务端完成协议初始化与工具发现。</p>
-          </div>
-        </section>
+        <McpMarketView
+          v-else-if="view === 'market'"
+          @view-connections="showConnections"
+        />
 
-        <section v-else-if="view === 'manual'" class="surface flex min-h-[320px] flex-col items-center justify-center gap-3 px-6 py-12 text-center">
-          <span class="flex h-11 w-11 items-center justify-center rounded-[8px] bg-primary-soft text-primary">
-            <Cable :size="21" />
-          </span>
-          <div>
-            <h2 class="m-0 text-[16px]">手动添加</h2>
-            <p class="mb-0 mt-1.5 max-w-[520px] text-[12px] leading-[1.6] text-subtle">可填写远程 MCP 地址，或粘贴包含远程 mcpServers 的 JSON。本地 stdio 命令暂不支持。</p>
-          </div>
-        </section>
+        <McpManualAddView
+          v-else-if="view === 'manual'"
+          @view-connections="showConnections"
+        />
   </main>
 
   <Dialog v-model:open="addOpen">
@@ -621,6 +624,13 @@ import {
 } from '@ai-reflow/ui'
 import PageHeaderActions from '@/components/PageHeaderActions.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
+import McpManualAddView from './mcp/components/McpManualAddView.vue'
+import McpMarketView from './mcp/components/McpMarketView.vue'
+import {
+  canEnableMcpConnection,
+  canSyncMcpConnection,
+  toggleToolAllowlist,
+} from './mcp/utils'
 import {
   buildMcpEndpoint,
   endpointHost,
@@ -654,6 +664,7 @@ interface McpServerItem {
   transport: 'streamable-http' | 'sse' | 'stdio'
   status: McpServerDto['status']
   enabled: boolean
+  provisioningStatus?: McpServerDto['provisioningStatus']
   tools: number
   calls: number
   latencyMs: number
@@ -800,6 +811,9 @@ const averageLatency = computed(() => {
 const selectedTools = computed<McpToolItem[]>(() =>
   selectedServerId.value ? allServerTools.value[selectedServerId.value] ?? [] : [],
 )
+const enabledToolCount = computed(() =>
+  selectedTools.value.filter((tool) => tool.enabled).length,
+)
 const activeTool = computed(() => selectedTools.value.find((tool) => tool.name === activeToolName.value))
 const toolSchemaText = computed(() => JSON.stringify(activeTool.value?.schema ?? {}, null, 2))
 const schemaHash = computed(() => activeTool.value?.schemaHash ?? '暂无 schema')
@@ -901,6 +915,7 @@ function toServerItem(server: McpServerDto): McpServerItem {
     transport: server.transport,
     status: server.status,
     enabled: server.enabled,
+    provisioningStatus: server.provisioningStatus,
     tools: server.tools,
     calls: server.calls,
     latencyMs: server.latencyMs,
@@ -941,6 +956,15 @@ async function loadPage() {
   } finally {
     loading.value = false
   }
+}
+
+/**
+ * 市场或手动连接完成后切回连接管理，并选中新连接。
+ */
+async function showConnections(connection?: McpServerDto) {
+  await loadPage()
+  if (connection) selectedServerId.value = connection.id
+  view.value = 'connections'
 }
 
 /**
@@ -1079,6 +1103,13 @@ function toWorkflowToolRow(exposure: WorkflowMcpExposureDto): WorkflowToolRow {
  */
 async function toggleServer(server: McpServerItem) {
   mcpError.value = ''
+  if (
+    !server.enabled
+    && !canEnableMcpConnection(server.provisioningStatus)
+  ) {
+    mcpError.value = '连接尚未通过测试，不能启用。'
+    return
+  }
   try {
     await updateMcpServer(server.id, { enabled: !server.enabled })
     await loadPage()
@@ -1087,14 +1118,35 @@ async function toggleServer(server: McpServerItem) {
   }
 }
 
+/**
+ * 更新当前连接的工具白名单，让用户在启用连接前确认可用工具。
+ */
+async function toggleTool(tool: McpToolItem) {
+  if (!selectedServer.value) return
+  mcpError.value = ''
+  try {
+    await updateMcpServer(selectedServer.value.id, {
+      toolAllowlist: toggleToolAllowlist(selectedTools.value, tool.name),
+    })
+    await loadServerTools(selectedServer.value.id)
+  } catch (error) {
+    mcpError.value = error instanceof Error ? error.message : '工具白名单更新失败。'
+  }
+}
+
 /** 批量执行真实连接测试并刷新工具目录。 */
 async function testAllServers() {
   if (testingAll.value) return
+  const syncTargets = serverList.value.filter(canSyncMcpConnection)
+  if (!syncTargets.length) {
+    schemaRefreshed.value = '没有可同步的已启用连接'
+    return
+  }
   testingAll.value = true
   mcpError.value = ''
   try {
     const results = await Promise.allSettled(
-      serverList.value.map((server) => testMcpServer(server.id)),
+      syncTargets.map((server) => testMcpServer(server.id)),
     )
     const failures = results.filter((result) => result.status === 'rejected').length
     schemaRefreshed.value = failures

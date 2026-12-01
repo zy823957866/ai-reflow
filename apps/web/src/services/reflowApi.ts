@@ -861,6 +861,225 @@ export interface McpServerDto {
   toolAllowlist?: string[]
   /** 最近一次健康检查时间 */
   lastCheckedAt?: string
+  /** 市场来源条目 ID */
+  marketEntryId?: string
+  /** 连接时使用的市场版本 */
+  marketVersion?: string
+  /** 连接来源（手动 / 官方注册表 / 精选目录） */
+  installSource?: 'manual' | 'official_registry' | 'curated'
+  /** 连接清单哈希 */
+  manifestHash?: string
+  /** 新建连接的开通状态 */
+  provisioningStatus?: 'draft' | 'testing' | 'connected' | 'failed'
+  /** 脱敏后的开通失败信息 */
+  provisioningError?: Record<string, unknown>
+  /** 最近一次工具同步时间 */
+  lastSyncAt?: string
+}
+
+export type McpMarketTransport = 'streamable-http' | 'sse'
+export type McpMarketAuthType = 'none' | 'bearer' | 'custom-header'
+export type McpMarketRiskLevel = 'unknown' | 'low' | 'medium' | 'high'
+
+export interface McpMarketToolPreviewDto {
+  /** 工具原始名称 */
+  name: string
+  /** 工具展示名称 */
+  title: string
+  /** 工具说明 */
+  description: string
+}
+
+export interface McpMarketTemplateDto {
+  /** 预留 endpoint；用户私有端点为空 */
+  endpoint?: string
+  /** endpoint 展示名称 */
+  endpointLabel?: string
+  /** endpoint 输入提示 */
+  endpointPlaceholder?: string
+  /** 默认传输协议 */
+  transport: McpMarketTransport
+  /** 默认认证方式 */
+  authType: McpMarketAuthType
+  /** endpoint 是否包含敏感信息 */
+  endpointIsSecret?: boolean
+  /** 是否必须由用户提供 endpoint */
+  requiresEndpoint?: boolean
+}
+
+export interface McpMarketRemoteDto {
+  /** 远程 MCP 传输协议 */
+  type: McpMarketTransport
+  /** 远程 MCP endpoint */
+  url: string
+  /** 发布方声明的认证 Header */
+  headers: Array<{
+    name: string
+    description?: string
+    isRequired: boolean
+    isSecret: boolean
+  }>
+}
+
+export interface McpMarketVersionDto {
+  /** 市场版本 */
+  version: string
+  /** 规范化清单哈希 */
+  manifestHash: string
+  /** 可连接远程配置 */
+  remotes: McpMarketRemoteDto[]
+  /** 仅用于展示的包元数据 */
+  packages: unknown[]
+  /** 上游发布时间 */
+  publishedAt?: string
+  /** 版本状态 */
+  status: string
+  /** 快照同步时间 */
+  syncedAt: string
+}
+
+export interface McpMarketEntryDto {
+  /** 市场公开 ID */
+  id: string
+  /** 数据库内部 ID */
+  internalId: string
+  /** 稳定市场 ID */
+  publicId: string
+  /** 官方 Registry reverse-DNS 名称 */
+  sourceName?: string
+  /** 市场来源 */
+  source: {
+    kind: 'official_registry' | 'curated'
+    name: string
+  }
+  /** URL 友好的连接 slug */
+  slug: string
+  /** 内部名称 */
+  name: string
+  /** 展示名称 */
+  title: string
+  /** 条目说明 */
+  description: string
+  /** 发布方 */
+  publisher: string
+  /** 发布方命名空间是否已验证 */
+  publisherVerified: boolean
+  /** 是否官方精选 */
+  official: boolean
+  /** 是否推荐 */
+  featured: boolean
+  /** 图标地址 */
+  iconUrl: string
+  /** 官网 */
+  websiteUrl: string
+  /** 源码仓库 */
+  repositoryUrl: string
+  /** 分类 */
+  categories: string[]
+  /** 可用远程传输协议 */
+  transportKinds: McpMarketTransport[]
+  /** 认证方式 */
+  authKinds: McpMarketAuthType[]
+  /** 工具预览；空数组表示连接后读取 */
+  toolPreview: McpMarketToolPreviewDto[]
+  /** 风险等级 */
+  riskLevel: McpMarketRiskLevel
+  /** 最新版本 */
+  latestVersion: string
+  /** 条目状态 */
+  status: string
+  /** 最新版本清单哈希 */
+  manifestHash: string
+  /** 精选连接模板 */
+  template?: McpMarketTemplateDto
+  /** 收录时间 */
+  createdAt: string
+  /** 更新时间 */
+  updatedAt: string
+}
+
+export interface McpMarketDetailDto extends McpMarketEntryDto {
+  /** 最近同步的版本历史 */
+  versions: McpMarketVersionDto[]
+}
+
+export interface McpMarketFacetValue {
+  /** 筛选值 */
+  value: string
+  /** 匹配条目数 */
+  count: number
+}
+
+export interface McpMarketFacetsDto {
+  /** 来源 facets */
+  sources: McpMarketFacetValue[]
+  /** 分类 facets */
+  categories: McpMarketFacetValue[]
+  /** 认证 facets */
+  auth: McpMarketFacetValue[]
+  /** transport facets */
+  transports: McpMarketFacetValue[]
+}
+
+export interface McpMarketPageDto {
+  /** 当前页条目 */
+  items: McpMarketEntryDto[]
+  /** 当前页号 */
+  page: number
+  /** 每页条数 */
+  pageSize: number
+  /** 匹配总数 */
+  total: number
+  /** 市场筛选 facets */
+  facets: McpMarketFacetsDto
+}
+
+export interface McpConnectPlanDto {
+  /** 一次性连接计划 ID */
+  planId: string
+  /** 幂等键 */
+  idempotencyKey?: string
+  /** 计划过期时间 */
+  expiresAt?: string
+  /** 连接前确认信息 */
+  preview: {
+    name: string
+    slug: string
+    transport: McpMarketTransport
+    endpointLabel: string
+    host: string
+    authType: McpMarketAuthType
+    riskLevel: McpMarketRiskLevel
+    toolPreview: McpMarketToolPreviewDto[]
+    requiresConfirmation: boolean
+  }
+}
+
+export interface McpProvisionResultDto {
+  /** 新建连接；默认仍处于停用状态 */
+  connection: McpServerDto
+  /** 初始化、工具发现与 schema 保存结果 */
+  test:
+    | {
+        ok: true
+        latencyMs: number
+        protocolVersion?: string
+        toolCount: number
+        schemaChanges: {
+          added: number
+          updated: number
+          disappeared: number
+        }
+      }
+    | {
+        ok: false
+        phase: 'address' | 'connect' | 'initialize' | 'tools' | 'schema'
+        error: {
+          code: string
+          message: string
+          phase: string
+        }
+      }
 }
 
 export interface McpToolDto {
@@ -2252,6 +2471,127 @@ export function listMcpServersPage(query: {
   return apiGet<McpServerPage>('/api/mcp/servers/page', query)
 }
 
+/**
+ * 查询本地 MCP 市场快照。
+ *
+ * @param query 搜索、来源、分类、认证、transport 和分页条件。
+ * @returns 市场条目与筛选 facets。
+ */
+export function listMcpMarket(query: {
+  q?: string
+  source?: string
+  category?: string
+  auth?: string
+  transport?: string
+  featured?: boolean
+  sort?: 'name' | 'updated' | 'featured'
+  page?: number
+  pageSize?: number
+} = {}) {
+  return apiGet<McpMarketPageDto>('/api/mcp/market', query)
+}
+
+/**
+ * 查询市场条目详情与版本历史。
+ *
+ * @param entryId 市场公开 ID。
+ * @returns 条目详情。
+ */
+export function getMcpMarketEntry(entryId: string) {
+  return apiGet<McpMarketDetailDto>(
+    `/api/mcp/market/${encodeURIComponent(entryId)}`,
+  )
+}
+
+/**
+ * 创建一次性 MCP 连接计划。
+ *
+ * @param entryId 市场公开 ID。
+ * @param input endpoint、版本、认证与安全配置。
+ * @returns 待确认连接计划。
+ */
+export function createMcpConnectPlan(
+  entryId: string,
+  input: {
+    version?: string
+    name?: string
+    slug?: string
+    transport?: McpMarketTransport
+    endpoint?: string
+    endpointIsSecret?: boolean
+    authType?: McpMarketAuthType
+    token?: string
+    headers?: Record<string, string>
+    allowlist?: string[]
+    toolAllowlist?: string[]
+    timeouts?: {
+      connectMs?: number
+      requestMs?: number
+      sseMs?: number
+    }
+  } = {},
+) {
+  return apiPost<McpConnectPlanDto>(
+    `/api/mcp/market/${encodeURIComponent(entryId)}/connect-plan`,
+    input,
+  )
+}
+
+/**
+ * 消费连接计划，创建并测试停用状态的连接。
+ *
+ * @param planId 一次性计划 ID。
+ * @returns 连接与测试结果。
+ */
+export function provisionMcpFromPlan(planId: string) {
+  return apiPost<McpProvisionResultDto>(
+    '/api/mcp/connections/from-plan',
+    { planId },
+  )
+}
+
+/**
+ * 手动添加远程 MCP 连接并立即测试。
+ *
+ * @param input 连接、认证与安全配置。
+ * @returns 连接与测试结果。
+ */
+export function provisionMcpManual(input: {
+  name: string
+  slug: string
+  description?: string
+  transport: McpMarketTransport
+  endpoint: string
+  endpointIsSecret?: boolean
+  authType?: McpMarketAuthType
+  token?: string
+  headers?: Record<string, string>
+  allowlist?: string[]
+  toolAllowlist?: string[]
+  timeouts?: {
+    connectMs?: number
+    requestMs?: number
+    sseMs?: number
+  }
+}) {
+  return apiPost<McpProvisionResultDto>(
+    '/api/mcp/connections/manual',
+    input,
+  )
+}
+
+/**
+ * 刷新已存在连接的工具缓存。
+ *
+ * @param connectionId MCP 连接 ID。
+ * @returns 最新连接与测试结果。
+ */
+export function refreshMcpConnectionTools(connectionId: string) {
+  return apiPost<McpProvisionResultDto>(
+    `/api/mcp/connections/${encodeURIComponent(connectionId)}/refresh-tools`,
+  )
+}
+
 export interface McpCatalogImportResult {
   /** 每个插件的导入结果 */
   items: Array<{
@@ -2357,6 +2697,7 @@ export function updateMcpServer(
     authType: 'none' | 'bearer' | 'api-key' | 'basic' | 'custom-header' | 'oauth2'
     headers: Record<string, string>
     allowlist: string[]
+    toolAllowlist: string[]
     enabled: boolean
   }>,
 ) {
