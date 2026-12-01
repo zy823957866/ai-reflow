@@ -76,7 +76,7 @@
           <Wrench :size="11" />
           {{ marketToolLabel(entry) }}
         </span>
-        <span class="font-mono">v{{ entry.latestVersion }}</span>
+        <span class="font-mono">{{ marketVersionLabel(entry.latestVersion) }}</span>
       </div>
 
       <div class="flex shrink-0 items-center gap-1" @click.stop>
@@ -123,6 +123,7 @@ import {
   marketSourceLabel,
   marketToolLabel,
   marketTransportLabel,
+  marketVersionLabel,
   provisioningStatusLabel,
 } from '../utils'
 

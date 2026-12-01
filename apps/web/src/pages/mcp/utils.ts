@@ -115,6 +115,15 @@ export function marketTransportLabel(transport: McpMarketTransport | string) {
   return transport === 'sse' ? 'SSE' : 'Streamable HTTP'
 }
 
+export function marketVersionLabel(version?: string) {
+  return !version || version === 'latest' ? '最新版本' : `v${version}`
+}
+
+export function marketRemoteCountLabel(count: number, hasTemplate: boolean) {
+  if (count > 0) return `${count} 个远程配置`
+  return hasTemplate ? '目录模板配置' : '暂无远程配置'
+}
+
 export function marketRiskLabel(risk: McpMarketRiskLevel | string) {
   if (risk === 'high') return '高风险'
   if (risk === 'medium') return '中风险'

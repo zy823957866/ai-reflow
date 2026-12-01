@@ -14,7 +14,7 @@
               {{ entry?.title || entry?.name || 'MCP Server' }}
             </DialogTitle>
             <DialogDescription class="mt-1 block truncate text-[12px] text-subtle">
-              {{ entry?.publisher }} · {{ entry ? marketSourceLabel(entry.source.kind) : '' }} · v{{ entry?.latestVersion }}
+              {{ entry?.publisher }} · {{ entry ? marketSourceLabel(entry.source.kind) : '' }} · {{ entry ? marketVersionLabel(entry.latestVersion) : '' }}
             </DialogDescription>
           </div>
         </div>
@@ -145,7 +145,7 @@
                     :key="version.version"
                     :value="version.version"
                   >
-                    v{{ version.version }}
+                    {{ marketVersionLabel(version.version) }}
                   </SelectItem>
                 </SelectContent>
               </Select>
@@ -297,7 +297,7 @@
             >
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <div class="flex items-center gap-2">
-                  <strong class="font-mono text-[12px] text-ink">v{{ version.version }}</strong>
+                  <strong class="font-mono text-[12px] text-ink">{{ marketVersionLabel(version.version) }}</strong>
                   <span
                     v-if="version.version === entryData.latestVersion"
                     class="rounded-[4px] bg-primary-soft px-1.5 py-0.5 text-[10px] text-primary"
@@ -305,7 +305,7 @@
                     最新
                   </span>
                   <span class="rounded-[4px] bg-[var(--surface-3)] px-1.5 py-0.5 text-[10px] text-subtle">
-                    {{ version.remotes.length }} 个远程配置
+                    {{ marketRemoteCountLabel(version.remotes.length, Boolean(entryData.template)) }}
                   </span>
                 </div>
                 <span class="font-mono text-[10px] text-subtle">{{ version.manifestHash.slice(0, 16) }}</span>
@@ -387,9 +387,11 @@ import {
   marketAuthLabel,
   marketRiskClass,
   marketRiskLabel,
+  marketRemoteCountLabel,
   marketSourceLabel,
   marketToolLabel,
   marketTransportLabel,
+  marketVersionLabel,
   provisioningStatusLabel,
 } from '../utils'
 
