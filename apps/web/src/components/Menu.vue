@@ -65,7 +65,7 @@
         </span>
         <div class="min-w-0 flex-1">
           <div class="truncate text-[12px] font-600 text-ink">{{ auth.user?.username ?? '未登录' }}</div>
-          <div class="mt-0.5 truncate text-[11px] text-subtle">
+          <div class="mt-0.5 truncate text-[12px] text-subtle">
             {{ auth.user?.userNo ?? '—' }} · {{ auth.isAdmin ? '管理员' : '成员' }}
           </div>
         </div>
