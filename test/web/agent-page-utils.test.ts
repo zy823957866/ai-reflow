@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   buildOutputSchema,
+  buildOutputSchemaValue,
+  isConversationRequestCurrent,
   parseOutputSchema,
   serializeOutputSchema,
   type OutputFieldDraft,
@@ -212,4 +214,72 @@ test('unknown field keywords survive a visual round-trip', () => {
     },
   )
   assert.deepEqual(buildOutputSchema(parsed.fields), source)
+})
+
+test('root schema keywords survive a visual round-trip', () => {
+  const source = {
+    $id: 'https://example.com/agent-output',
+    title: 'Agent 输出',
+    description: '对客回复结构',
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      answer: {
+        type: 'string',
+        description: '回复正文',
+      },
+    },
+    required: ['answer'],
+  }
+
+  const parsed = parseOutputSchema(source)
+  assert.equal(parsed.supported, true)
+  assert.deepEqual(
+    buildOutputSchema(parsed.fields, parsed.rootExtras),
+    source,
+  )
+})
+
+test('nested array schemas stay in JSON instead of losing inner items', () => {
+  const parsed = parseOutputSchema({
+    type: 'object',
+    properties: {
+      matrix: {
+        type: 'array',
+        items: {
+          type: 'array',
+          items: { type: 'number' },
+        },
+      },
+    },
+  })
+
+  assert.equal(parsed.supported, false)
+})
+
+test('only the latest request for the active conversation is accepted', () => {
+  assert.equal(
+    isConversationRequestCurrent(2, 2, 'conversation-b', 'conversation-b'),
+    true,
+  )
+  assert.equal(
+    isConversationRequestCurrent(1, 2, 'conversation-a', 'conversation-b'),
+    false,
+  )
+  assert.equal(
+    isConversationRequestCurrent(2, 2, 'conversation-a', 'conversation-b'),
+    false,
+  )
+})
+
+test('clearing every visual field removes an empty output schema', () => {
+  assert.equal(buildOutputSchemaValue([], {}), undefined)
+  assert.deepEqual(
+    buildOutputSchemaValue([], { additionalProperties: false }),
+    {
+      additionalProperties: false,
+      type: 'object',
+      properties: {},
+    },
+  )
 })

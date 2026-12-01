@@ -87,6 +87,12 @@ const knownFieldKeys = new Set([
   'items',
 ])
 
+const rootKnownKeys = new Set([
+  'type',
+  'properties',
+  'required',
+])
+
 /**
  * 把 JSON Schema 转成可递归编辑的字段草稿。
  *
@@ -95,7 +101,11 @@ const knownFieldKeys = new Set([
  */
 export function parseOutputSchema(
   schema?: Record<string, unknown>,
-): { fields: OutputFieldDraft[]; supported: boolean } {
+): {
+  fields: OutputFieldDraft[]
+  supported: boolean
+  rootExtras?: Record<string, unknown>
+} {
   if (!schema || !Object.keys(schema).length) {
     return { fields: [], supported: true }
   }
@@ -105,9 +115,12 @@ export function parseOutputSchema(
     if (rootType !== 'object') {
       return { fields: [], supported: false }
     }
+    assertObjectShape(schema)
+    const rootExtras = schemaExtras(schema, rootKnownKeys)
     return {
       fields: parseObjectFields(schema, 'root'),
       supported: true,
+      ...(Object.keys(rootExtras).length ? { rootExtras } : {}),
     }
   } catch {
     return { fields: [], supported: false }
@@ -122,8 +135,10 @@ export function parseOutputSchema(
  */
 export function buildOutputSchema(
   fields: OutputFieldDraft[],
+  rootExtras: Record<string, unknown> = {},
 ): Record<string, unknown> {
   return {
+    ...rootExtras,
     type: 'object',
     properties: buildProperties(fields, 'root'),
     ...(fields.some((field) => field.required)
@@ -137,6 +152,21 @@ export function buildOutputSchema(
 }
 
 /**
+ * 构造可保存的输出 Schema；没有任何内容时返回 undefined。
+ *
+ * @param fields 当前字段草稿。
+ * @param rootExtras 根级 Schema 关键字。
+ * @returns Schema 或 undefined。
+ */
+export function buildOutputSchemaValue(
+  fields: OutputFieldDraft[],
+  rootExtras: Record<string, unknown> = {},
+) {
+  if (!fields.length && !Object.keys(rootExtras).length) return undefined
+  return buildOutputSchema(fields, rootExtras)
+}
+
+/**
  * 序列化输出 Schema，供 JSON 编辑器展示。
  *
  * @param fields 当前字段草稿。
@@ -146,9 +176,11 @@ export function buildOutputSchema(
 export function serializeOutputSchema(
   fields: OutputFieldDraft[],
   modelValue?: Record<string, unknown>,
+  rootExtras: Record<string, unknown> = {},
 ) {
-  if (fields.length) {
-    return JSON.stringify(buildOutputSchema(fields), null, 2)
+  const schema = buildOutputSchemaValue(fields, rootExtras)
+  if (schema) {
+    return JSON.stringify(schema, null, 2)
   }
   if (modelValue && Object.keys(modelValue).length) {
     return JSON.stringify(modelValue, null, 2)
@@ -186,13 +218,24 @@ function parseObjectFields(
   schema: Record<string, unknown>,
   path: string,
 ) {
+  if (
+    schema.properties !== undefined
+    && !isSchemaRecord(schema.properties)
+  ) {
+    throw new Error('properties 必须为对象。')
+  }
+  if (
+    schema.required !== undefined
+    && (
+      !Array.isArray(schema.required)
+      || !schema.required.every((item) => typeof item === 'string')
+    )
+  ) {
+    throw new Error('required 必须为字符串数组。')
+  }
   const properties = asSchemaRecord(schema.properties)
   const required = new Set(
-    Array.isArray(schema.required)
-      ? schema.required.filter(
-          (item): item is string => typeof item === 'string',
-        )
-      : [],
+    Array.isArray(schema.required) ? schema.required : [],
   )
   return Object.entries(properties).map(([name, raw], index) =>
     parseField(name, raw, required.has(name), `${path}.${index}`),
@@ -214,12 +257,16 @@ function parseField(
   required: boolean,
   path: string,
 ): OutputFieldDraft {
+  if (!isSchemaRecord(raw)) {
+    throw new Error('输出字段必须为对象 Schema。')
+  }
   const schema = asSchemaRecord(raw)
   assertNoAdvancedSchema(schema)
   const type = schemaType(schema)
   if (!outputFieldTypes.has(type)) {
     throw new Error(`不支持的字段类型：${type}`)
   }
+  assertFieldShape(schema, type)
   const field: OutputFieldDraft = {
     id: `field-${path}`,
     name,
@@ -236,11 +283,18 @@ function parseField(
   const extras = schemaExtras(schema)
   if (Object.keys(extras).length) field.jsonSchemaExtras = extras
   if (type === 'array' && schema.items !== undefined) {
+    if (!isSchemaRecord(schema.items)) {
+      throw new Error('数组项必须为对象 Schema。')
+    }
     const itemSchema = asSchemaRecord(schema.items)
     assertNoAdvancedSchema(itemSchema)
     const itemType = schemaType(itemSchema)
     if (!outputFieldTypes.has(itemType)) {
       throw new Error(`不支持的数组项类型：${itemType}`)
+    }
+    assertFieldShape(itemSchema, itemType)
+    if (itemType === 'array' && itemSchema.items !== undefined) {
+      throw new Error('字段视图不支持嵌套数组。')
     }
     field.item = {
       type: itemType,
@@ -350,6 +404,9 @@ function schemaType(schema: Record<string, unknown>): OutputFieldType {
   if (typeof schema.type === 'string') {
     return schema.type as OutputFieldType
   }
+  if (schema.type !== undefined) {
+    throw new Error('Schema type 必须为字符串。')
+  }
   if (schema.properties) return 'object'
   if (schema.items) return 'array'
   return 'string'
@@ -361,9 +418,12 @@ function schemaType(schema: Record<string, unknown>): OutputFieldType {
  * @param schema 字段 Schema。
  * @returns 可原样写回的扩展关键字。
  */
-function schemaExtras(schema: Record<string, unknown>) {
+function schemaExtras(
+  schema: Record<string, unknown>,
+  knownKeys = knownFieldKeys,
+) {
   return Object.fromEntries(
-    Object.entries(schema).filter(([key]) => !knownFieldKeys.has(key)),
+    Object.entries(schema).filter(([key]) => !knownKeys.has(key)),
   )
 }
 
@@ -374,9 +434,55 @@ function schemaExtras(schema: Record<string, unknown>) {
  * @returns 对象或空对象。
  */
 function asSchemaRecord(value: unknown): Record<string, unknown> {
-  return value && typeof value === 'object' && !Array.isArray(value)
-    ? value as Record<string, unknown>
+  return isSchemaRecord(value)
+    ? value
     : {}
+}
+
+/**
+ * 判断值是否为普通对象。
+ *
+ * @param value 未知值。
+ * @returns 是否为对象。
+ */
+function isSchemaRecord(
+  value: unknown,
+): value is Record<string, unknown> {
+  return Boolean(
+    value
+    && typeof value === 'object'
+    && !Array.isArray(value),
+  )
+}
+
+/**
+ * 校验对象字段和根 Schema 的基础容器形状。
+ *
+ * @param schema Schema 对象。
+ */
+function assertObjectShape(schema: Record<string, unknown>) {
+  assertFieldShape(schema, 'object')
+}
+
+/**
+ * 校验当前字段类型允许的结构关键字。
+ *
+ * @param schema 字段 Schema。
+ * @param type 字段类型。
+ */
+function assertFieldShape(
+  schema: Record<string, unknown>,
+  type: OutputFieldType,
+) {
+  if (type !== 'object' && schema.properties !== undefined) {
+    throw new Error(`${type} 字段不能声明 properties。`)
+  }
+  if (type !== 'array' && schema.items !== undefined) {
+    throw new Error(`${type} 字段不能声明 items。`)
+  }
+  if (type !== 'object' && schema.required !== undefined) {
+    throw new Error(`${type} 字段不能声明 required。`)
+  }
 }
 
 /**
@@ -390,6 +496,25 @@ export function requestError(error: unknown, fallback: string) {
   return error instanceof Error && error.message
     ? error.message
     : fallback
+}
+
+/**
+ * 判断会话异步结果是否仍属于最新且可见的请求。
+ *
+ * @param requestId 当前请求序号。
+ * @param latestRequestId 最新请求序号。
+ * @param requestedConversationId 发起请求的会话。
+ * @param activeConversationId 当前打开的会话。
+ * @returns 是否可以应用结果。
+ */
+export function isConversationRequestCurrent(
+  requestId: number,
+  latestRequestId: number,
+  requestedConversationId: string,
+  activeConversationId: string,
+) {
+  return requestId === latestRequestId
+    && requestedConversationId === activeConversationId
 }
 
 /**

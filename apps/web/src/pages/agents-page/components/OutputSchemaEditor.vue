@@ -273,7 +273,7 @@ import {
   Trash2,
 } from 'lucide-vue-next'
 import {
-  buildOutputSchema,
+  buildOutputSchemaValue,
   createOutputField,
   parseOutputSchema,
   serializeOutputSchema,
@@ -331,6 +331,7 @@ const typeOptions: Array<{ value: OutputFieldType; label: string }> = [
 
 const view = ref<SchemaView>('fields')
 const fields = ref<OutputFieldDraft[]>([])
+const rootExtras = ref<Record<string, unknown>>({})
 const expanded = ref(new Set<string>())
 const jsonText = ref('')
 const advancedMessage = ref('')
@@ -358,6 +359,7 @@ function applyModelValue(value?: Record<string, unknown>) {
   const parsed = parseOutputSchema(value)
   if (!parsed.supported) {
     fields.value = []
+    rootExtras.value = {}
     view.value = 'json'
     jsonText.value = value ? JSON.stringify(value, null, 2) : ''
     advancedMessage.value = '当前结构包含高级定义，请使用 JSON 编辑。'
@@ -365,6 +367,7 @@ function applyModelValue(value?: Record<string, unknown>) {
     return
   }
   fields.value = parsed.fields
+  rootExtras.value = parsed.rootExtras ?? {}
   expanded.value = new Set(collectExpandableIds(fields.value))
   view.value = 'fields'
   jsonText.value = value ? JSON.stringify(value, null, 2) : ''
@@ -379,7 +382,18 @@ function applyModelValue(value?: Record<string, unknown>) {
 function syncFields() {
   validationMessage.value = ''
   try {
-    const schema = buildOutputSchema(fields.value)
+    const schema = buildOutputSchemaValue(
+      fields.value,
+      rootExtras.value,
+    )
+    if (!schema) {
+      lastEmittedJson = ''
+      jsonText.value = ''
+      advancedMessage.value = ''
+      emit('update:modelValue', undefined)
+      emit('validation-change', '')
+      return
+    }
     const json = JSON.stringify(schema)
     lastEmittedJson = json
     jsonText.value = JSON.stringify(schema, null, 2)
@@ -417,9 +431,11 @@ function syncJson() {
     const parsed = parseOutputSchema(schema)
     if (parsed.supported) {
       fields.value = parsed.fields
+      rootExtras.value = parsed.rootExtras ?? {}
       expanded.value = new Set(collectExpandableIds(fields.value))
       advancedMessage.value = ''
     } else {
+      rootExtras.value = {}
       advancedMessage.value = '当前结构包含高级定义，请使用 JSON 编辑。'
     }
     emit('update:modelValue', schema)
@@ -455,12 +471,14 @@ function switchView(next: SchemaView) {
       return
     }
     fields.value = parsed.fields
+    rootExtras.value = parsed.rootExtras ?? {}
     expanded.value = new Set(collectExpandableIds(fields.value))
     advancedMessage.value = ''
   } else if (!validationMessage.value) {
     jsonText.value = serializeOutputSchema(
       fields.value,
       props.modelValue,
+      rootExtras.value,
     )
   }
   view.value = next

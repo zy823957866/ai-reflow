@@ -28,7 +28,10 @@ import {
   type ModelConnectionDto,
   type SkillInstallDto,
 } from '../api'
-import { requestError } from '../utils'
+import {
+  isConversationRequestCurrent,
+  requestError,
+} from '../utils'
 import type {
   AgentSavedInput,
   ToolTimelineItem,
@@ -62,6 +65,7 @@ export function useAgentWorkspace() {
   let unsubscribeInvocation: (() => void) | undefined
   let terminalHandled = false
   let resourcesLoaded = false
+  let messageRequestId = 0
 
   const agentId = computed(() =>
     typeof route.params.id === 'string' ? route.params.id : '',
@@ -110,6 +114,8 @@ export function useAgentWorkspace() {
     activeInvocation.value = undefined
     toolItems.value = []
     messages.value = []
+    messageRequestId += 1
+    loadingMessages.value = false
     chatError.value = ''
     settingsError.value = ''
     pageError.value = ''
@@ -201,17 +207,40 @@ export function useAgentWorkspace() {
    * @param conversationId 外部会话 ID。
    */
   async function loadMessages(conversationId: string) {
+    const requestId = ++messageRequestId
     loadingMessages.value = true
     try {
-      messages.value = await listAgentMessages(conversationId, {
+      const nextMessages = await listAgentMessages(conversationId, {
         after: 0,
         limit: 500,
       })
+      if (!isCurrentMessageRequest(requestId, conversationId)) return
+      messages.value = nextMessages
     } catch (error) {
+      if (!isCurrentMessageRequest(requestId, conversationId)) return
       chatError.value = requestError(error, '会话消息加载失败。')
     } finally {
-      loadingMessages.value = false
+      if (requestId === messageRequestId) loadingMessages.value = false
     }
+  }
+
+  /**
+   * 判断消息请求是否仍可写入当前会话。
+   *
+   * @param requestId 消息请求序号。
+   * @param conversationId 发起请求的会话。
+   * @returns 是否为最新且可见的请求。
+   */
+  function isCurrentMessageRequest(
+    requestId: number,
+    conversationId: string,
+  ) {
+    return isConversationRequestCurrent(
+      requestId,
+      messageRequestId,
+      conversationId,
+      activeConversationId.value,
+    )
   }
 
   /**
@@ -261,6 +290,7 @@ export function useAgentWorkspace() {
    */
   async function sendMessage(content: string) {
     if (!selectedAgent.value || sending.value) return
+    const targetAgentId = selectedAgent.value.id
     chatError.value = ''
     sending.value = true
     try {
@@ -278,6 +308,12 @@ export function useAgentWorkspace() {
         { content },
         createIdempotencyKey(),
       )
+      if (
+        selectedAgent.value?.id !== targetAgentId
+        || !isActiveConversation(conversationId)
+      ) {
+        return
+      }
       mergeMessages(accepted.messages)
       await refreshConversations()
       await beginInvocation(accepted.invocationId, conversationId)
@@ -299,16 +335,18 @@ export function useAgentWorkspace() {
     ) {
       return
     }
+    const conversationId = activeConversationId.value
     chatError.value = ''
     try {
       const accepted = await retryAgentMessage(
-        activeConversationId.value,
+        conversationId,
         lastUserMessage.value.id,
       )
+      if (!isActiveConversation(conversationId)) return
       mergeMessages(accepted.messages)
       await beginInvocation(
         accepted.invocationId,
-        activeConversationId.value,
+        conversationId,
       )
     } catch (error) {
       chatError.value = requestError(error, '重新生成失败。')
@@ -326,6 +364,7 @@ export function useAgentWorkspace() {
     conversationId: string,
   ) {
     const invocation = await getAgentInvocation(invocationId)
+    if (!isActiveConversation(conversationId)) return
     activeInvocation.value = invocation
     toolItems.value = []
     terminalHandled = false
@@ -517,6 +556,7 @@ export function useAgentWorkspace() {
       if (invocationId) {
         tasks.push(
           getAgentInvocation(invocationId).then((invocation) => {
+            if (!isActiveConversation(conversationId)) return
             activeInvocation.value = invocation
             restoreToolItemsFromResult(invocation)
           }),
@@ -753,6 +793,21 @@ export function useAgentWorkspace() {
    */
   function isActiveStatus(status: string) {
     return ['queued', 'running', 'waiting'].includes(status)
+  }
+
+  /**
+   * 判断会话是否仍是当前打开的目标。
+   *
+   * @param conversationId 会话 ID。
+   * @returns 是否仍为当前会话。
+   */
+  function isActiveConversation(conversationId: string) {
+    return isConversationRequestCurrent(
+      0,
+      0,
+      conversationId,
+      activeConversationId.value,
+    )
   }
 
   /**
