@@ -1,6 +1,6 @@
 <template>
-  <section class="surface flex h-full min-h-0 flex-col overflow-hidden">
-    <div class="flex min-h-[54px] items-center gap-2 border-b border-line px-3.5">
+  <section class="flex h-full min-h-0 flex-col overflow-hidden bg-surface">
+    <div class="flex min-h-[54px] shrink-0 items-center gap-2 border-b border-line bg-[var(--surface-2)] px-3.5">
       <div class="min-w-0 flex-1">
         <h2 class="m-0 truncate text-[13px] font-650">
           {{ conversationTitle || '选择会话' }}

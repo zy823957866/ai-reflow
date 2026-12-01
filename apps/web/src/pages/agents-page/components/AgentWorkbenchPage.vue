@@ -119,8 +119,8 @@
             @select="openAgent"
             @create="createOpen = true"
             @back="router.push('/agents')"
-            @open-settings="settingsOpen = true"
-            @open-conversations="conversationsOpen = true"
+            @open-settings="mobilePane = 'settings'"
+            @open-conversations="mobilePane = 'conversations'"
           />
           <AgentSettingsPanel
             v-else-if="mobilePane === 'settings' && selectedAgent"

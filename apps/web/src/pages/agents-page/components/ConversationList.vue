@@ -1,6 +1,6 @@
 <template>
-  <section class="surface flex h-full min-h-0 flex-col overflow-hidden">
-    <div class="flex min-h-[54px] items-center justify-between gap-2 border-b border-line px-3">
+  <section class="flex h-full min-h-0 flex-col overflow-hidden bg-surface">
+    <div class="flex min-h-[54px] shrink-0 items-center justify-between gap-2 border-b border-line bg-[var(--surface-2)] px-3">
       <div class="min-w-0">
         <h2 class="m-0 truncate text-[13px] font-650">
           {{ agentName || '会话' }}
@@ -34,9 +34,9 @@
         :key="conversation.id"
         variant="unstyled"
         type="button"
-        class="mb-1 flex w-full min-w-0 flex-col items-stretch gap-1 rounded-[6px] border-0 px-2.5 py-2 text-left"
+        class="agent-conversation-item relative mb-1 flex w-full min-w-0 flex-col items-stretch gap-1 rounded-[6px] border-0 px-2.5 py-2 text-left"
         :class="conversation.id === activeConversationId
-          ? 'bg-primary-soft text-ink'
+          ? 'is-active bg-primary-soft text-ink'
           : 'bg-transparent text-muted hover:bg-[var(--surface-2)] hover:text-ink'"
         @click="$emit('select', conversation.id)"
       >
@@ -150,3 +150,16 @@ function formatTime(value?: string) {
       })
 }
 </script>
+
+<style scoped>
+.agent-conversation-item.is-active::before {
+  position: absolute;
+  top: 7px;
+  bottom: 7px;
+  left: 0;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--primary);
+  content: '';
+}
+</style>

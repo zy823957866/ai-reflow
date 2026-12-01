@@ -1,6 +1,6 @@
 <template>
   <section class="flex h-full min-h-0 flex-col overflow-hidden bg-surface">
-    <header class="flex min-h-[54px] items-center gap-2 border-b border-line px-3">
+    <header class="flex min-h-[54px] shrink-0 items-center gap-2 border-b border-line bg-[var(--surface-2)] px-3">
       <Button
         variant="ghost"
         size="icon-sm"

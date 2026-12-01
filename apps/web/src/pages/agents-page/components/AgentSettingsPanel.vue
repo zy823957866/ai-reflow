@@ -1,6 +1,6 @@
 <template>
-  <section class="surface flex h-full min-h-0 flex-col overflow-hidden">
-    <div class="flex min-h-[54px] items-center justify-between gap-2 border-b border-line px-3.5">
+  <section class="flex h-full min-h-0 flex-col overflow-hidden bg-surface">
+    <div class="flex min-h-[54px] shrink-0 items-center justify-between gap-2 border-b border-line bg-[var(--surface-2)] px-3.5">
       <div class="min-w-0">
         <h2 class="m-0 text-[13px] font-650">Agent 配置</h2>
         <p class="mb-0 mt-0.5 truncate text-[12px] text-subtle">
@@ -61,7 +61,7 @@
             </Select>
           </div>
           <div class="flex flex-col gap-1.5">
-            <Label :for="fieldId('instructions')">系统指令</Label>
+            <Label :for="fieldId('instructions')">系统提示词</Label>
             <Textarea
               :id="fieldId('instructions')"
               v-model="instructions"
