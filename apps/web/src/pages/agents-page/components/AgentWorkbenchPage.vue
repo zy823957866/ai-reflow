@@ -18,21 +18,46 @@
 
     <div class="surface flex min-h-0 flex-1 overflow-hidden">
       <div class="agent-workbench-grid h-full w-full min-h-0 max-md:hidden">
-        <aside
-          data-pane="agents"
-          class="min-h-0 min-w-0 overflow-hidden"
+        <section
+          data-pane="conversations"
+          class="conversation-pane min-h-0 min-w-0 overflow-hidden"
         >
-          <AgentSidebar
-            :agents="agents"
-            :active-agent-id="agentId"
-            :loading="loadingAgents"
-            @select="openAgent"
-            @create="createOpen = true"
-            @back="router.push('/agents')"
-            @open-settings="settingsOpen = true"
-            @open-conversations="conversationsOpen = true"
+          <ConversationList
+            :conversations="conversations"
+            :active-conversation-id="activeConversationId"
+            :agent-name="selectedAgent?.name"
+            :loading="loadingConversations"
+            @select="selectConversation"
+            @create="createConversation"
+            @delete="deleteConversation"
+            @back="backToAgents"
           />
-        </aside>
+        </section>
+
+        <section
+          data-pane="chat"
+          class="workbench-pane min-h-0 min-w-0 overflow-hidden"
+        >
+          <AgentChatPanel
+            :messages="messages"
+            :tool-groups="toolGroups"
+            :active-invocation="activeInvocation"
+            :agent-name="selectedAgent?.name"
+            :conversation-title="activeConversation?.title"
+            :streaming="streaming"
+            :cancelling="cancelling"
+            :can-regenerate="canRegenerate"
+            :disabled="loadingMessages || !selectedAgent"
+            :error="chatError"
+            :snapshot-stale="snapshotStale"
+            :snapshot-revision="activeConversation?.revision"
+            :latest-revision="selectedAgent?.revision"
+            @send="sendMessage"
+            @stop="stopInvocation"
+            @regenerate="regenerate"
+            @create-conversation="createConversation"
+          />
+        </section>
 
         <section
           data-pane="config"
@@ -56,45 +81,10 @@
             正在加载配置
           </div>
         </section>
-
-        <section
-          data-pane="chat"
-          class="workbench-pane min-h-0 min-w-0 overflow-hidden"
-        >
-          <AgentChatPanel
-            :messages="messages"
-            :tool-items="toolItems"
-            :active-invocation="activeInvocation"
-            :agent-name="selectedAgent?.name"
-            :conversation-title="activeConversation?.title"
-            :streaming="streaming"
-            :cancelling="cancelling"
-            :can-regenerate="canRegenerate"
-            :disabled="loadingMessages || !selectedAgent"
-            :error="chatError"
-            @send="sendMessage"
-            @stop="stopInvocation"
-            @regenerate="regenerate"
-          />
-        </section>
-
-        <section
-          data-pane="conversations"
-          class="workbench-pane conversation-pane min-h-0 min-w-0 overflow-hidden"
-        >
-          <ConversationList
-            :conversations="conversations"
-            :active-conversation-id="activeConversationId"
-            :agent-name="selectedAgent?.name"
-            :loading="loadingConversations"
-            @select="selectConversation"
-            @create="createConversation"
-          />
-        </section>
       </div>
 
       <div class="flex h-full min-h-0 w-full flex-col md:hidden">
-        <div class="mb-2 grid shrink-0 grid-cols-4 rounded-[7px] border border-line bg-[var(--surface-2)] p-[3px]">
+        <div class="mb-2 grid shrink-0 grid-cols-3 rounded-[7px] border border-line bg-[var(--surface-2)] p-[3px]">
           <Button
             v-for="pane in mobilePanes"
             :key="pane.value"
@@ -111,16 +101,36 @@
         </div>
 
         <div class="min-h-0 flex-1">
-          <AgentSidebar
-            v-if="mobilePane === 'agents'"
-            :agents="agents"
-            :active-agent-id="agentId"
-            :loading="loadingAgents"
-            @select="openAgent"
-            @create="createOpen = true"
-            @back="router.push('/agents')"
-            @open-settings="mobilePane = 'settings'"
-            @open-conversations="mobilePane = 'conversations'"
+          <ConversationList
+            v-if="mobilePane === 'conversations'"
+            :conversations="conversations"
+            :active-conversation-id="activeConversationId"
+            :agent-name="selectedAgent?.name"
+            :loading="loadingConversations"
+            @select="selectConversationMobile"
+            @create="createConversationMobile"
+            @delete="deleteConversation"
+            @back="backToAgents"
+          />
+          <AgentChatPanel
+            v-else-if="mobilePane === 'chat'"
+            :messages="messages"
+            :tool-groups="toolGroups"
+            :active-invocation="activeInvocation"
+            :agent-name="selectedAgent?.name"
+            :conversation-title="activeConversation?.title"
+            :streaming="streaming"
+            :cancelling="cancelling"
+            :can-regenerate="canRegenerate"
+            :disabled="loadingMessages || !selectedAgent"
+            :error="chatError"
+            :snapshot-stale="snapshotStale"
+            :snapshot-revision="activeConversation?.revision"
+            :latest-revision="selectedAgent?.revision"
+            @send="sendMessage"
+            @stop="stopInvocation"
+            @regenerate="regenerate"
+            @create-conversation="createConversation"
           />
           <AgentSettingsPanel
             v-else-if="mobilePane === 'settings' && selectedAgent"
@@ -131,31 +141,6 @@
             :saving="savingSettings"
             :error="settingsError"
             @save="saveAgent"
-          />
-          <AgentChatPanel
-            v-else-if="mobilePane === 'chat'"
-            :messages="messages"
-            :tool-items="toolItems"
-            :active-invocation="activeInvocation"
-            :agent-name="selectedAgent?.name"
-            :conversation-title="activeConversation?.title"
-            :streaming="streaming"
-            :cancelling="cancelling"
-            :can-regenerate="canRegenerate"
-            :disabled="loadingMessages || !selectedAgent"
-            :error="chatError"
-            @send="sendMessage"
-            @stop="stopInvocation"
-            @regenerate="regenerate"
-          />
-          <ConversationList
-            v-else-if="mobilePane === 'conversations'"
-            :conversations="conversations"
-            :active-conversation-id="activeConversationId"
-            :agent-name="selectedAgent?.name"
-            :loading="loadingConversations"
-            @select="selectConversationMobile"
-            @create="createConversationMobile"
           />
         </div>
       </div>
@@ -169,14 +154,14 @@
     leave-to-class="opacity-0"
   >
     <div
-      v-if="settingsOpen || conversationsOpen"
+      v-if="settingsOpen"
       class="tablet-overlay fixed inset-0 z-45 bg-[rgba(10,12,18,0.24)]"
-      @click="closeDrawers"
+      @click="settingsOpen = false"
     />
   </Transition>
 
   <aside
-    v-if="selectedAgent"
+    v-if="selectedAgent && settingsOpen"
     class="tablet-drawer fixed inset-y-0 right-0 z-46 w-[min(380px,calc(100vw-20px))] border-l border-line bg-surface shadow-xl transition-transform duration-200"
     :class="settingsOpen ? 'translate-x-0' : 'translate-x-full'"
   >
@@ -205,41 +190,6 @@
       </div>
     </div>
   </aside>
-
-  <aside
-    class="tablet-drawer fixed inset-y-0 right-0 z-46 w-[min(320px,calc(100vw-20px))] border-l border-line bg-surface shadow-xl transition-transform duration-200"
-    :class="conversationsOpen ? 'translate-x-0' : 'translate-x-full'"
-  >
-    <div class="flex h-full min-h-0 flex-col">
-      <div class="flex min-h-[44px] items-center justify-between border-b border-line px-3">
-        <strong class="text-[12px]">会话记录</strong>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          title="关闭会话记录"
-          @click="conversationsOpen = false"
-        >
-          <X :size="15" />
-        </Button>
-      </div>
-      <div class="min-h-0 flex-1">
-        <ConversationList
-          :conversations="conversations"
-          :active-conversation-id="activeConversationId"
-          :agent-name="selectedAgent?.name"
-          :loading="loadingConversations"
-          @select="selectConversation"
-          @create="createConversation"
-        />
-      </div>
-    </div>
-  </aside>
-
-  <AgentCreateDialog
-    v-model:open="createOpen"
-    :models="models"
-    @created="handleCreated"
-  />
 </template>
 
 <script setup lang="ts">
@@ -251,30 +201,24 @@ import {
   LoaderCircle,
   X,
 } from 'lucide-vue-next'
-import type { AgentDto } from '../api'
 import { useAgentWorkspace } from '../composables/useAgentWorkspace'
 import type { AgentMobilePane } from '../types'
 import AgentChatPanel from './AgentChatPanel.vue'
-import AgentCreateDialog from './AgentCreateDialog.vue'
 import AgentSettingsPanel from './AgentSettingsPanel.vue'
-import AgentSidebar from './AgentSidebar.vue'
 import ConversationList from './ConversationList.vue'
 
-const router = useRouter()
 const {
-  agentId,
-  agents,
   selectedAgent,
   conversations,
   activeConversation,
   activeConversationId,
+  snapshotStale,
   messages,
   activeInvocation,
-  toolItems,
+  toolGroups,
   models,
   knowledgeBases,
   skillInstalls,
-  loadingAgents,
   loadingConversations,
   loadingMessages,
   savingSettings,
@@ -287,32 +231,22 @@ const {
   initialize,
   selectConversation,
   createConversation,
+  deleteConversation,
   sendMessage,
   regenerate,
   stopInvocation,
   saveAgent,
-  openAgent,
 } = useAgentWorkspace()
 
-const createOpen = ref(false)
+const router = useRouter()
 const settingsOpen = ref(false)
-const conversationsOpen = ref(false)
 const mobilePane = ref<AgentMobilePane>('chat')
 
 const mobilePanes: Array<{ value: AgentMobilePane; label: string }> = [
-  { value: 'agents', label: 'Agent' },
-  { value: 'settings', label: '配置' },
-  { value: 'chat', label: '对话' },
   { value: 'conversations', label: '会话' },
+  { value: 'chat', label: '对话' },
+  { value: 'settings', label: '配置' },
 ]
-
-/**
- * 关闭窄屏侧滑面板。
- */
-function closeDrawers() {
-  settingsOpen.value = false
-  conversationsOpen.value = false
-}
 
 /**
  * 移动端选择会话后回到对话。
@@ -333,23 +267,21 @@ async function createConversationMobile() {
 }
 
 /**
- * 新建 Agent 后进入它的工作台。
- *
- * @param agent 新 Agent。
+ * 返回 Agent 列表。
  */
-async function handleCreated(agent: AgentDto) {
-  await router.push(`/agents/${agent.id}`)
+async function backToAgents() {
+  await router.push('/agents')
 }
 </script>
 
 <style scoped>
 .agent-workbench-grid {
   display: grid;
-  grid-template-columns: 184px 330px minmax(0, 1fr) 220px;
+  grid-template-columns: 260px minmax(0, 1fr) 360px;
 }
 
 .workbench-pane {
-  border-left: 1px solid var(--line);
+  border-left: 1px solid var(--border-strong);
 }
 
 .tablet-overlay,
@@ -359,17 +291,16 @@ async function handleCreated(agent: AgentDto) {
 
 @media (min-width: 1720px) {
   .agent-workbench-grid {
-    grid-template-columns: 220px 380px minmax(0, 1fr) 280px;
+    grid-template-columns: 300px minmax(0, 1fr) 420px;
   }
 }
 
 @media (min-width: 768px) and (max-width: 1279px) {
   .agent-workbench-grid {
-    grid-template-columns: 184px minmax(0, 1fr);
+    grid-template-columns: 250px minmax(0, 1fr);
   }
 
-  .config-pane,
-  .conversation-pane {
+  .config-pane {
     display: none;
   }
 
@@ -381,12 +312,6 @@ async function handleCreated(agent: AgentDto) {
 
 @media (max-width: 767.9px) {
   .agent-workbench-grid {
-    display: none;
-  }
-}
-
-@media (min-width: 1280px) {
-  .agent-workbench-grid :deep(.agent-sidebar-footer) {
     display: none;
   }
 }

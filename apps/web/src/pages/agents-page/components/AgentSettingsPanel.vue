@@ -1,17 +1,38 @@
 <template>
   <section class="flex h-full min-h-0 flex-col overflow-hidden bg-surface">
     <header class="flex min-h-[54px] shrink-0 items-center justify-between gap-2 border-b border-line bg-[var(--surface-2)] px-3.5">
-      <div class="min-w-0">
+      <div class="min-w-0 flex-1">
         <h2 class="m-0 text-[13px] font-650 text-ink">Agent 配置</h2>
-        <p class="mb-0 mt-0.5 truncate text-[12px] text-subtle">
-          revision {{ agent?.revision ?? '—' }} · 会话固定创建时快照
+        <p
+          v-if="validationError || error"
+          class="mb-0 mt-0.5 flex items-center gap-1 truncate text-[12px] text-danger"
+        >
+          <CircleAlert :size="12" class="shrink-0" />
+          <span class="min-w-0 truncate">{{ validationError || error }}</span>
+        </p>
+        <p v-else class="mb-0 mt-0.5 flex items-center gap-1 text-[12px] text-subtle">
+          <span class="min-w-0 truncate">
+            revision {{ agent?.revision ?? '—' }} · 会话固定创建时快照
+          </span>
+          <span v-if="dirty" class="shrink-0 font-600 text-warning">未保存</span>
         </p>
       </div>
-      <Settings2 :size="16" class="shrink-0 text-subtle" />
+      <Button
+        size="sm"
+        class="h-8 shrink-0 gap-1.5 px-2.5 text-[12px]"
+        title="保存配置"
+        :disabled="saving || !agent || !dirty"
+        @click="submit"
+      >
+        <LoaderCircle v-if="saving" :size="13" class="animate-spin" />
+        <Save v-else :size="13" />
+        {{ saving ? '保存中' : dirty ? '保存配置' : '已保存' }}
+      </Button>
     </header>
 
     <nav
-      class="grid shrink-0 grid-cols-3 border-b border-line bg-[var(--surface-2)] px-2"
+      class="grid shrink-0 grid-cols-6 border-b border-line bg-[var(--surface-2)] px-2"
+      role="tablist"
       aria-label="Agent 配置分区"
     >
       <Button
@@ -19,21 +40,15 @@
         :key="tab.value"
         variant="unstyled"
         type="button"
+        role="tab"
         class="relative h-9 border-0 bg-transparent text-[12px] transition-colors"
         :class="activeTab === tab.value
           ? 'font-600 text-primary'
           : 'text-subtle hover:text-ink'"
+        :aria-selected="activeTab === tab.value"
         @click="activeTab = tab.value"
       >
-        <span class="inline-flex items-center gap-1">
-          {{ tab.label }}
-          <span
-            v-if="tab.value === 'capabilities' && capabilityCount"
-            class="rounded-[3px] bg-primary-soft px-1 text-[12px] text-primary"
-          >
-            {{ capabilityCount }}
-          </span>
-        </span>
+        {{ tab.label }}
         <span
           v-if="activeTab === tab.value"
           class="absolute inset-x-2 bottom-0 h-0.5 rounded-t-full bg-primary"
@@ -42,34 +57,12 @@
     </nav>
 
     <div class="min-h-0 flex-1 overflow-y-auto">
-      <template v-if="activeTab === 'basic'">
-        <section class="border-b border-line px-3.5 py-3">
-          <div class="mb-2.5 text-[12px] font-600 text-ink">基本信息</div>
-          <div class="flex flex-col gap-3">
-            <div class="flex flex-col gap-1.5">
-              <Label :for="fieldId('profile-name')">名称</Label>
-              <Input
-                :id="fieldId('profile-name')"
-                v-model="name"
-                class="h-8 px-2.5 text-[12px]"
-                placeholder="例如：售后知识助手"
-                :disabled="saving"
-              />
-            </div>
-            <div class="flex flex-col gap-1.5">
-              <Label :for="fieldId('profile-description')">说明</Label>
-              <Textarea
-                :id="fieldId('profile-description')"
-                v-model="description"
-                class="min-h-[58px] resize-y px-2.5 py-2 text-[12px] leading-[1.6]"
-                :disabled="saving"
-              />
-            </div>
+      <template v-if="activeTab === 'model'">
+        <section class="config-section px-3.5 py-3">
+          <div class="mb-2.5 flex items-center gap-1.5 text-[12px] font-600 text-ink">
+            <Cpu :size="13" class="shrink-0 text-subtle" />
+            模型与提示词
           </div>
-        </section>
-
-        <section class="border-b border-line px-3.5 py-3">
-          <div class="mb-2.5 text-[12px] font-600 text-ink">模型与提示词</div>
           <div class="flex flex-col gap-3">
             <div class="flex flex-col gap-1.5">
               <Label>模型连接</Label>
@@ -96,7 +89,7 @@
               <Textarea
                 :id="fieldId('instructions')"
                 v-model="instructions"
-                class="min-h-[150px] resize-y px-2.5 py-2 text-[12px] leading-[1.65]"
+                class="min-h-[220px] resize-y px-2.5 py-2 text-[12px] leading-[1.65]"
                 placeholder="规定 Agent 的角色、边界和回答方式。"
                 :disabled="saving"
               />
@@ -113,54 +106,10 @@
             </div>
           </div>
         </section>
-
-        <section class="px-3.5 py-3">
-          <div class="mb-2.5 text-[12px] font-600 text-ink">运行边界</div>
-          <div class="grid grid-cols-2 gap-2">
-            <div class="flex flex-col gap-1.5">
-              <Label :for="fieldId('max-steps')">最大步数</Label>
-              <Input
-                :id="fieldId('max-steps')"
-                v-model.number="maxSteps"
-                type="number"
-                min="1"
-                max="32"
-                class="h-8 px-2 font-mono text-[12px]"
-                :disabled="saving"
-              />
-            </div>
-            <div class="flex flex-col gap-1.5">
-              <Label :for="fieldId('timeout')">超时 ms</Label>
-              <Input
-                :id="fieldId('timeout')"
-                v-model.number="timeoutMs"
-                type="number"
-                min="1000"
-                max="3600000"
-                step="1000"
-                class="h-8 px-2 font-mono text-[12px]"
-                :disabled="saving"
-              />
-            </div>
-            <div class="col-span-2 flex flex-col gap-1.5">
-              <Label>记忆模式</Label>
-              <Select v-model="memoryMode" :disabled="saving">
-                <SelectTrigger class="h-8 px-2 text-[12px]">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="run">按运行（工作流）</SelectItem>
-                  <SelectItem value="conversation">按会话</SelectItem>
-                  <SelectItem value="none">不保留</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-        </section>
       </template>
 
-      <template v-else-if="activeTab === 'capabilities'">
-        <section class="border-b border-line px-3.5 py-3">
+      <template v-else-if="activeTab === 'knowledge'">
+        <section class="config-section px-3.5 py-3">
           <AgentKnowledgePicker
             v-model="selectedKnowledgeIds"
             :knowledge-bases="knowledgeBases"
@@ -207,13 +156,28 @@
             </div>
           </div>
         </section>
+      </template>
 
-        <AgentPluginMethodPicker
-          v-model="pluginMethods"
-          :disabled="saving"
-        />
+      <template v-else-if="activeTab === 'mcp'">
+        <section class="config-section px-3.5 py-3">
+          <AgentMcpToolPicker
+            v-model="mcpTools"
+            :disabled="saving"
+          />
+        </section>
+      </template>
 
-        <section class="border-b border-line px-3.5 py-3">
+      <template v-else-if="activeTab === 'plugins'">
+        <section class="config-section px-3.5 py-3">
+          <AgentPluginMethodPicker
+            v-model="pluginMethods"
+            :disabled="saving"
+          />
+        </section>
+      </template>
+
+      <template v-else-if="activeTab === 'skills'">
+        <section class="config-section px-3.5 py-3">
           <AgentSkillPicker
             v-model="selectedSkillIds"
             :skill-installs="skillInstalls"
@@ -221,48 +185,17 @@
             :max="5"
           />
         </section>
-
-        <section
-          v-if="agent?.config.mcpTools?.length"
-          class="px-3.5 py-3"
-        >
-          <div class="flex items-start gap-2 rounded-[6px] border border-warning/30 bg-warning-soft p-2.5">
-            <CircleAlert :size="13" class="mt-0.5 shrink-0 text-warning" />
-            <div class="min-w-0 text-[12px] leading-[1.5] text-muted">
-              <strong class="block text-warning">历史 MCP 工具</strong>
-              当前配置包含 {{ agent.config.mcpTools.length }} 个旧版工具，保存时会原样兼容保留。
-            </div>
-          </div>
-        </section>
       </template>
 
-      <section v-else class="px-3.5 py-3">
-        <OutputSchemaEditor
-          v-model="outputSchema"
-          :disabled="saving"
-          @validation-change="outputSchemaValidation = $event"
-        />
-      </section>
+      <template v-else>
+        <section class="config-section px-3.5 py-3">
+          <OutputSchemaEditor
+            v-model="outputSchema"
+            :disabled="saving"
+          />
+        </section>
+      </template>
     </div>
-
-    <footer class="shrink-0 border-t border-line bg-[var(--surface-2)] p-2.5">
-      <p
-        v-if="validationError || error"
-        class="mb-2 mt-0 flex items-start gap-1.5 text-[12px] leading-[1.5] text-danger"
-      >
-        <CircleAlert :size="13" class="mt-0.5 shrink-0" />
-        <span class="min-w-0 flex-1">{{ validationError || error }}</span>
-      </p>
-      <Button
-        class="h-8 w-full text-[12px]"
-        :disabled="saving || !agent"
-        @click="submit"
-      >
-        <LoaderCircle v-if="saving" :size="13" class="animate-spin" />
-        <Save v-else :size="13" />
-        {{ saving ? '保存中' : '保存配置' }}
-      </Button>
-    </footer>
   </section>
 </template>
 
@@ -281,13 +214,14 @@ import {
 } from '@ai-reflow/ui'
 import {
   CircleAlert,
+  Cpu,
   LoaderCircle,
   Save,
-  Settings2,
 } from 'lucide-vue-next'
 import type {
+  AgentDefinitionDto,
   AgentDto,
-  AgentMemoryMode,
+  AgentMcpToolConfig,
   AgentPluginMethodConfig,
   AgentSkillConfigDto,
   KnowledgeBaseDto,
@@ -296,12 +230,21 @@ import type {
 } from '@/services/reflowApi'
 import type { AgentSavedInput } from '../types'
 import { clonePlain } from '@/shared/clone'
+import { skillRuntimeAvailability } from '@/pages/skills/runtime'
+import { sameAgentConfig } from '../config-draft'
 import AgentKnowledgePicker from './AgentKnowledgePicker.vue'
+import AgentMcpToolPicker from './AgentMcpToolPicker.vue'
 import AgentPluginMethodPicker from './AgentPluginMethodPicker.vue'
 import AgentSkillPicker from './AgentSkillPicker.vue'
 import OutputSchemaEditor from './OutputSchemaEditor.vue'
 
-type SettingsTab = 'basic' | 'capabilities' | 'output'
+type SettingsTab =
+  | 'model'
+  | 'knowledge'
+  | 'mcp'
+  | 'plugins'
+  | 'skills'
+  | 'output'
 
 const props = defineProps<{
   agent?: AgentDto
@@ -317,9 +260,8 @@ const emit = defineEmits<{
 }>()
 
 const settingsId = useId()
-const activeTab = ref<SettingsTab>('basic')
-const name = ref('')
-const description = ref('')
+const activeTab = ref<SettingsTab>('model')
+let loadedAgentId = ''
 const instructions = ref('')
 const inputExpression = ref('')
 const modelConnectionId = ref('')
@@ -327,27 +269,26 @@ const selectedKnowledgeIds = ref<string[]>([])
 const retrievalMode = ref<'vector' | 'keyword' | 'hybrid'>('hybrid')
 const topK = ref(5)
 const scoreThreshold = ref(0.3)
-const maxSteps = ref(8)
-const timeoutMs = ref(120_000)
-const memoryMode = ref<AgentMemoryMode>('run')
+const mcpTools = ref<AgentMcpToolConfig[]>([])
 const pluginMethods = ref<AgentPluginMethodConfig[]>([])
 const selectedSkillIds = ref<string[]>([])
 const outputSchema = ref<Record<string, unknown>>()
-const outputSchemaValidation = ref('')
 const validationError = ref('')
 
 const tabs: Array<{ value: SettingsTab; label: string }> = [
-  { value: 'basic', label: '基础' },
-  { value: 'capabilities', label: '能力' },
+  { value: 'model', label: '模型' },
+  { value: 'knowledge', label: '知识库' },
+  { value: 'mcp', label: 'MCP' },
+  { value: 'plugins', label: '插件' },
+  { value: 'skills', label: '技能' },
   { value: 'output', label: '输出' },
 ]
 
-const capabilityCount = computed(
-  () =>
-    selectedKnowledgeIds.value.length +
-    pluginMethods.value.length +
-    selectedSkillIds.value.length,
-)
+const dirty = computed(() => {
+  if (!props.agent) return false
+  const draft = buildConfig()
+  return Boolean(draft && !sameAgentConfig(draft, props.agent.config))
+})
 
 /**
  * 生成当前设置面板实例内的稳定字段 ID。
@@ -363,9 +304,10 @@ watch(
   () => props.agent,
   (agent) => {
     if (!agent) return
-    activeTab.value = 'basic'
-    name.value = agent.name
-    description.value = agent.description
+    if (loadedAgentId !== agent.id) {
+      activeTab.value = 'model'
+      loadedAgentId = agent.id
+    }
     instructions.value = agent.config.instructions
     inputExpression.value = agent.config.inputExpression ?? ''
     modelConnectionId.value = agent.config.modelConnectionId
@@ -377,16 +319,13 @@ watch(
     topK.value = agent.config.knowledge?.topK ?? 5
     scoreThreshold.value =
       agent.config.knowledge?.scoreThreshold ?? 0.3
-    maxSteps.value = agent.config.maxSteps
-    timeoutMs.value = agent.config.timeoutMs
-    memoryMode.value = agent.config.memory.mode
+    mcpTools.value = clonePlain(agent.config.mcpTools ?? [])
     pluginMethods.value = clonePlain(agent.config.pluginMethods ?? [])
     selectedSkillIds.value = (agent.config.skills ?? [])
       .map((skill) => skill.installId)
     outputSchema.value = agent.config.outputSchema
       ? clonePlain(agent.config.outputSchema)
       : undefined
-    outputSchemaValidation.value = ''
     validationError.value = ''
   },
   { immediate: true },
@@ -398,8 +337,28 @@ watch(
 function submit() {
   validationError.value = ''
   if (!props.agent) return
-  if (!name.value.trim()) {
-    validationError.value = 'Agent 名称不能为空。'
+  const unavailableSkill = selectedSkillIds.value
+    .flatMap((installId) => {
+      const skill = props.skillInstalls.find(
+        (item) => item.installId === installId,
+      )
+      if (!skill) {
+        return [{
+          name: installId,
+          reason: '当前安装记录不存在，请刷新后重试。',
+        }]
+      }
+      const availability = skillRuntimeAvailability(skill)
+      return availability.available
+        ? []
+        : [{ name: skill.name, reason: availability.reason }]
+    })[0]
+  if (unavailableSkill) {
+    activeTab.value = 'skills'
+    validationError.value =
+      `本地技能「${unavailableSkill.name}」不可用：`
+      + `${unavailableSkill.reason} `
+      + '请先完成本机依赖安装与授权。'
     return
   }
   if (!modelConnectionId.value) {
@@ -410,12 +369,23 @@ function submit() {
     validationError.value = '系统提示词不能为空。'
     return
   }
-  if (outputSchemaValidation.value) {
-    validationError.value = outputSchemaValidation.value
-    activeTab.value = 'output'
-    return
-  }
-  const config = {
+  const config = buildConfig()
+  if (!config) return
+  emit('save', {
+    name: props.agent.name,
+    description: props.agent.description,
+    config,
+  })
+}
+
+/**
+ * 把当前表单字段组装成可序列化的 AgentDefinition。
+ *
+ * @returns 未选择 Agent 时返回 undefined。
+ */
+function buildConfig(): AgentDefinitionDto | undefined {
+  if (!props.agent) return undefined
+  const config: AgentDefinitionDto = {
     ...props.agent.config,
     instructions: instructions.value.trim(),
     ...(inputExpression.value.trim()
@@ -432,6 +402,7 @@ function submit() {
           },
         }
       : {}),
+    mcpTools: mcpTools.value,
     pluginMethods: pluginMethods.value,
     skills: selectedSkillIds.value.map((installId) => {
       const install = props.skillInstalls.find(
@@ -442,21 +413,17 @@ function submit() {
         contentHash: install?.contentHash,
       } satisfies AgentSkillConfigDto
     }),
-    maxSteps: clamp(maxSteps.value, 1, 32),
-    timeoutMs: clamp(timeoutMs.value, 1000, 3_600_000),
+    maxSteps: 8,
+    timeoutMs: 120_000,
     ...(outputSchema.value
       ? { outputSchema: outputSchema.value }
       : {}),
-    memory: { mode: memoryMode.value },
+    memory: { mode: 'run' },
   }
   if (!inputExpression.value.trim()) delete config.inputExpression
   if (!selectedKnowledgeIds.value.length) delete config.knowledge
   if (!outputSchema.value) delete config.outputSchema
-  emit('save', {
-    name: name.value.trim(),
-    description: description.value.trim(),
-    config,
-  })
+  return config
 }
 
 /**
@@ -471,3 +438,9 @@ function clamp(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, Number.isFinite(value) ? value : min))
 }
 </script>
+
+<style scoped>
+.config-section + .config-section {
+  border-top: 1px solid var(--border-strong);
+}
+</style>

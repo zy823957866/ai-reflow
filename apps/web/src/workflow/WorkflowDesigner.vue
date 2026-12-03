@@ -93,22 +93,22 @@
         <div class="rail-items flex w-full flex-col items-center gap-4px px-7px pt-5px">
           <Button variant="unstyled" type="button"
             class="rail-item flex h-46px w-46px flex-col items-center justify-center gap-3px border-0 rounded-7px bg-transparent text-subtle transition-colors hover:(bg-surface-3 text-muted)"
-            :class="paletteOpen || rightPanelOpen && rightMode === 'inspector' ? 'bg-primary-soft text-primary' : ''"
+            :class="picker || rightPanelOpen && rightMode === 'inspector' ? 'bg-primary-soft text-primary' : ''"
             title="节点与 Inspector"
-            @click="toggleNodePanel"
+            @click="openPickerFromRail($event)"
           >
             <LayoutGrid :size="18" />
             <span class="text-[12px]">节点</span>
           </Button>
-          <Button variant="unstyled" type="button" class="rail-item flex h-46px w-46px flex-col items-center justify-center gap-3px border-0 rounded-7px bg-transparent text-subtle transition-colors hover:(bg-surface-3 text-muted)" title="变量" @click="openPalette">
+          <Button variant="unstyled" type="button" class="rail-item flex h-46px w-46px flex-col items-center justify-center gap-3px border-0 rounded-7px bg-transparent text-subtle transition-colors hover:(bg-surface-3 text-muted)" title="变量" @click="openPickerFromRail($event, '变量')">
             <Variable :size="18" />
             <span class="text-[12px]">变量</span>
           </Button>
-          <Button variant="unstyled" type="button" class="rail-item flex h-46px w-46px flex-col items-center justify-center gap-3px border-0 rounded-7px bg-transparent text-subtle transition-colors hover:(bg-surface-3 text-muted)" title="知识库" @click="openPalette">
+          <Button variant="unstyled" type="button" class="rail-item flex h-46px w-46px flex-col items-center justify-center gap-3px border-0 rounded-7px bg-transparent text-subtle transition-colors hover:(bg-surface-3 text-muted)" title="知识库" @click="openPickerFromRail($event, '知识库')">
             <BookOpen :size="18" />
             <span class="text-[12px]">知识</span>
           </Button>
-          <Button variant="unstyled" type="button" class="rail-item flex h-46px w-46px flex-col items-center justify-center gap-3px border-0 rounded-7px bg-transparent text-subtle transition-colors hover:(bg-surface-3 text-muted)" title="工具" @click="openPalette">
+          <Button variant="unstyled" type="button" class="rail-item flex h-46px w-46px flex-col items-center justify-center gap-3px border-0 rounded-7px bg-transparent text-subtle transition-colors hover:(bg-surface-3 text-muted)" title="工具" @click="openPickerFromRail($event, '工具')">
             <Wrench :size="18" />
             <span class="text-[12px]">工具</span>
           </Button>
@@ -122,14 +122,6 @@
           <Button variant="unstyled" type="button" class="rail-icon flex h-32px w-32px items-center justify-center border-0 rounded-6px bg-transparent text-subtle hover:bg-surface-3" title="设计器设置"><Settings :size="18" /></Button>
         </div>
       </nav>
-
-      <Transition name="palette">
-        <NodePalette
-          v-if="paletteOpen"
-          @add="addNodeAtCenter"
-          @close="paletteOpen = false"
-        />
-      </Transition>
 
       <section class="canvas-region relative min-w-0 flex-1">
         <FlowCanvas
@@ -147,8 +139,15 @@
           @update:nodes="handleNodeMove"
           @undo="undo"
           @redo="redo"
-          @open-palette="openPalette"
+          @open-palette="openPicker"
           @drop-node="addNodeAt"
+        />
+        <NodePicker
+          v-if="picker"
+          :anchor="picker"
+          :initial-search="pickerSearch"
+          @add="addNodeFromPicker"
+          @close="picker = null"
         />
         <div v-if="saveState === 'conflict'" class="conflict-banner absolute bottom-16px left-16px right-16px z-4 flex items-center gap-9px border border-[#f0c27b] rounded-8px bg-[#fff8ec] px-12px py-10px text-warning shadow-[var(--shadow-md)]">
           <TriangleAlert :size="16" />
@@ -405,7 +404,7 @@ import type {
   WorkflowNode,
 } from '@/shared/types'
 import FlowCanvas from './canvas/FlowCanvas.vue'
-import NodePalette from './palette/NodePalette.vue'
+import NodePicker from './palette/NodePicker.vue'
 import InspectorPanel from './inspector/InspectorPanel.vue'
 import { createDesignerStore, type DesignerSaveState } from './stores/designerStore'
 import ExecutionTabs from './shared/ExecutionTabs.vue'
@@ -420,7 +419,14 @@ const loadError = ref<{ code: string; message: string } | null>(null)
 const draft = ref<WorkflowDraft>()
 const designerStore = shallowRef<ReturnType<typeof createDesignerStore> | null>(null)
 const canvasRef = ref<InstanceType<typeof FlowCanvas>>()
-const paletteOpen = ref(false)
+const picker = ref<{
+  clientX: number
+  clientY: number
+  flowX: number
+  flowY: number
+  edgeId?: string
+} | null>(null)
+const pickerSearch = ref('')
 const rightPanelOpen = ref(true)
 const rightMode = ref<'inspector' | 'run'>('inspector')
 const saveTimer = ref<number>()
@@ -698,28 +704,79 @@ function redo() {
   designerStore.value?.redo()
 }
 
-/** 打开节点面板并收起右侧面板。 */
-function openPalette() {
+/**
+ * 在点击位置打开节点选择浮层。
+ * @param anchor 画布或连线提供的锚点。
+ */
+function openPicker(anchor: {
+  clientX: number
+  clientY: number
+  flowX: number
+  flowY: number
+  edgeId?: string
+}) {
   if (readonlyMode.value) return
-  paletteOpen.value = true
-  rightPanelOpen.value = false
-}
-
-/** 切换节点面板与右侧面板可见性。 */
-function toggleNodePanel() {
-  paletteOpen.value = !paletteOpen.value
-  if (!paletteOpen.value) rightPanelOpen.value = true
+  picker.value = { ...anchor }
+  pickerSearch.value = ''
 }
 
 /**
- * 在画布常用位置添加节点。
+ * 从左侧工具栏按钮打开节点选择浮层。
+ * @param event 点击事件。
+ * @param initialSearch 初始搜索词。
+ */
+function openPickerFromRail(event: MouseEvent, initialSearch = '') {
+  if (readonlyMode.value) return
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  const center = canvasRef.value?.getCenterFlowPosition() ?? { x: 260, y: 180 }
+  picker.value = {
+    clientX: rect.right + 8,
+    clientY: rect.top,
+    flowX: center.x,
+    flowY: center.y,
+  }
+  pickerSearch.value = initialSearch
+}
+
+/**
+ * 根据浮层选择结果添加节点，连线插入场景会同步拆分原连线。
  * @param type 节点类型。
  */
-function addNodeAtCenter(type: string) {
-  const index = definition.value.nodes.length
-  addNodeAt(type, 260 + (index % 3) * 34, 180 + (index % 4) * 62)
-  paletteOpen.value = false
+function addNodeFromPicker(type: string) {
+  const anchor = picker.value
+  picker.value = null
+  pickerSearch.value = ''
+  if (!anchor) return
+  if (anchor.edgeId) {
+    insertNodeOnEdge(type, anchor)
+  } else {
+    addNodeAt(type, anchor.flowX - 97, anchor.flowY - 44)
+  }
   rightPanelOpen.value = true
+}
+
+/**
+ * 创建工作流节点定义。
+ * @param type 节点类型。
+ * @param x 横坐标。
+ * @param y 纵坐标。
+ * @returns 节点定义，类型未注册时返回 null。
+ */
+function createWorkflowNode(type: string, x: number, y: number): WorkflowNode | null {
+  const manifest = getNodeRegistration(type)?.manifest
+  if (!manifest) {
+    notify('error', `未注册节点类型 ${type}，无法添加到画布。`)
+    return null
+  }
+  return {
+    id: `n_${type.replace(/[^a-z0-9]/gi, '_')}_${Math.random().toString(36).slice(2, 6)}`,
+    type,
+    title: manifest.displayName,
+    x: Math.round(x),
+    y: Math.round(y),
+    config: getDefaultNodeConfig(type),
+    manifestVersion: manifest.version,
+  }
 }
 
 /**
@@ -730,26 +787,64 @@ function addNodeAtCenter(type: string) {
  */
 function addNodeAt(type: string, x: number, y: number) {
   if (readonlyMode.value || !designerStore.value) return
+  const node = createWorkflowNode(type, x, y)
+  if (!node) return
+  designerStore.value.addNode(node)
+  designerStore.value.selectedNodeId.value = node.id
+  designerStore.value.selectedNodeIds.value = [node.id]
+  props.onNodeSelected?.(node.id)
+  notify('info', `已添加「${node.title}」`)
+}
+
+/**
+ * 在既有连线中插入节点，并自动连接前后两段。
+ * @param type 节点类型。
+ * @param anchor 连线锚点。
+ */
+function insertNodeOnEdge(
+  type: string,
+  anchor: { flowX: number; flowY: number; edgeId?: string },
+) {
+  if (readonlyMode.value || !designerStore.value || !anchor.edgeId) return
+  const edge = definition.value.edges.find((item) => item.id === anchor.edgeId)
   const manifest = getNodeRegistration(type)?.manifest
-  if (!manifest) {
-    notify('error', `未注册节点类型 ${type}，无法添加到画布。`)
+  if (!edge || !manifest) {
+    addNodeAt(type, anchor.flowX - 97, anchor.flowY - 44)
     return
   }
-  const id = `n_${type.replace(/[^a-z0-9]/gi, '_')}_${Math.random().toString(36).slice(2, 6)}`
-  const node: WorkflowNode = {
-    id,
-    type,
-    title: manifest.displayName,
-    x: Math.round(x),
-    y: Math.round(y),
-    config: getDefaultNodeConfig(type),
-    manifestVersion: manifest.version,
+  const inputHandle = manifest.inputs[0]?.id
+  const outputHandle = manifest.outputs[0]?.id
+  if (!inputHandle || !outputHandle) {
+    addNodeAt(type, anchor.flowX - 97, anchor.flowY - 44)
+    notify('warn', '该节点没有完整输入输出端口，已直接放置在画布中。')
+    return
   }
-  designerStore.value.addNode(node)
-  designerStore.value.selectedNodeId.value = id
-  designerStore.value.selectedNodeIds.value = [id]
-  props.onNodeSelected?.(id)
-  notify('info', `已添加「${manifest.displayName}」`)
+  const node = createWorkflowNode(type, anchor.flowX - 97, anchor.flowY - 44)
+  if (!node) return
+  const suffix = Math.random().toString(36).slice(2, 6)
+  designerStore.value.insertNodeOnEdge(node, edge, [
+    {
+      id: `e_${edge.source}_${node.id}_${suffix}`,
+      source: edge.source,
+      target: node.id,
+      sourceHandle: edge.sourceHandle,
+      targetHandle: inputHandle,
+      type: edge.type,
+      label: edge.label,
+    },
+    {
+      id: `e_${node.id}_${edge.target}_${suffix}`,
+      source: node.id,
+      target: edge.target,
+      sourceHandle: outputHandle,
+      targetHandle: edge.targetHandle,
+      type: 'default',
+    },
+  ])
+  designerStore.value.selectedNodeId.value = node.id
+  designerStore.value.selectedNodeIds.value = [node.id]
+  props.onNodeSelected?.(node.id)
+  notify('info', `已在连线上插入「${node.title}」`)
 }
 
 /**
@@ -1259,17 +1354,9 @@ defineExpose({
 </script>
 
 <style scoped>
-.palette-enter-active,
-.palette-leave-active,
 .inspector-enter-active,
 .inspector-leave-active {
   transition: width 0.2s ease, opacity 0.16s ease, transform 0.2s ease;
-}
-
-.palette-enter-from,
-.palette-leave-to {
-  width: 0 !important;
-  opacity: 0;
 }
 
 .inspector-enter-from,
@@ -1341,12 +1428,5 @@ defineExpose({
     width: min(100%, 372px);
   }
 
-  .node-palette {
-    position: absolute;
-    inset: 0 auto 0 52px;
-    z-index: 7;
-    width: min(264px, calc(100vw - 52px));
-    box-shadow: 12px 0 30px rgba(18, 20, 26, 0.1);
-  }
 }
 </style>

@@ -58,6 +58,7 @@ const fullWidthRoutes = new Set([
   'skills',
   'plugins',
   'plugins-dify',
+  'mcp',
 ])
 
 const pageTitle = computed(() => String(route.meta.title ?? route.name ?? 'AI 工作流'))

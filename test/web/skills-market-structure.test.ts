@@ -36,8 +36,10 @@ test('skills market owns focused page modules', () => {
     'apps/web/src/pages/skills/api/index.ts',
     'apps/web/src/pages/skills/types.ts',
     'apps/web/src/pages/skills/utils.ts',
+    'apps/web/src/pages/skills/runtime.ts',
     'apps/web/src/pages/skills/composables/useSkillMarket.ts',
     'apps/web/src/pages/skills/components/SkillMarketCard.vue',
+    'apps/web/src/pages/skills/components/SkillRunnerPanel.vue',
     'apps/web/src/pages/skills/components/WebSkillCard.vue',
     'apps/web/src/pages/skills/components/SkillDetailDrawer.vue',
     'apps/web/src/pages/skills/components/SkillImportView.vue',
@@ -141,4 +143,28 @@ test('skill cards and drawer expose install, audit and source actions', () => {
   assert.match(localImporter, /安全审计/)
   assert.match(utils, /prompt/)
   assert.match(utils, /script/)
+})
+
+test('installed skills expose runner pairing, runtime grants and revision state', () => {
+  const page = readSource('apps/web/src/pages/skills/index.vue')
+  const panel = readSource(
+    'apps/web/src/pages/skills/components/SkillRunnerPanel.vue',
+  )
+  const api = readSource('apps/web/src/pages/skills/api/index.ts')
+
+  assert.match(page, /SkillRunnerPanel/)
+  assert.match(page, /runtime\?\.bins/)
+  assert.match(panel, /getLocalRunnerCurrent/)
+  assert.match(panel, /createLocalRunnerPairingCode/)
+  assert.match(panel, /revokeLocalRunner/)
+  assert.match(panel, /grantSkillRuntime/)
+  assert.match(panel, /installSkillRuntime/)
+  assert.match(panel, /本机运行器/)
+  assert.match(panel, /生成配对码/)
+  assert.match(panel, /确认授权/)
+  assert.match(panel, /撤销本机运行器/)
+  assert.match(api, /getLocalRunnerCurrent/)
+  assert.match(api, /createLocalRunnerPairingCode/)
+  assert.match(api, /grantSkillRuntime/)
+  assert.match(api, /installSkillRuntime/)
 })

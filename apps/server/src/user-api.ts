@@ -56,7 +56,11 @@ const userPasswordSchema = z.object({
 export function isPublicApiPath(path: string) {
   const normalized = (path.split('?')[0] ?? '/').replace(/\/+$/, '') || '/'
   if (!normalized.startsWith('/api')) return true
-  return normalized === '/api/health' || normalized === '/api/auth/login'
+  return normalized === '/api/health'
+    || normalized === '/api/auth/login'
+    || normalized === '/api/local-runners/pair'
+    || normalized === '/api/local-runner'
+    || normalized.startsWith('/api/local-runner/')
 }
 
 /**

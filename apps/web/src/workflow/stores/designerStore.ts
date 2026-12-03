@@ -17,6 +17,7 @@ type CommandKind =
   | 'removeEdge'
   | 'pasteSubgraph'
   | 'setNodeMode'
+  | 'insertNodeOnEdge'
 
 interface BaseCommand {
   kind: CommandKind
@@ -56,6 +57,11 @@ type DesignerCommand =
       kind: 'setNodeMode'
       before: { nodeId: string; config: Record<string, unknown> }
       after: { nodeId: string; config: Record<string, unknown> }
+    })
+  | (BaseCommand & {
+      kind: 'insertNodeOnEdge'
+      before: { edge: WorkflowEdge }
+      after: { node: WorkflowNode; edges: WorkflowEdge[] }
     })
 
 export type DesignerSaveState =
@@ -145,6 +151,13 @@ export function createDesignerStore(initialDefinition: WorkflowDefinition) {
         if (node) node.config = clone(command.after.config)
         break
       }
+      case 'insertNodeOnEdge':
+        definition.value.edges = definition.value.edges.filter(
+          (edge) => edge.id !== command.before.edge.id,
+        )
+        definition.value.nodes.push(clone(command.after.node))
+        definition.value.edges.push(...clone(command.after.edges))
+        break
       case 'updateNodeTitle': {
         const node = definition.value.nodes.find((item) => item.id === command.after.nodeId)
         if (node) node.title = command.after.title
@@ -195,6 +208,14 @@ export function createDesignerStore(initialDefinition: WorkflowDefinition) {
         if (node) node.config = clone(command.before.config)
         break
       }
+      case 'insertNodeOnEdge':
+        removeNodeAndEdges([command.after.node.id])
+        if (
+          !definition.value.edges.some((edge) => edge.id === command.before.edge.id)
+        ) {
+          definition.value.edges.push(clone(command.before.edge))
+        }
+        break
       case 'updateNodeTitle': {
         const node = definition.value.nodes.find((item) => item.id === command.before.nodeId)
         if (node) node.title = command.before.title
@@ -400,6 +421,23 @@ export function createDesignerStore(initialDefinition: WorkflowDefinition) {
   }
 
   /**
+   * 在既有连线中插入节点，并用两段新连线替换原连线。
+   * @param node 插入的节点。
+   * @param edge 被替换的连线。
+   * @param edges 替换后的两段连线。
+   */
+  function insertNodeOnEdge(node: WorkflowNode, edge: WorkflowEdge, edges: WorkflowEdge[]) {
+    if (!definition.value.edges.some((item) => item.id === edge.id)) return
+    execute({
+      kind: 'insertNodeOnEdge',
+      label: `插入 ${node.title}`,
+      timestamp: Date.now(),
+      before: { edge: clone(edge) },
+      after: { node: clone(node), edges: clone(edges) },
+    })
+  }
+
+  /**
    * 删除连线命令。
    * @param edgeId 连线 ID。
    */
@@ -471,6 +509,7 @@ export function createDesignerStore(initialDefinition: WorkflowDefinition) {
     updateNodeTitle,
     setNodeMode,
     addEdge,
+    insertNodeOnEdge,
     removeEdge,
     pasteSubgraph,
     undo,

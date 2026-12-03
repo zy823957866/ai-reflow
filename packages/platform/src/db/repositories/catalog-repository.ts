@@ -219,11 +219,10 @@ export class CatalogRepository {
       select
         m.public_id, m.name, m.endpoint, m.transport, m.health_status,
         count(distinct t.id)::int as tools,
-        count(a.id)::int as calls,
-        avg(a.duration_ms)::int as latency_ms
+        0::int as calls,
+        null::int as latency_ms
       from mcp_connections m
       left join mcp_tools t on t.server_id = m.id
-      left join mcp_call_audit a on a.server_id = m.id
       where m.user_id = ${this.userId}
       group by m.id
       order by m.created_at

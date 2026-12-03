@@ -613,6 +613,45 @@ export interface AgentMessageAcceptedResponse {
   messages: AgentMessageDto[]
 }
 
+export interface SkillRuntimeInstallDto {
+  /** 依赖安装声明 ID */
+  id: string
+  /** 受支持的安装器 */
+  kind: 'uv'
+  /** uv 工具包名 */
+  package: string
+  /** 安装后提供的二进制 */
+  bins: string[]
+  /** 可选的展示名称 */
+  label?: string
+}
+
+export interface SkillRuntimeRequirementDto {
+  /** 技能声明的本机二进制白名单 */
+  bins: string[]
+  /** 可由 Runner 安装的依赖 */
+  installs: SkillRuntimeInstallDto[]
+}
+
+export interface SkillRuntimeStatusDto {
+  /** 当前本机执行状态 */
+  status:
+    | 'prompt_only'
+    | 'ready'
+    | 'runner_offline'
+    | 'missing_bin'
+    | 'grant_required'
+    | 'unsupported'
+  /** Runner 能力中缺少的二进制 */
+  missingBins: string[]
+  /** Runner 是否在线 */
+  runnerOnline: boolean
+  /** 当前绑定的 Runner ID */
+  runnerId?: string
+  /** ready 状态下用于执行的本机授权 ID */
+  grantId?: string
+}
+
 export interface SkillDto {
   /** Skill ID */
   id: string
@@ -648,6 +687,8 @@ export interface SkillDto {
   contentHash?: string
   /** 审计摘要 */
   audit: SkillAuditDto
+  /** 技能声明的本机运行时依赖 */
+  runtime?: SkillRuntimeRequirementDto
   /** 当前用户安装状态 */
   installed?: {
     installId: string
@@ -753,6 +794,7 @@ export interface SkillPreviewSkillDto {
   type: string
   files: SkillFileDto[]
   scripts: Array<Record<string, unknown>>
+  runtime?: SkillRuntimeRequirementDto
   audit: SkillAuditDto
 }
 
@@ -794,9 +836,68 @@ export interface SkillInstallDto {
   contentHash: string
   enabled: boolean
   audit: SkillAuditDto
+  runtime?: SkillRuntimeRequirementDto
+  runtimeStatus?: SkillRuntimeStatusDto
   mountCount: number
   installedAt: string
   updatedAt: string
+}
+
+export interface LocalRunnerCapabilitiesDto {
+  /** Runner 版本 */
+  version: string
+  /** 操作系统 */
+  os: string
+  /** CPU 架构 */
+  arch: string
+  /** 当前 Runner 可执行的二进制 */
+  bins: string[]
+}
+
+export interface LocalRunnerSummaryDto {
+  /** Runner ID */
+  runnerId: string
+  /** 展示名称 */
+  name: string
+  /** 配对状态 */
+  status: 'active' | 'revoked'
+  /** 是否在心跳窗口内 */
+  online: boolean
+  /** 最近一次上报的能力 */
+  capabilities: LocalRunnerCapabilitiesDto
+  /** 最近心跳时间 */
+  lastSeenAt?: string
+  /** 配对时间 */
+  createdAt: string
+}
+
+export interface LocalRunnerPairingCodeDto {
+  /** 一次性配对码 */
+  code: string
+  /** 配对码过期时间 */
+  expiresAt: string
+}
+
+export interface LocalRunnerPairResultDto {
+  /** 配对后的 Runner ID */
+  runnerId: string
+  /** 仅配对时返回的 Runner token */
+  token: string
+}
+
+export interface LocalRunnerHeartbeatResultDto extends LocalRunnerSummaryDto {}
+
+export interface LocalRunnerJobDto {
+  /** 任务 ID */
+  id: string
+  /** 任务类型 */
+  kind: 'exec_bin' | 'install_runtime'
+  /** 结构化任务参数 */
+  payload: Record<string, unknown>
+  /** 任务超时时间 */
+  timeoutMs: number
+  /** 任务过期时间 */
+  expiresAt: string
 }
 
 export interface SkillMountDto {
@@ -833,10 +934,18 @@ export interface McpServerDto {
   id: string
   /** Server 显示名称 */
   name: string
+  /** Server 说明 */
+  description?: string
   /** URL 友好的唯一标识 */
   slug: string
+  /** 连接作用域 */
+  scopeType?: string
   /** 服务端点地址 */
   endpoint: string
+  /** 脱敏后的 endpoint 展示值 */
+  endpointLabel?: string
+  /** endpoint host */
+  host?: string
   /** 传输协议（流式 HTTP / SSE / 标准输入输出） */
   transport: 'streamable-http' | 'sse' | 'stdio'
   /** 健康状态（健康 / 降级 / 离线 / 错误） */
@@ -853,6 +962,12 @@ export interface McpServerDto {
   secretRef?: string
   /** 认证方式 */
   authType?: string
+  /** 当前绑定的系统密钥 ID */
+  managedKeyId?: string
+  /** 当前凭据脱敏提示 */
+  credentialMask?: string
+  /** 是否已配置认证凭据 */
+  hasCredential?: boolean
   /** 自定义请求头；值可以是 secret:// 引用 */
   headers?: Record<string, string>
   /** 允许调用的工具白名单 */
@@ -875,6 +990,40 @@ export interface McpServerDto {
   provisioningError?: Record<string, unknown>
   /** 最近一次工具同步时间 */
   lastSyncAt?: string
+  /** 超时设置 */
+  timeouts?: Record<string, unknown>
+  /** 创建时间 */
+  createdAt?: string
+  /** 更新时间 */
+  updatedAt?: string
+}
+
+export type McpManagedKeyAuthType = 'bearer' | 'api-key' | 'custom-header'
+export type ManagedSecretCategory = 'mcp' | 'env'
+
+export interface McpManagedKeyDto {
+  /** 密钥 ID */
+  id: string
+  /** 密钥展示名称 */
+  name: string
+  /** 密钥分类 */
+  category: ManagedSecretCategory
+  /** 认证方式 */
+  authType: McpManagedKeyAuthType
+  /** 自定义 Header 名称 */
+  headerName?: string
+  /** ENV 变量名 */
+  envKey?: string
+  /** 用途说明 */
+  description?: string
+  /** 脱敏提示 */
+  maskedHint: string
+  /** 正在使用该密钥的 MCP 连接数量 */
+  usedBy: number
+  /** 创建时间 */
+  createdAt: string
+  /** 更新时间 */
+  updatedAt: string
 }
 
 export type McpMarketTransport = 'streamable-http' | 'sse'
@@ -1118,122 +1267,6 @@ export interface McpCallResponse {
   usage: Record<string, unknown>
   /** 调用耗时（毫秒） */
   durationMs: number
-}
-
-export interface McpCallDto {
-  /** 调用记录 ID */
-  id: string
-  /** 调用方向（出站调用外部 Server / 入站被外部客户端调用） */
-  direction: 'outbound' | 'inbound'
-  /** 出站方向关联的 MCP Server ID */
-  serverId?: string
-  /** 被调用的工具名称 */
-  toolName: string
-  /** 关联的工作流运行 ID */
-  runId?: string
-  /** 入站方向的调用客户端标识 */
-  clientId?: string
-  /** 调用状态 */
-  status: string
-  /** 稳定错误码 */
-  errorCode?: string
-  /** 调用耗时（毫秒） */
-  durationMs?: number
-  /** 附加元数据（已脱敏） */
-  metadata: Record<string, unknown>
-  /** 调用发生时间 */
-  at: string
-}
-
-export interface WorkflowMcpExposureDto {
-  /** 暴露配置 ID */
-  id: string
-  /** 工作流 ID */
-  workflowId: string
-  /** 工作流名称 */
-  workflowName: string
-  /** 工作流 slug */
-  workflowSlug: string
-  /** 暴露所绑定的工作流版本 ID */
-  workflowVersionId: string
-  /** 暴露所绑定的工作流版本号 */
-  workflowVersion: number
-  /** 版本定义的 schema 哈希（用于检测版本内容变化） */
-  versionSchemaHash: string
-  /** 对外暴露的 MCP 工具名称 */
-  toolName: string
-  /** 工具展示标题 */
-  title: string
-  /** 工具描述 */
-  description: string
-  /** 提供给调用方的使用说明 */
-  instructions?: string
-  /** 输入参数 schema */
-  inputSchema: Record<string, unknown>
-  /** 输出模式（纯文本 / 结构化） */
-  outputMode: 'text' | 'structured'
-  /** 可见性（私有 / 公开） */
-  visibility: 'private' | 'public'
-  /** 认证方式（无 / Bearer / API Key / OAuth2） */
-  authMode: 'none' | 'bearer' | 'api-key' | 'oauth2'
-  /** 访问令牌状态（无需令牌 / 有效 / 缺失） */
-  tokenStatus: 'not_required' | 'active' | 'missing'
-  /** 脱敏后的令牌预览 */
-  tokenMasked?: string
-  /** 令牌作用域列表 */
-  scopes: string[]
-  /** 凭证过期时间 */
-  expiresAt?: string
-  /** 单次调用超时时间（毫秒） */
-  timeoutMs: number
-  /** 最大并发调用数 */
-  maxConcurrency: number
-  /** 限流配置 */
-  rateLimit: Record<string, unknown>
-  /** 是否启用 */
-  enabled: boolean
-  /** 创建时间 */
-  createdAt: string
-  /** 最后更新时间 */
-  updatedAt: string
-}
-
-export interface WorkflowMcpExposureResponse {
-  /** 工作流 ID */
-  workflowId: string
-  /** 工作流名称 */
-  workflowName: string
-  /** 是否已配置 MCP 暴露 */
-  configured: boolean
-  /** 暴露配置详情（未配置时为 null） */
-  exposure: WorkflowMcpExposureDto | null
-}
-
-export interface McpAccessTokenDto {
-  /** 令牌记录 ID */
-  id: string
-  /** 令牌名称 */
-  name: string
-  /** 脱敏提示（仅展示部分明文） */
-  maskedHint: string
-  /** 关联的入站暴露配置 ID */
-  exposureId: string
-  /** 关联的工作流 ID */
-  workflowId?: string
-  /** 关联的工具名称 */
-  toolName: string
-  /** 令牌作用域列表 */
-  scopes: string[]
-  /** 令牌状态（有效 / 过期 / 已撤销 / 已禁用） */
-  state: 'active' | 'expired' | 'revoked' | 'disabled'
-  /** 令牌过期时间 */
-  expiresAt?: string
-  /** 令牌撤销时间 */
-  revokedAt?: string
-  /** 创建时间 */
-  createdAt: string
-  /** 最后更新时间 */
-  updatedAt: string
 }
 
 export interface TemplateVersionDto {
@@ -2316,6 +2349,63 @@ export function listSkillInstalls() {
 }
 
 /**
+ * 查询当前用户配对的本机 Runner。
+ *
+ * @returns Runner 摘要；尚未配对时为空。
+ */
+export function getLocalRunnerCurrent() {
+  return apiGet<LocalRunnerSummaryDto | undefined>(
+    '/api/local-runners/current',
+  )
+}
+
+/**
+ * 创建一次性 Runner 配对码。
+ *
+ * @returns 配对码与过期时间。
+ */
+export function createLocalRunnerPairingCode() {
+  return apiPost<LocalRunnerPairingCodeDto>(
+    '/api/local-runners/pairing-codes',
+  )
+}
+
+/**
+ * 撤销当前 Runner 及其全部本机执行授权。
+ *
+ * @returns 撤销确认。
+ */
+export function revokeLocalRunner() {
+  return apiDelete<{ revoked: true }>('/api/local-runners/current')
+}
+
+/**
+ * 显式授权技能声明的本机二进制。
+ *
+ * @param installId 技能安装 ID。
+ * @param bins 用户确认授权的二进制白名单。
+ * @returns 授权 ID 与实际授权范围。
+ */
+export function grantSkillRuntime(installId: string, bins: string[]) {
+  return apiPost<{ grantId: string; bins: string[] }>(
+    `/api/skill-installs/${installId}/runtime-grants`,
+    { bins },
+  )
+}
+
+/**
+ * 为技能声明的受支持依赖创建本机安装任务。
+ *
+ * @param installId 技能安装 ID。
+ * @returns 已排队的 Runner 任务。
+ */
+export function installSkillRuntime(installId: string) {
+  return apiPost<LocalRunnerJobDto>(
+    `/api/skill-installs/${installId}/runtime-install`,
+  )
+}
+
+/**
  * 启用或停用技能。
  *
  * @param installId 安装 ID。
@@ -2563,7 +2653,8 @@ export function provisionMcpManual(input: {
   transport: McpMarketTransport
   endpoint: string
   endpointIsSecret?: boolean
-  authType?: McpMarketAuthType
+  authType?: 'none' | 'bearer' | 'api-key' | 'custom-header'
+  keyId?: string
   token?: string
   headers?: Record<string, string>
   allowlist?: string[]
@@ -2694,6 +2785,7 @@ export function updateMcpServer(
     transport: McpServerDto['transport']
     endpoint: string
     secretRef: string
+    keyId: string | null
     authType: 'none' | 'bearer' | 'api-key' | 'basic' | 'custom-header' | 'oauth2'
     headers: Record<string, string>
     allowlist: string[]
@@ -2760,107 +2852,78 @@ export function callMcpTool(
 }
 
 /**
- * 查询 MCP 出站与入站调用审计。
+ * 查询系统设置中的 MCP 密钥。
  *
- * @param query 方向、状态、工具、客户端和条数。
- * @returns 已脱敏调用记录。
+ * @returns 不含明文和密文的密钥元数据。
  */
-export function listMcpCalls(query?: {
-  direction?: 'outbound' | 'inbound'
-  status?: string
-  tool?: string
-  client?: string
-  limit?: number
-}) {
-  return apiGet<McpCallDto[]>('/api/mcp/calls', query)
+export function listMcpKeys() {
+  return apiGet<McpManagedKeyDto[]>('/api/mcp/keys')
 }
 
 /**
- * 查询工作流入站 MCP 暴露配置。
+ * 读取单个 MCP 密钥明文，仅供编辑表单回显。
  *
- * @param workflowId 外部工作流 ID。
- * @returns 工作流摘要与可选暴露。
+ * @param keyId 密钥 ID。
+ * @returns 已解密且可直接用于认证的密钥值。
  */
-export function getWorkflowMcpExposure(workflowId: string) {
-  return apiGet<WorkflowMcpExposureResponse>(
-    `/api/workflows/${workflowId}/mcp-exposure`,
+export function revealMcpKey(keyId: string) {
+  return apiGet<{ key: string }>(
+    `/api/mcp/keys/${encodeURIComponent(keyId)}/secret`,
   )
 }
 
 /**
- * 创建或更新工作流入站 MCP 暴露。
+ * 新增可复用的 MCP 密钥。
  *
- * @param workflowId 外部工作流 ID。
- * @param input 固定版本、工具、认证与限制。
- * @returns 更新后的暴露。
+ * @param input 名称、认证方式和一次性密钥值。
+ * @returns 新建密钥元数据。
  */
-export function upsertWorkflowMcpExposure(
-  workflowId: string,
-  input: {
-    workflowVersionId: string
-    enabled: boolean
-    toolName: string
-    title: string
+export function createMcpKey(input: {
+  name: string
+  category?: ManagedSecretCategory
+  authType?: McpManagedKeyAuthType
+  key: string
+  headerName?: string
+  envKey?: string
+  description?: string
+}) {
+  return apiPost<McpManagedKeyDto>('/api/mcp/keys', input)
+}
+
+/**
+ * 更新 MCP 密钥；不传 key 时保留原密钥值。
+ *
+ * @param keyId 密钥 ID。
+ * @param input 部分更新字段。
+ * @returns 更新后的密钥元数据。
+ */
+export function updateMcpKey(
+  keyId: string,
+  input: Partial<{
+    name: string
+    authType: McpManagedKeyAuthType
+    key: string
+    headerName: string
+    envKey: string
     description: string
-    instructions?: string | null
-    outputMode: 'text' | 'structured'
-    visibility: 'private' | 'public'
-    authMode: 'none' | 'bearer' | 'api-key'
-    accessToken?: string
-    expiresAt?: string | null
-    timeoutMs: number
-    maxConcurrency: number
-  },
+  }>,
 ) {
-  return apiPost<WorkflowMcpExposureDto>(
-    `/api/workflows/${workflowId}/mcp-exposure`,
+  return apiPatch<McpManagedKeyDto>(
+    `/api/mcp/keys/${encodeURIComponent(keyId)}`,
     input,
   )
 }
 
 /**
- * 轮换工作流入站 MCP 访问令牌。
+ * 删除未被连接引用的 MCP 密钥。
  *
- * @param workflowId 外部工作流 ID。
- * @param input 新令牌、作用域和过期时间。
- * @returns 不含明文的轮换结果。
+ * @param keyId 密钥 ID。
+ * @returns 删除确认。
  */
-export function rotateWorkflowMcpToken(
-  workflowId: string,
-  input: {
-    token: string
-    scopes?: Array<'workflow:run' | 'run:read' | 'run:cancel'>
-    expiresAt?: string | null
-  },
-) {
-  return apiPost<Record<string, unknown>>(
-    `/api/workflows/${workflowId}/mcp-exposure/rotate-token`,
-    input,
+export function deleteMcpKey(keyId: string) {
+  return apiDelete<{ deleted: true }>(
+    `/api/mcp/keys/${encodeURIComponent(keyId)}`,
   )
-}
-
-/**
- * 查询入站 MCP 访问令牌元数据。
- *
- * @returns 不含明文的凭据列表。
- */
-export function listMcpAccessTokens() {
-  return apiGet<McpAccessTokenDto[]>('/api/mcp/access-tokens')
-}
-
-/**
- * 为指定入站暴露创建访问令牌。
- *
- * @param input 暴露 ID、令牌、作用域和过期时间。
- * @returns 不含明文的令牌元数据。
- */
-export function createMcpAccessToken(input: {
-  exposureId: string
-  token: string
-  scopes?: Array<'workflow:run' | 'run:read' | 'run:cancel'>
-  expiresAt?: string | null
-}) {
-  return apiPost<Record<string, unknown>>('/api/mcp/access-tokens', input)
 }
 
 /**
@@ -3458,6 +3521,18 @@ export function updateAgentConversation(
 }
 
 /**
+ * 删除 Agent 会话及其消息和调用记录。
+ *
+ * @param conversationId 外部会话 ID。
+ * @returns 删除确认。
+ */
+export function deleteAgentConversation(conversationId: string) {
+  return apiDelete<{ deleted: true }>(
+    `/api/agent-conversations/${conversationId}`,
+  )
+}
+
+/**
  * 分页读取会话消息。
  *
  * @param conversationId 外部会话 ID。
@@ -3524,6 +3599,21 @@ export function retryAgentMessage(
 export function getAgentInvocation(invocationId: string) {
   return apiGet<AgentInvocationDto>(
     `/api/agent-invocations/${invocationId}`,
+  )
+}
+
+/**
+ * 读取会话的 invocation 列表。
+ *
+ * @param query 会话筛选与数量。
+ * @returns 按创建时间倒序的 invocation。
+ */
+export function listAgentInvocations(
+  query: { conversationId?: string; limit?: number } = {},
+) {
+  return apiGet<AgentInvocationDto[]>(
+    '/api/agent-invocations',
+    query,
   )
 }
 

@@ -4,246 +4,288 @@
       <div class="flex min-w-0 items-center gap-1.5">
         <Braces :size="13" class="shrink-0 text-subtle" />
         <strong class="text-[12px] font-600 text-ink">输出结构</strong>
-      </div>
-      <div class="grid grid-cols-2 rounded-[6px] border border-line bg-[var(--surface-2)] p-0.5">
-        <Button
-          v-for="item in views"
-          :key="item.value"
-          variant="unstyled"
-          type="button"
-          class="h-7 rounded-[4px] border-0 px-2.5 text-[12px]"
-          :class="view === item.value
-            ? 'bg-surface font-600 text-ink shadow-sm'
-            : 'bg-transparent text-subtle'"
-          @click="switchView(item.value)"
+        <span
+          v-if="fieldCount"
+          class="inline-flex h-5 shrink-0 items-center rounded-[4px] bg-[var(--surface-3)] px-1.5 text-[12px] text-subtle"
         >
-          {{ item.label }}
-        </Button>
+          {{ fieldCount }}
+        </span>
       </div>
-    </div>
-
-    <div
-      v-if="advancedMessage && view === 'json'"
-      class="flex items-start gap-2 rounded-[6px] border border-warning/30 bg-warning-soft px-2.5 py-2 text-[12px] leading-[1.5] text-warning"
-    >
-      <CircleAlert :size="13" class="mt-0.5 shrink-0" />
-      <span class="min-w-0 flex-1">{{ advancedMessage }}</span>
-    </div>
-
-    <template v-if="view === 'fields'">
-      <div class="overflow-hidden rounded-[7px] border border-line">
-        <div class="grid grid-cols-[minmax(0,1fr)_92px_44px] gap-2 border-b border-line bg-[var(--surface-2)] px-2.5 py-2 text-[12px] text-subtle">
-          <span>字段</span>
-          <span>类型</span>
-          <span class="text-center">必填</span>
-        </div>
-
-        <div
-          v-for="row in rows"
-          :key="row.key"
-          class="border-b border-line last:border-b-0"
-        >
-          <div
-            v-if="row.kind === 'add'"
-            class="flex items-center gap-2 bg-[var(--surface-2)] px-2.5 py-1.5"
-            :style="{ paddingLeft: `${10 + row.depth * 12}px` }"
-          >
-            <Button
-              variant="link"
-              size="xs"
-              class="h-6 gap-1 px-0 text-[12px]"
-              :disabled="disabled"
-              @click="addChild(row.ownerId, row.target)"
-            >
-              <Plus :size="11" />
-              {{ row.label }}
-            </Button>
-          </div>
-
-          <div
-            v-else
-            class="px-2.5 py-2"
-            :style="{ paddingLeft: `${10 + row.depth * 12}px` }"
-          >
-            <div class="grid grid-cols-[minmax(0,1fr)_92px_44px] items-center gap-2">
-              <Input
-                v-model="row.field.name"
-                class="h-7 min-w-0 px-2 text-[12px]"
-                placeholder="字段名"
-                :disabled="disabled"
-                @input="syncFields"
-              />
-              <Select
-                :model-value="row.field.type"
-                :disabled="disabled"
-                @update:model-value="changeType(row.field, $event)"
-              >
-                <SelectTrigger class="h-7 px-2 text-[12px]">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem
-                    v-for="option in typeOptions"
-                    :key="option.value"
-                    :value="option.value"
-                  >
-                    {{ option.label }}
-                  </SelectItem>
-                </SelectContent>
-              </Select>
-              <div class="flex justify-center">
-                <Checkbox
-                  :model-value="row.field.required"
-                  :disabled="disabled"
-                  @update:model-value="toggleRequired(row.field, Boolean($event))"
-                />
-              </div>
-            </div>
-
-            <div class="mt-1.5 flex min-w-0 items-start gap-1.5">
-              <Input
-                v-model="row.field.description"
-                class="h-7 min-w-0 flex-1 px-2 text-[12px]"
-                placeholder="描述"
-                :disabled="disabled"
-                @input="syncFields"
-              />
-              <div class="flex shrink-0 items-center gap-0.5">
-                <Button
-                  v-if="isExpandable(row.field)"
-                  variant="ghost"
-                  size="icon-sm"
-                  class="!h-7 !w-7 text-subtle"
-                  :title="expanded.has(row.field.id) ? '收起子字段' : '展开子字段'"
-                  :disabled="disabled"
-                  @click="toggleExpanded(row.field.id)"
-                >
-                  <ChevronDown
-                    :size="12"
-                    class="transition-transform"
-                    :class="expanded.has(row.field.id) ? 'rotate-180' : ''"
-                  />
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  class="!h-7 !w-7 text-subtle"
-                  title="上移"
-                  :disabled="disabled || row.index === 0"
-                  @click="moveField(row.parentKey, row.index, -1)"
-                >
-                  <ChevronUp :size="12" />
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  class="!h-7 !w-7 text-subtle"
-                  title="下移"
-                  :disabled="disabled || row.index === row.siblingCount - 1"
-                  @click="moveField(row.parentKey, row.index, 1)"
-                >
-                  <ChevronDown :size="12" />
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  class="!h-7 !w-7 text-subtle hover:text-danger"
-                  title="删除字段"
-                  :disabled="disabled"
-                  @click="removeField(row.parentKey, row.index)"
-                >
-                  <Trash2 :size="12" />
-                </Button>
-              </div>
-            </div>
-
-            <div
-              v-if="isExpandable(row.field)"
-              class="mt-1 flex items-center gap-1 text-[12px] text-subtle"
-            >
-              <ListTree :size="11" />
-              <span v-if="row.field.type === 'object'">
-                {{ row.field.children?.length ?? 0 }} 个子字段
-              </span>
-              <span v-else>
-                数组项：{{ itemTypeLabel(row.field.item?.type) }}
-                · {{ row.field.item?.children?.length ?? 0 }} 个子字段
-              </span>
-            </div>
-
-            <div
-              v-if="row.field.type === 'array'"
-              class="mt-1.5 flex items-center gap-2"
-            >
-              <span class="shrink-0 text-[12px] text-subtle">数组项类型</span>
-              <Select
-                :model-value="row.field.item?.type ?? 'string'"
-                :disabled="disabled"
-                @update:model-value="changeItemType(row.field, $event)"
-              >
-                <SelectTrigger class="h-7 min-w-0 flex-1 px-2 text-[12px]">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem
-                    v-for="option in typeOptions"
-                    :key="option.value"
-                    :value="option.value"
-                  >
-                    {{ option.label }}
-                  </SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-        </div>
-
-        <div
-          v-if="!rows.some((row) => row.kind === 'field')"
-          class="flex min-h-[96px] flex-col items-center justify-center gap-2 text-center text-[12px] text-subtle"
-        >
-          <Braces :size="18" />
-          <span>还没有输出字段</span>
-        </div>
-      </div>
-
       <Button
         variant="outline"
         size="sm"
-        class="h-8 w-full gap-1.5 text-[12px]"
-        :disabled="disabled"
-        @click="addRootField"
+        class="h-8 shrink-0 gap-1.5 px-2.5 text-[12px]"
+        :disabled="disabled || !supported"
+        @click="openEditor"
       >
-        <Plus :size="12" />
-        添加字段
+        <Settings2 :size="12" />
+        配置
       </Button>
-    </template>
+    </div>
 
-    <template v-else>
-      <Textarea
-        v-model="jsonText"
-        class="min-h-[210px] resize-y px-2.5 py-2 font-mono text-[12px] leading-[1.55]"
-        spellcheck="false"
-        :disabled="disabled"
-        placeholder='{ "type": "object", "properties": {} }'
-        @input="syncJson"
-      />
-    </template>
+    <div class="overflow-hidden rounded-[7px] border border-line">
+      <div class="flex items-center justify-between gap-2 border-b border-line bg-[var(--surface-2)] px-2.5 py-1.5">
+        <span class="text-[12px] text-subtle">Zod Schema</span>
+        <span class="shrink-0 text-[12px] text-subtle">
+          {{ supported ? '只读预览' : '高级结构' }}
+        </span>
+      </div>
+      <pre
+        v-if="previewText"
+        class="m-0 max-h-[260px] overflow-auto px-3 py-2.5 font-mono text-[12px] leading-[1.65] text-ink"
+      ><code>{{ previewText }}</code></pre>
+      <div
+        v-else
+        class="flex min-h-[92px] flex-col items-center justify-center gap-2 px-3 text-center text-[12px] text-subtle"
+      >
+        <Braces :size="18" />
+        <span>尚未配置输出结构</span>
+      </div>
+    </div>
 
     <p
-      v-if="validationMessage"
-      class="m-0 flex items-start gap-1.5 text-[12px] leading-[1.5] text-danger"
+      v-if="!supported"
+      class="m-0 flex items-start gap-1.5 text-[12px] leading-[1.5] text-warning"
     >
       <CircleAlert :size="13" class="mt-0.5 shrink-0" />
-      <span class="min-w-0 flex-1">{{ validationMessage }}</span>
+      <span class="min-w-0 flex-1">
+        当前结构包含高级定义，重新配置后将使用可视字段结构覆盖。
+      </span>
     </p>
     <p
       v-else
       class="m-0 text-[12px] leading-[1.5] text-subtle"
     >
-      留空表示纯文本输出；对象和数组字段可继续展开编辑子字段。
+      输出结构仅可在这里打开配置弹框修改，保存时校验字段定义。
     </p>
   </div>
+
+  <Dialog v-model:open="editorOpen">
+    <DialogContent
+      class="!flex !max-h-[calc(100vh-40px)] !w-[min(960px,calc(100vw-28px))] !flex-col !gap-0 !overflow-hidden !p-0"
+    >
+      <DialogHeader class="shrink-0 border-b border-line px-4 py-3">
+        <DialogTitle class="m-0 text-[15px] font-650 text-ink">
+          配置输出结构
+        </DialogTitle>
+        <DialogDescription class="mb-0 mt-1 text-[12px] leading-[1.6] text-subtle">
+          定义字段名、类型、描述与必填规则，保存后更新 Agent 的 Schema。
+        </DialogDescription>
+      </DialogHeader>
+
+      <div class="min-h-0 flex-1 overflow-auto p-4">
+        <div class="schema-table min-w-[720px] overflow-hidden rounded-[6px] border border-border-strong bg-surface">
+          <div class="schema-grid border-b border-border-strong bg-[var(--surface-2)] text-[12px] text-subtle">
+            <span class="schema-head-cell">字段</span>
+            <span class="schema-head-cell">类型</span>
+            <span class="schema-head-cell">描述</span>
+            <span class="schema-head-cell schema-head-cell--center">必填</span>
+            <span class="schema-head-cell schema-head-cell--end">操作</span>
+          </div>
+
+          <div
+            v-for="row in rows"
+            :key="row.key"
+            class="border-b border-line last:border-b-0"
+          >
+            <div
+              v-if="row.kind === 'add'"
+              class="flex items-center gap-2 bg-[var(--surface-2)] px-2.5 py-1.5"
+              :style="{ paddingLeft: `${10 + row.depth * 14}px` }"
+            >
+              <Button
+                variant="link"
+                size="xs"
+                class="h-6 gap-1 px-0 text-[12px]"
+                :disabled="disabled"
+                @click="addChild(row.ownerId, row.target)"
+              >
+                <Plus :size="11" />
+                {{ row.label }}
+              </Button>
+            </div>
+
+            <div
+              v-else
+              class="schema-field-row"
+            >
+              <div class="schema-grid">
+                <div
+                  class="schema-cell"
+                  :style="{ paddingLeft: `${6 + row.depth * 16}px` }"
+                >
+                  <Input
+                    v-model="row.field.name"
+                    class="schema-control schema-field-input h-7 min-w-0 px-2 font-mono text-[12px]"
+                    placeholder="字段名"
+                    :disabled="disabled"
+                    @input="markDirty"
+                  />
+                </div>
+                <div class="schema-cell">
+                  <Select
+                    :model-value="row.field.type"
+                    class="min-w-0"
+                    :disabled="disabled"
+                    @update:model-value="changeType(row.field, $event)"
+                  >
+                    <SelectTrigger class="schema-control h-7 min-w-0 px-2 text-[12px]">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem
+                        v-for="option in typeOptions"
+                        :key="option.value"
+                        :value="option.value"
+                      >
+                        {{ option.label }}
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div class="schema-cell">
+                  <Input
+                    v-model="row.field.description"
+                    class="schema-control h-7 min-w-0 px-2 text-[12px]"
+                    placeholder="描述"
+                    :disabled="disabled"
+                    @input="markDirty"
+                  />
+                </div>
+                <div class="schema-cell justify-center">
+                  <Checkbox
+                    :model-value="row.field.required"
+                    :disabled="disabled"
+                    @update:model-value="toggleRequired(row.field, Boolean($event))"
+                  />
+                </div>
+                <div class="schema-cell items-center justify-end gap-0.5">
+                  <Button
+                    v-if="isExpandable(row.field)"
+                    variant="ghost"
+                    size="icon-sm"
+                    class="!h-7 !w-7 text-subtle"
+                    :title="expanded.has(row.field.id) ? '收起子字段' : '展开子字段'"
+                    :disabled="disabled"
+                    @click="toggleExpanded(row.field.id)"
+                  >
+                    <ChevronDown
+                      :size="12"
+                      class="transition-transform"
+                      :class="expanded.has(row.field.id) ? 'rotate-180' : ''"
+                    />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    class="!h-7 !w-7 text-subtle"
+                    title="上移"
+                    :disabled="disabled || row.index === 0"
+                    @click="moveField(row.parentKey, row.index, -1)"
+                  >
+                    <ChevronUp :size="12" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    class="!h-7 !w-7 text-subtle"
+                    title="下移"
+                    :disabled="disabled || row.index === row.siblingCount - 1"
+                    @click="moveField(row.parentKey, row.index, 1)"
+                  >
+                    <ChevronDown :size="12" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    class="!h-7 !w-7 text-subtle hover:text-danger"
+                    title="删除字段"
+                    :disabled="disabled"
+                    @click="removeField(row.parentKey, row.index)"
+                  >
+                    <Trash2 :size="12" />
+                  </Button>
+                </div>
+              </div>
+
+              <div
+                v-if="row.field.type === 'array'"
+                class="schema-detail-row flex items-center gap-2"
+                :style="{ paddingLeft: `${14 + row.depth * 16}px` }"
+              >
+                <span class="shrink-0 text-[12px] text-subtle">数组项类型</span>
+                <Select
+                  :model-value="row.field.item?.type ?? 'string'"
+                  class="min-w-0"
+                  :disabled="disabled"
+                  @update:model-value="changeItemType(row.field, $event)"
+                >
+                  <SelectTrigger class="schema-control h-7 min-w-0 flex-1 px-2 text-[12px]">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem
+                      v-for="option in typeOptions"
+                      :key="option.value"
+                      :value="option.value"
+                    >
+                      {{ option.label }}
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+          </div>
+
+          <div
+            v-if="!rows.some((row) => row.kind === 'field')"
+            class="flex min-h-[110px] flex-col items-center justify-center gap-2 text-center text-[12px] text-subtle"
+          >
+            <Braces :size="18" />
+            <span>还没有输出字段</span>
+          </div>
+        </div>
+
+        <Button
+          variant="outline"
+          size="sm"
+          class="mt-2 h-8 w-full gap-1.5 text-[12px]"
+          :disabled="disabled"
+          @click="addRootField"
+        >
+          <Plus :size="12" />
+          添加字段
+        </Button>
+
+        <p
+          v-if="validationMessage"
+          class="mb-0 mt-2 flex items-start gap-1.5 rounded-[6px] border border-[#efbfc1] bg-danger-soft px-2.5 py-2 text-[12px] leading-[1.5] text-danger"
+        >
+          <CircleAlert :size="13" class="mt-0.5 shrink-0" />
+          <span class="min-w-0 flex-1">{{ validationMessage }}</span>
+        </p>
+      </div>
+
+      <DialogFooter class="shrink-0 border-t border-line bg-[var(--surface-2)] px-4 py-3">
+        <Button
+          variant="outline"
+          class="h-8 text-[12px]"
+          :disabled="disabled"
+          @click="editorOpen = false"
+        >
+          取消
+        </Button>
+        <Button
+          class="h-8 gap-1.5 text-[12px]"
+          :disabled="disabled"
+          @click="saveDraft"
+        >
+          <Save :size="13" />
+          保存
+        </Button>
+      </DialogFooter>
+    </DialogContent>
+  </Dialog>
 </template>
 
 <script setup lang="ts">
@@ -255,33 +297,39 @@ import {
 import {
   Button,
   Checkbox,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
   Input,
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-  Textarea,
 } from '@ai-reflow/ui'
 import {
   Braces,
   ChevronDown,
   ChevronUp,
   CircleAlert,
-  ListTree,
   Plus,
+  Save,
+  Settings2,
   Trash2,
 } from 'lucide-vue-next'
+import { clonePlain } from '@/shared/clone'
 import {
   buildOutputSchemaValue,
   createOutputField,
   parseOutputSchema,
-  serializeOutputSchema,
+  renderZodSchema,
   type OutputFieldDraft,
   type OutputFieldType,
 } from '../utils'
 
-type SchemaView = 'fields' | 'json'
 type ParentKey = 'root' | string
 
 interface FieldRow {
@@ -312,13 +360,7 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{
   'update:modelValue': [value: Record<string, unknown> | undefined]
-  'validation-change': [message: string]
 }>()
-
-const views: Array<{ value: SchemaView; label: string }> = [
-  { value: 'fields', label: '输出字段' },
-  { value: 'json', label: 'JSON' },
-]
 
 const typeOptions: Array<{ value: OutputFieldType; label: string }> = [
   { value: 'string', label: '文本' },
@@ -329,167 +371,89 @@ const typeOptions: Array<{ value: OutputFieldType; label: string }> = [
   { value: 'array', label: '数组' },
 ]
 
-const view = ref<SchemaView>('fields')
 const fields = ref<OutputFieldDraft[]>([])
 const rootExtras = ref<Record<string, unknown>>({})
+const supported = ref(true)
+const editorOpen = ref(false)
+const draftFields = ref<OutputFieldDraft[]>([])
+const draftRootExtras = ref<Record<string, unknown>>({})
 const expanded = ref(new Set<string>())
-const jsonText = ref('')
-const advancedMessage = ref('')
 const validationMessage = ref('')
-let lastEmittedJson = ''
 
-const rows = computed(() => flattenRows(fields.value, 0, 'root'))
+const rows = computed(() =>
+  flattenRows(draftFields.value, 0, 'root'),
+)
+
+const fieldCount = computed(() => countFields(fields.value))
+
+const previewText = computed(() => {
+  if (!props.modelValue || !Object.keys(props.modelValue).length) return ''
+  if (!supported.value) return JSON.stringify(props.modelValue, null, 2)
+  return renderZodSchema(fields.value)
+})
 
 watch(
   () => props.modelValue,
   (value) => {
-    const json = value ? JSON.stringify(value) : ''
-    if (json === lastEmittedJson) return
-    applyModelValue(value)
-  },
-  { immediate: true },
-)
-
-/**
- * 从 Schema 重置字段与 JSON 视图。
- *
- * @param value 外部 Schema。
- */
-function applyModelValue(value?: Record<string, unknown>) {
-  const parsed = parseOutputSchema(value)
-  if (!parsed.supported) {
-    fields.value = []
-    rootExtras.value = {}
-    view.value = 'json'
-    jsonText.value = value ? JSON.stringify(value, null, 2) : ''
-    advancedMessage.value = '当前结构包含高级定义，请使用 JSON 编辑。'
-    validationMessage.value = ''
-    return
-  }
-  fields.value = parsed.fields
-  rootExtras.value = parsed.rootExtras ?? {}
-  expanded.value = new Set(collectExpandableIds(fields.value))
-  view.value = 'fields'
-  jsonText.value = value ? JSON.stringify(value, null, 2) : ''
-  advancedMessage.value = ''
-  validationMessage.value = ''
-  lastEmittedJson = value ? JSON.stringify(value) : ''
-}
-
-/**
- * 把当前字段构造成 Schema 并同步到父组件。
- */
-function syncFields() {
-  validationMessage.value = ''
-  try {
-    const schema = buildOutputSchemaValue(
-      fields.value,
-      rootExtras.value,
-    )
-    if (!schema) {
-      lastEmittedJson = ''
-      jsonText.value = ''
-      advancedMessage.value = ''
-      emit('update:modelValue', undefined)
-      emit('validation-change', '')
-      return
-    }
-    const json = JSON.stringify(schema)
-    lastEmittedJson = json
-    jsonText.value = JSON.stringify(schema, null, 2)
-    advancedMessage.value = ''
-    emit('update:modelValue', schema)
-    emit('validation-change', '')
-  } catch (error) {
-    const message =
-      error instanceof Error ? error.message : '输出字段定义无效。'
-    validationMessage.value = message
-    emit('validation-change', message)
-  }
-}
-
-/**
- * 解析并同步手工编辑的 JSON Schema。
- */
-function syncJson() {
-  validationMessage.value = ''
-  const source = jsonText.value.trim()
-  if (!source) {
-    lastEmittedJson = ''
-    advancedMessage.value = ''
-    emit('update:modelValue', undefined)
-    emit('validation-change', '')
-    return
-  }
-  try {
-    const value = JSON.parse(source) as unknown
-    if (!value || typeof value !== 'object' || Array.isArray(value)) {
-      throw new Error('输出 Schema 必须为 JSON 对象。')
-    }
-    const schema = value as Record<string, unknown>
-    lastEmittedJson = JSON.stringify(schema)
-    const parsed = parseOutputSchema(schema)
-    if (parsed.supported) {
-      fields.value = parsed.fields
-      rootExtras.value = parsed.rootExtras ?? {}
-      expanded.value = new Set(collectExpandableIds(fields.value))
-      advancedMessage.value = ''
-    } else {
-      rootExtras.value = {}
-      advancedMessage.value = '当前结构包含高级定义，请使用 JSON 编辑。'
-    }
-    emit('update:modelValue', schema)
-    emit('validation-change', '')
-  } catch (error) {
-    const message =
-      error instanceof Error ? error.message : '输出 Schema JSON 无法解析。'
-    validationMessage.value = message
-    emit('validation-change', message)
-  }
-}
-
-/**
- * 在字段视图和 JSON 视图之间切换。
- *
- * @param next 目标视图。
- */
-function switchView(next: SchemaView) {
-  if (next === 'fields') {
-    let source: Record<string, unknown> | undefined
-    try {
-      source = jsonText.value.trim()
-        ? JSON.parse(jsonText.value) as Record<string, unknown>
-        : undefined
-    } catch {
-      validationMessage.value = '输出 Schema JSON 无法解析。'
-      emit('validation-change', validationMessage.value)
-      return
-    }
-    const parsed = parseOutputSchema(source)
+    const parsed = parseOutputSchema(value)
     if (!parsed.supported) {
-      advancedMessage.value = '当前结构包含高级定义，请使用 JSON 编辑。'
+      fields.value = []
+      rootExtras.value = {}
+      supported.value = false
       return
     }
     fields.value = parsed.fields
     rootExtras.value = parsed.rootExtras ?? {}
-    expanded.value = new Set(collectExpandableIds(fields.value))
-    advancedMessage.value = ''
-  } else if (!validationMessage.value) {
-    jsonText.value = serializeOutputSchema(
-      fields.value,
-      props.modelValue,
-      rootExtras.value,
+    supported.value = true
+  },
+  { immediate: true, deep: true },
+)
+
+/**
+ * 打开配置弹框并复制当前字段快照。
+ */
+function openEditor() {
+  if (!supported.value) return
+  draftFields.value = clonePlain(fields.value)
+  draftRootExtras.value = clonePlain(rootExtras.value)
+  expanded.value = new Set(collectExpandableIds(draftFields.value))
+  validationMessage.value = ''
+  editorOpen.value = true
+}
+
+/**
+ * 校验并保存字段快照；只有成功时才关闭弹框。
+ */
+function saveDraft() {
+  validationMessage.value = ''
+  try {
+    const schema = buildOutputSchemaValue(
+      draftFields.value,
+      draftRootExtras.value,
     )
+    fields.value = clonePlain(draftFields.value)
+    rootExtras.value = clonePlain(draftRootExtras.value)
+    emit('update:modelValue', schema)
+    editorOpen.value = false
+  } catch (error) {
+    validationMessage.value =
+      error instanceof Error ? error.message : '输出字段定义无效。'
   }
-  view.value = next
+}
+
+/**
+ * 清除上一轮校验错误。
+ */
+function markDirty() {
+  validationMessage.value = ''
 }
 
 /**
  * 增加顶层字段。
  */
 function addRootField() {
-  fields.value.push(createOutputField())
-  syncFields()
+  draftFields.value.push(createOutputField())
+  markDirty()
 }
 
 /**
@@ -502,7 +466,7 @@ function addChild(
   ownerId: string,
   target: 'children' | 'itemChildren',
 ) {
-  const owner = findField(fields.value, ownerId)
+  const owner = findField(draftFields.value, ownerId)
   if (!owner) return
   const child = createOutputField()
   if (target === 'itemChildren') {
@@ -514,7 +478,7 @@ function addChild(
     owner.children.push(child)
   }
   expanded.value.add(ownerId)
-  syncFields()
+  markDirty()
 }
 
 /**
@@ -524,20 +488,19 @@ function addChild(
  * @param value 新类型。
  */
 function changeType(field: OutputFieldDraft, value: unknown) {
-  const type = String(value) as OutputFieldType
-  field.type = type
-  if (type === 'object') {
+  field.type = String(value) as OutputFieldType
+  if (field.type === 'object') {
     field.children ??= []
     expanded.value.add(field.id)
   }
-  if (type === 'array') {
+  if (field.type === 'array') {
     field.item ??= { type: 'string' }
     if (field.item.type === 'object') {
       field.item.children ??= []
       expanded.value.add(field.id)
     }
   }
-  syncFields()
+  markDirty()
 }
 
 /**
@@ -554,7 +517,7 @@ function changeItemType(field: OutputFieldDraft, value: unknown) {
     field.item.children ??= []
     expanded.value.add(field.id)
   }
-  syncFields()
+  markDirty()
 }
 
 /**
@@ -565,7 +528,7 @@ function changeItemType(field: OutputFieldDraft, value: unknown) {
  */
 function toggleRequired(field: OutputFieldDraft, required: boolean) {
   field.required = required
-  syncFields()
+  markDirty()
 }
 
 /**
@@ -588,7 +551,7 @@ function removeField(parentKey: ParentKey, index: number) {
   const siblings = siblingFields(parentKey)
   if (!siblings) return
   siblings.splice(index, 1)
-  syncFields()
+  markDirty()
 }
 
 /**
@@ -605,7 +568,7 @@ function moveField(parentKey: ParentKey, index: number, delta: number) {
   if (target < 0 || target >= siblings.length) return
   const [field] = siblings.splice(index, 1)
   if (field) siblings.splice(target, 0, field)
-  syncFields()
+  markDirty()
 }
 
 /**
@@ -675,15 +638,15 @@ function flattenRows(
  * @returns 字段数组或 undefined。
  */
 function siblingFields(parentKey: ParentKey) {
-  if (parentKey === 'root') return fields.value
+  if (parentKey === 'root') return draftFields.value
   if (parentKey.endsWith('#item')) {
     const owner = findField(
-      fields.value,
+      draftFields.value,
       parentKey.slice(0, -'#item'.length),
     )
     return owner?.item?.children
   }
-  return findField(fields.value, parentKey)?.children
+  return findField(draftFields.value, parentKey)?.children
 }
 
 /**
@@ -724,6 +687,23 @@ function collectExpandableIds(
 }
 
 /**
+ * 统计全部字段数量。
+ *
+ * @param items 字段树。
+ * @returns 字段数量。
+ */
+function countFields(items: OutputFieldDraft[]): number {
+  return items.reduce(
+    (total, item) =>
+      total
+      + 1
+      + countFields(item.children ?? [])
+      + countFields(item.item?.children ?? []),
+    0,
+  )
+}
+
+/**
  * 判断字段是否拥有可展开子结构。
  *
  * @param field 字段草稿。
@@ -733,14 +713,84 @@ function isExpandable(field: OutputFieldDraft) {
   return field.type === 'object'
     || (field.type === 'array' && field.item?.type === 'object')
 }
-
-/**
- * 获取字段类型展示名。
- *
- * @param type 字段类型。
- * @returns 中文类型标签。
- */
-function itemTypeLabel(type?: OutputFieldType) {
-  return typeOptions.find((item) => item.value === type)?.label ?? '文本'
-}
 </script>
+
+<style scoped>
+.schema-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 92px minmax(0, 1.1fr) 44px 118px;
+}
+
+.schema-grid > * {
+  min-width: 0;
+}
+
+.schema-grid > *:not(:last-child) {
+  border-right: 1px solid var(--border);
+}
+
+.schema-head-cell {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  padding: 7px 8px;
+}
+
+.schema-head-cell--center {
+  justify-content: center;
+}
+
+.schema-head-cell--end {
+  justify-content: flex-end;
+}
+
+.schema-cell {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  padding: 6px;
+}
+
+.schema-detail-row {
+  min-width: 0;
+  padding-top: 5px;
+  padding-right: 6px;
+  padding-bottom: 6px;
+  border-top: 1px dashed var(--border);
+  background: color-mix(in srgb, var(--surface-2) 72%, transparent);
+}
+
+.schema-field-input {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:deep(.schema-control) {
+  max-width: 100%;
+  border-color: transparent !important;
+  background: transparent;
+  outline: 0 !important;
+  box-shadow: none;
+  transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
+}
+
+:deep(.schema-control:hover:not(:disabled)) {
+  border-color: transparent !important;
+  background: var(--surface-2);
+}
+
+:deep(.schema-control:focus),
+:deep(.schema-control:focus-visible),
+:deep(.schema-control[data-state="open"]) {
+  border-color: var(--primary) !important;
+  background: var(--surface);
+  outline: 0 !important;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--primary) 24%, transparent);
+}
+
+:deep(.schema-control:disabled) {
+  border-color: transparent !important;
+  background: transparent;
+}
+</style>

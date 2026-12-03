@@ -16,6 +16,7 @@ export interface AgentInvocationRow {
   user_id: string
   agent_id: string | null
   conversation_id: string | null
+  conversation_public_id?: string | null
   run_id: string | null
   node_id: string | null
   kind: 'chat' | 'workflow_node' | 'external'
@@ -106,7 +107,7 @@ export function toAgentInvocationDto(row: AgentInvocationRow) {
   return {
     id: row.public_id,
     agentId: row.agent_id,
-    conversationId: row.conversation_id,
+    conversationId: row.conversation_public_id ?? row.conversation_id,
     runId: row.run_id,
     nodeId: row.node_id,
     kind: row.kind,
@@ -217,7 +218,7 @@ export class AgentInvocationRepository {
     limit?: number
   } = {}) {
     const rows = await this.sql<AgentInvocationRow[]>`
-      select i.*
+      select i.*, c.public_id as conversation_public_id
       from agent_invocations i
       left join agent_conversations c on c.id = i.conversation_id
       left join agents a on a.id = i.agent_id
@@ -249,10 +250,11 @@ export class AgentInvocationRepository {
    */
   async require(invocationId: string) {
     const [row] = await this.sql<AgentInvocationRow[]>`
-      select *
-      from agent_invocations
-      where user_id = ${this.scopeUserId}
-        and public_id = ${invocationId}
+      select i.*, c.public_id as conversation_public_id
+      from agent_invocations i
+      left join agent_conversations c on c.id = i.conversation_id
+      where i.user_id = ${this.scopeUserId}
+        and i.public_id = ${invocationId}
       limit 1
     `
     if (!row) throw notFound('Agent 调用')

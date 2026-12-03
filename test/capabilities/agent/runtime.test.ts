@@ -102,6 +102,399 @@ test('agent runtime fails closed when a mounted skill is unavailable', async () 
   )
 })
 
+test('agent runtime fails closed when a local skill runner is offline', async () => {
+  const chat = new ScriptedChatProvider([])
+  const runtime = createAgentRuntime({
+    chat,
+    skills: {
+      async load() {
+        return {
+          skillId: 'acme/browser-use',
+          name: 'Browser Use',
+          version: '1.0.0',
+          contentHash: 'r'.repeat(64),
+          body: 'Use the browser-use CLI.',
+          scripts: [],
+          type: 'prompt',
+          runtime: {
+            bins: ['browser-use'],
+            installs: [],
+          },
+        }
+      },
+    },
+    localRunner: {
+      async status() {
+        return {
+          status: 'runner_offline',
+          missingBins: ['browser-use'],
+          runnerOnline: false,
+        }
+      },
+      async call() {
+        throw new Error('must not execute')
+      },
+    },
+  })
+
+  await assert.rejects(
+    () => runtime.invoke(makeInvocation({
+      definition: agentDefinition({
+        skills: [{ installId: 'ski_browser' }],
+      }),
+    })),
+    (error: unknown) =>
+      error instanceof Error
+      && (error as Error & { code?: string }).code === 'LOCAL_RUNNER_OFFLINE',
+  )
+  assert.equal(chat.calls.length, 0)
+})
+
+test('agent runtime binds a declared local binary as a structured tool', async () => {
+  const chat = new ScriptedChatProvider([
+    toolCallChunk('call_browser', 'local__browser_use', {
+      args: ['open', 'https://example.com'],
+    }),
+    new AIMessageChunk({ content: '页面已打开。' }),
+  ])
+  const localCalls: Array<Record<string, unknown>> = []
+  const events: AgentRuntimeEvent[] = []
+  const runtime = createAgentRuntime({
+    chat,
+    skills: {
+      async load() {
+        return {
+          skillId: 'acme/browser-use',
+          name: 'Browser Use',
+          version: '1.0.0',
+          contentHash: 'r'.repeat(64),
+          body: 'Use the browser-use CLI.',
+          scripts: [],
+          type: 'prompt',
+          runtime: {
+            bins: ['browser-use'],
+            installs: [],
+          },
+        }
+      },
+    },
+    localRunner: {
+      async status() {
+        return {
+          status: 'ready',
+          missingBins: [],
+          runnerOnline: true,
+          runnerId: 'lrn_1',
+          grantId: 'srg_1',
+        }
+      },
+      async call(input) {
+        localCalls.push(input as unknown as Record<string, unknown>)
+        return {
+          ok: true,
+          output: 'opened',
+          exitCode: 0,
+        }
+      },
+    },
+  })
+
+  const result = await runtime.invoke(makeInvocation({
+    definition: agentDefinition({
+      skills: [{ installId: 'ski_browser' }],
+    }),
+    async emit(event) {
+      events.push(event)
+    },
+  }))
+
+  assert.equal(result.text, '页面已打开。')
+  assert.equal(result.toolCalls[0].status, 'succeeded')
+  assert.deepEqual(result.toolCalls[0].result, {
+    ok: true,
+    output: 'opened',
+    exitCode: 0,
+  })
+  assert.equal(chat.calls[0].tools[0].name, 'local__browser_use')
+  assert.match(
+    String(chat.calls[0].messages[0].content),
+    /本机执行工具/,
+  )
+  assert.match(
+    String(chat.calls[0].messages[0].content),
+    /避免给用户留下空白页/,
+  )
+  assert.equal(localCalls[0]?.installId, 'ski_browser')
+  assert.equal(localCalls[0]?.grantId, 'srg_1')
+  assert.equal(localCalls[0]?.bin, 'browser-use')
+  assert.deepEqual(localCalls[0]?.args, ['open', 'https://example.com'])
+  const startedEvent = events.find(
+    (event) => event.type === 'tool.started',
+  )
+  assert.deepEqual(startedEvent?.payload.arguments, {
+    args: ['open', 'https://example.com'],
+  })
+})
+
+test('agent runtime closes browser-use own Chromium after the task', async () => {
+  const chat = new ScriptedChatProvider([
+    toolCallChunk('call_browser', 'local__browser_use', {
+      args: ['--doctor'],
+    }),
+    new AIMessageChunk({ content: '检查完成。' }),
+  ])
+  const localCalls: Array<{ bin: string; args: string[] }> = []
+  const runtime = createAgentRuntime({
+    chat,
+    skills: {
+      async load() {
+        return {
+          skillId: 'acme/browser-use',
+          name: 'Browser Use',
+          version: '1.0.0',
+          contentHash: 'r'.repeat(64),
+          body: 'Use the browser-use CLI.',
+          scripts: [],
+          type: 'prompt',
+          runtime: {
+            bins: ['browser-use'],
+            installs: [],
+          },
+        }
+      },
+    },
+    localRunner: {
+      async status() {
+        return {
+          status: 'ready' as const,
+          missingBins: [],
+          runnerOnline: true,
+          runnerId: 'lrn_1',
+          grantId: 'srg_1',
+        }
+      },
+      async call(input) {
+        localCalls.push({ bin: input.bin, args: input.args })
+        if (input.args[0] === '--reload') {
+          return { ok: true, output: 'daemon stopped', exitCode: 0 }
+        }
+        if (input.args[0] === '--doctor') {
+          return {
+            ok: true,
+            output:
+              'browser-use 1.0.9\n  own Chromium    open: the CLI drives it',
+            exitCode: 0,
+          }
+        }
+        return { ok: true, output: 'page opened', exitCode: 0 }
+      },
+    },
+  })
+
+  await runtime.invoke(makeInvocation({
+    definition: agentDefinition({
+      skills: [{ installId: 'ski_browser' }],
+    }),
+  }))
+
+  assert.deepEqual(
+    localCalls.map((call) => call.args),
+    [['--doctor'], ['--doctor'], ['--reload']],
+  )
+})
+
+test('agent runtime keeps the user Chrome connection after the task', async () => {
+  const chat = new ScriptedChatProvider([
+    toolCallChunk('call_browser', 'local__browser_use', {
+      args: ['--doctor'],
+    }),
+    new AIMessageChunk({ content: '检查完成。' }),
+  ])
+  const localCalls: Array<{ bin: string; args: string[] }> = []
+  const runtime = createAgentRuntime({
+    chat,
+    skills: {
+      async load() {
+        return {
+          skillId: 'acme/browser-use',
+          name: 'Browser Use',
+          version: '1.0.0',
+          contentHash: 'r'.repeat(64),
+          body: 'Use the browser-use CLI.',
+          scripts: [],
+          type: 'prompt',
+          runtime: {
+            bins: ['browser-use'],
+            installs: [],
+          },
+        }
+      },
+    },
+    localRunner: {
+      async status() {
+        return {
+          status: 'ready' as const,
+          missingBins: [],
+          runnerOnline: true,
+          runnerId: 'lrn_1',
+          grantId: 'srg_1',
+        }
+      },
+      async call(input) {
+        localCalls.push({ bin: input.bin, args: input.args })
+        return { ok: true, output: 'attached to your Chrome', exitCode: 0 }
+      },
+    },
+  })
+
+  await runtime.invoke(makeInvocation({
+    definition: agentDefinition({
+      skills: [{ installId: 'ski_browser' }],
+    }),
+  }))
+
+  assert.deepEqual(
+    localCalls.map((call) => call.args),
+    [['--doctor'], ['--doctor']],
+  )
+})
+
+test('agent runtime keeps local runner output on a failed tool call', async () => {
+  const chat = new ScriptedChatProvider([
+    toolCallChunk('call_browser', 'local__browser_use', {
+      args: ['--doctor'],
+    }),
+    new AIMessageChunk({ content: '命令失败了。' }),
+  ])
+  const events: AgentRuntimeEvent[] = []
+  const runtime = createAgentRuntime({
+    chat,
+    skills: {
+      async load() {
+        return {
+          skillId: 'acme/browser-use',
+          name: 'Browser Use',
+          version: '1.0.0',
+          contentHash: 'r'.repeat(64),
+          body: 'Use the browser-use CLI.',
+          scripts: [],
+          type: 'prompt',
+          runtime: {
+            bins: ['browser-use'],
+            installs: [],
+          },
+        }
+      },
+    },
+    localRunner: {
+      async status() {
+        return {
+          status: 'ready' as const,
+          missingBins: [],
+          runnerOnline: true,
+          runnerId: 'lrn_1',
+          grantId: 'srg_1',
+        }
+      },
+      async call() {
+        return {
+          ok: false,
+          output: 'stderr: browser not ready',
+          exitCode: 1,
+          error: {
+            code: 'LOCAL_RUNNER_EXIT_NONZERO',
+            message: '本机命令退出码为 1。',
+          },
+        }
+      },
+    },
+  })
+
+  const result = await runtime.invoke(makeInvocation({
+    definition: agentDefinition({
+      skills: [{ installId: 'ski_browser' }],
+    }),
+    async emit(event) {
+      events.push(event)
+    },
+  }))
+
+  assert.equal(result.toolCalls[0].status, 'failed')
+  assert.deepEqual(result.toolCalls[0].result, {
+    ok: false,
+    output: 'stderr: browser not ready',
+    exitCode: 1,
+  })
+  const failedEvent = events.find(
+    (event) => event.type === 'tool.failed',
+  )
+  assert.deepEqual(failedEvent?.payload.result, {
+    ok: false,
+    output: 'stderr: browser not ready',
+    exitCode: 1,
+  })
+})
+
+test('agent runtime rejects a local tool that conflicts with an existing tool', async () => {
+  const chat = new ScriptedChatProvider([])
+  const runtime = createAgentRuntime({
+    chat,
+    skills: {
+      async load() {
+        return {
+          skillId: 'acme/browser-use',
+          name: 'Browser Use',
+          version: '1.0.0',
+          contentHash: 'r'.repeat(64),
+          body: 'Use the browser-use CLI.',
+          scripts: [],
+          type: 'prompt',
+          runtime: {
+            bins: ['browser-use'],
+            installs: [],
+          },
+        }
+      },
+    },
+    mcp: {
+      async call() {
+        throw new Error('must not execute')
+      },
+    },
+    localRunner: {
+      async status() {
+        return {
+          status: 'ready',
+          missingBins: [],
+          runnerOnline: true,
+          runnerId: 'lrn_1',
+          grantId: 'srg_1',
+        }
+      },
+      async call() {
+        throw new Error('must not execute')
+      },
+    },
+  })
+
+  await assert.rejects(
+    () => runtime.invoke(makeInvocation({
+      definition: agentDefinition({
+        skills: [{ installId: 'ski_browser' }],
+        mcpTools: [{
+          serverId: 'orders',
+          toolName: 'local__browser_use',
+          parameters: { type: 'object', properties: {} },
+        }],
+      }),
+    })),
+    (error: unknown) =>
+      error instanceof Error
+      && (error as Error & { code?: string }).code === 'AGENT_TOOL_DUPLICATE',
+  )
+  assert.equal(chat.calls.length, 0)
+})
+
 test('agent runtime executes a tool and sends its result back to the model', async () => {
   const chat = new ScriptedChatProvider([
     toolCallChunk('call_lookup', 'lookup_order', {

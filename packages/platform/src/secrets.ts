@@ -3,6 +3,14 @@ import { AppError } from '@ai-reflow/core'
 export const SECRET_REF_PATTERN = /^secret:\/\/[A-Za-z0-9._/-]+$/
 
 /**
+ * 指向「连接自身绑定的托管密钥」的引用。
+ *
+ * 与 `secret://env/NAME` 不同，该引用由调用方在拥有连接上下文时解析，
+ * 用于把界面里绑定的密钥按请求下发给下游服务。
+ */
+export const BOUND_CREDENTIAL_REF = 'secret://credential/self'
+
+/**
  * 判断字符串是否是完整的 secret:// 引用。
  *
  * 只有整串匹配才解析，避免把普通文本里的片段误判成凭据。

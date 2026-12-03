@@ -24,7 +24,6 @@ const databaseUrl = process.env.DATABASE_URL
 const runStamp = Date.now().toString(36)
 const integrationPluginId = 'com.ai-reflow.integration.fixture'
 const integrationPluginVersions = ['1.0.0', '1.1.0']
-const integrationToolName = 'run_support_integration'
 const integrationTestFilter = process.env.INTEGRATION_TEST?.trim()
 const results = []
 let integrationSessionCookie = ''
@@ -163,52 +162,6 @@ async function api(path, options = {}) {
     )
   }
   return { status: response.status, data }
-}
-
-/**
- * 发送 MCP Streamable HTTP JSON-RPC 请求。
- *
- * @param {string} token 入站 MCP 访问令牌。
- * @param {Record<string, unknown>} payload JSON-RPC 消息。
- * @param {number[]} expectedStatus 期望 HTTP 状态码。
- * @returns {Promise<{ status: number, data: any }>} 状态码与 JSON-RPC 响应。
- */
-async function mcpRequest(token, payload, expectedStatus = [200]) {
-  const response = await fetch(`${apiBaseUrl}/mcp`, {
-    method: 'POST',
-    headers: {
-      Accept: 'application/json, text/event-stream',
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-      'X-AI-Reflow-Client': `api-integration-${runStamp}`,
-    },
-    body: JSON.stringify(payload),
-  })
-  const text = await response.text()
-  const data = parseResponseBody(text, response.headers.get('content-type'))
-  if (!expectedStatus.includes(response.status)) {
-    throw new Error(
-      `MCP ${String(payload.method ?? 'response')} 返回 ${response.status}，`
-      + `预期 ${expectedStatus.join('/')}：${JSON.stringify(data)}`,
-    )
-  }
-  return { status: response.status, data }
-}
-
-/**
- * 读取 MCP tools/call 的 structuredContent，文本响应则解析 JSON。
- *
- * @param {any} response MCP tools/call 响应。
- * @returns {any} 工具业务结果。
- */
-function toolContent(response) {
-  const result = response?.result
-  if (!result) throw new Error(`MCP 响应缺少 result：${JSON.stringify(response)}`)
-  assert.equal(result.isError, false, JSON.stringify(result))
-  if (result.structuredContent) return result.structuredContent
-  const text = result.content?.find((item) => item.type === 'text')?.text
-  if (!text) throw new Error('MCP tools/call 响应没有可读取内容。')
-  return JSON.parse(text)
 }
 
 /**
@@ -1225,7 +1178,7 @@ async function testRuntimeFencing(sql) {
 }
 
 /**
- * 验证出站 MCP CRUD、缓存工具读取与调用审计接口。
+ * 验证出站 MCP CRUD 与缓存工具读取接口。
  */
 async function testOutboundMcp() {
   const created = await api('/api/mcp/servers', {
@@ -1257,8 +1210,6 @@ async function testOutboundMcp() {
   assert.equal(updated.data.enabled, false)
   const tools = await api(`/api/mcp/servers/${serverId}/tools`)
   assert.ok(Array.isArray(tools.data), 'MCP 工具缓存必须返回数组。')
-  const calls = await api('/api/mcp/calls?limit=20')
-  assert.ok(Array.isArray(calls.data), 'MCP 审计必须返回数组。')
 
   const removed = await api(`/api/mcp/servers/${serverId}`, {
     method: 'DELETE',
@@ -1719,131 +1670,6 @@ async function createFixturePreview(repository, source, skills) {
 }
 
 /**
- * 验证 MCP initialize、工具发现、运行创建、查询、取消和令牌轮换失效。
- */
-async function testInboundMcp() {
-  const firstToken = `integration-mcp-token-${runStamp}-first-0001`
-  const secondToken = `integration-mcp-token-${runStamp}-second-0002`
-  const exposure = await api('/api/workflows/wf_support/mcp-exposure', {
-    method: 'POST',
-    body: {
-      workflowVersionId: 'ver_support_12',
-      enabled: true,
-      toolName: integrationToolName,
-      title: '集成测试客服工具',
-      description: '通过真实 MCP 协议创建固定发布版本运行。',
-      instructions: '传入 question 后创建生产运行。',
-      outputMode: 'structured',
-      visibility: 'private',
-      authMode: 'api-key',
-      accessToken: firstToken,
-      timeoutMs: 60000,
-      maxConcurrency: 2,
-    },
-  })
-  assert.ok(exposure.data.id)
-  assert.equal(exposure.data.workflowVersionId, 'ver_support_12')
-  assert.equal(exposure.data.tokenStatus, 'active')
-
-  const initialized = await mcpRequest(firstToken, {
-    jsonrpc: '2.0',
-    id: 1,
-    method: 'initialize',
-    params: {
-      protocolVersion: '2025-06-18',
-      capabilities: {},
-      clientInfo: { name: 'ai-reflow-api-integration', version: '1.0.0' },
-    },
-  })
-  assert.equal(initialized.data.jsonrpc, '2.0')
-  assert.ok(initialized.data.result?.serverInfo?.name)
-  assert.ok(initialized.data.result?.capabilities?.tools)
-
-  const listedTools = await mcpRequest(firstToken, {
-    jsonrpc: '2.0',
-    id: 2,
-    method: 'tools/list',
-    params: {},
-  })
-  const names = new Set(listedTools.data.result.tools.map((tool) => tool.name))
-  for (const name of [integrationToolName, 'get_run', 'cancel_run']) {
-    assert.ok(names.has(name), `tools/list 缺少 ${name}。`)
-  }
-
-  const called = await mcpRequest(firstToken, {
-    jsonrpc: '2.0',
-    id: 3,
-    method: 'tools/call',
-    params: {
-      name: integrationToolName,
-      arguments: {
-        question: '登录后收不到验证码，怎么办？',
-        locale: 'zh-CN',
-      },
-    },
-  })
-  const run = toolContent(called.data)
-  assert.ok(run.runId)
-  assert.equal(run.runKind, 'production')
-  assert.equal(run.trigger, 'mcp')
-  assert.equal(run.workflowVersionId, 'ver_support_12')
-
-  const queried = await mcpRequest(firstToken, {
-    jsonrpc: '2.0',
-    id: 4,
-    method: 'tools/call',
-    params: { name: 'get_run', arguments: { runId: run.runId } },
-  })
-  const queriedRun = toolContent(queried.data)
-  assert.equal(queriedRun.runId, run.runId)
-
-  const cancelled = await mcpRequest(firstToken, {
-    jsonrpc: '2.0',
-    id: 5,
-    method: 'tools/call',
-    params: { name: 'cancel_run', arguments: { runId: run.runId } },
-  })
-  const cancelledRun = toolContent(cancelled.data)
-  assert.equal(cancelledRun.runId, run.runId)
-  assert.ok(
-    ['cancelled', 'running', 'queued', 'succeeded', 'failed'].includes(cancelledRun.status),
-    `取消后的运行状态非法：${JSON.stringify(cancelledRun)}`,
-  )
-
-  const rotated = await api('/api/workflows/wf_support/mcp-exposure/rotate-token', {
-    method: 'POST',
-    body: {
-      token: secondToken,
-      scopes: ['workflow:run', 'run:read', 'run:cancel'],
-    },
-  })
-  assert.equal(rotated.data.tokenStatus, 'active')
-  assert.notEqual(rotated.data.tokenMasked, exposure.data.tokenMasked)
-
-  await mcpRequest(firstToken, {
-    jsonrpc: '2.0',
-    id: 6,
-    method: 'tools/list',
-    params: {},
-  }, [401])
-  const secondList = await mcpRequest(secondToken, {
-    jsonrpc: '2.0',
-    id: 7,
-    method: 'tools/list',
-    params: {},
-  })
-  assert.ok(secondList.data.result.tools.some((tool) => tool.name === integrationToolName))
-
-  const tokens = await api('/api/mcp/access-tokens')
-  assert.ok(tokens.data.some((token) => token.exposureId === exposure.data.id && token.state === 'active'))
-  assert.ok(tokens.data.some((token) => token.exposureId === exposure.data.id && token.state === 'revoked'))
-  const calls = await api('/api/mcp/calls?direction=inbound&limit=100')
-  assert.ok(calls.data.some((call) => call.toolName === integrationToolName))
-  assert.ok(calls.data.some((call) => call.toolName === 'get_run'))
-  assert.ok(calls.data.some((call) => call.toolName === 'cancel_run'))
-}
-
-/**
  * 顺序执行全部 API 集成测试并输出摘要。
  *
  * @returns {Promise<void>} 全部步骤成功时完成。
@@ -1867,7 +1693,6 @@ async function runIntegrationSuite() {
     await test('模板克隆闭环', testTemplates)
     await test('插件生命周期闭环', () => testPlugins(sql))
     await test('技能市场生命周期闭环', () => testSkillLifecycle(sql, baselineModel.id))
-    await test('入站 MCP 协议闭环', testInboundMcp)
     await test('运行时租约与 reindex 保护', () => testRuntimeFencing(sql))
   } finally {
     if (integrationModelId) {

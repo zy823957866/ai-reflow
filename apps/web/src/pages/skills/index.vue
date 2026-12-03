@@ -179,12 +179,14 @@
           去发现
         </Button>
       </div>
-      <div v-else class="flex flex-col gap-2">
-        <article
-          v-for="install in installs"
-          :key="install.installId"
-          class="surface flex flex-wrap items-center gap-3 px-4 py-3"
-        >
+      <div v-else class="flex flex-col gap-3">
+        <SkillRunnerPanel :installs="installs" @refresh="refreshAll" />
+        <div class="flex flex-col gap-2">
+          <article
+            v-for="install in installs"
+            :key="install.installId"
+            class="surface flex flex-wrap items-center gap-3 px-4 py-3"
+          >
           <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-[7px] bg-primary-soft text-primary">
             <Sparkles :size="17" />
           </span>
@@ -208,6 +210,14 @@
                 class="rounded-[4px] bg-info-soft px-1.5 py-0.5 text-[10px] text-info"
               >
                 本地
+              </span>
+              <span
+                v-if="install.runtime?.bins.length"
+                class="rounded-[4px] px-1.5 py-0.5 text-[10px]"
+                :class="installRuntimeTone(install)"
+                :title="installRuntimeReason(install)"
+              >
+                {{ installRuntimeLabel(install) }}
               </span>
             </div>
             <div class="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-subtle">
@@ -239,7 +249,10 @@
             <Button
               variant="ghost"
               size="icon-sm"
-              title="挂载到 Agent"
+              :title="installRuntimeAvailable(install)
+                ? '挂载到 Agent'
+                : installRuntimeReason(install)"
+              :disabled="!installRuntimeAvailable(install)"
               @click="openMount(install)"
             >
               <Link2 :size="13" />
@@ -262,7 +275,8 @@
               <Trash2 :size="13" />
             </Button>
           </div>
-        </article>
+          </article>
+        </div>
       </div>
     </section>
     </template>
@@ -451,7 +465,12 @@ import type {
 import SkillDetailDrawer from './components/SkillDetailDrawer.vue'
 import SkillImportView from './components/SkillImportView.vue'
 import SkillMarketCard from './components/SkillMarketCard.vue'
+import SkillRunnerPanel from './components/SkillRunnerPanel.vue'
 import { useSkillMarket } from './composables/useSkillMarket'
+import {
+  skillRuntimeAvailability,
+  skillRuntimeTone,
+} from './runtime'
 import {
   isLocalSkillSource,
   skillAuditLabel,
@@ -699,6 +718,14 @@ async function openMount(install: SkillInstall) {
 async function mountToAgent(agentId: string) {
   const install = mountDialog.value
   if (!install) return
+  const availability = skillRuntimeAvailability(install)
+  if (!availability.available) {
+    notifyError({
+      title: '技能当前不可挂载',
+      description: availability.reason,
+    })
+    return
+  }
   try {
     await mountSkill(install.installId, agentId)
     mountDialog.value = undefined
@@ -710,6 +737,22 @@ async function mountToAgent(agentId: string) {
       description: cause instanceof Error ? cause.message : '请稍后重试。',
     })
   }
+}
+
+function installRuntimeAvailable(install: SkillInstall) {
+  return skillRuntimeAvailability(install).available
+}
+
+function installRuntimeLabel(install: SkillInstall) {
+  return skillRuntimeAvailability(install).label
+}
+
+function installRuntimeReason(install: SkillInstall) {
+  return skillRuntimeAvailability(install).reason
+}
+
+function installRuntimeTone(install: SkillInstall) {
+  return skillRuntimeTone(skillRuntimeAvailability(install).status)
 }
 
 /**

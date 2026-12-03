@@ -13,7 +13,14 @@ test('fixed skill versions remain scoped to the current user visibility', async 
         skill_id: 'acme/tools/review',
         version: '1.0.0',
         content_hash: 'a'.repeat(64),
-        manifest: { name: 'Review', body: 'Check code.' },
+        manifest: {
+          name: 'Review',
+          body: 'Check code.',
+          runtime: {
+            bins: ['review-cli'],
+            installs: [],
+          },
+        },
         scripts: [],
       }]
     }
@@ -27,11 +34,40 @@ test('fixed skill versions remain scoped to the current user visibility', async 
   })
 
   assert.equal(skill.name, 'Review')
+  assert.deepEqual(skill.runtime, {
+    bins: ['review-cli'],
+    installs: [],
+  })
   assert.match(queries[0] ?? '', /join skills s/)
   assert.match(
     queries[0] ?? '',
     /s\.owner_user_id is null or s\.owner_user_id =/,
   )
+})
+
+test('installed skill reads honor the pinned content hash', async () => {
+  const queries: string[] = []
+  const sql = createSql(async (query) => {
+    if (query.includes('from skill_installs si')) {
+      return [{
+        skill_id: 'acme/tools/review',
+        version: '1.0.0',
+        content_hash: 'b'.repeat(64),
+        manifest: { name: 'Review', body: 'Pinned body.' },
+        scripts: [],
+      }]
+    }
+    return []
+  }, queries)
+  const repository = new SkillRepository(sql as never, userId, {} as never)
+
+  const skill = await repository.runtimeSkill({
+    installId: 'ski_review',
+    contentHash: 'b'.repeat(64),
+  })
+
+  assert.equal(skill.contentHash, 'b'.repeat(64))
+  assert.match(queries[0] ?? '', /v\.content_hash =/)
 })
 
 test('local skills only appear in the catalog while installed', async () => {
@@ -63,6 +99,10 @@ test('skill install summaries expose the pinned manifest description', async () 
       manifest_snapshot: {
         name: 'Review',
         description: '检查代码变更并给出可执行建议。',
+        runtime: {
+          bins: ['review-cli'],
+          installs: [],
+        },
       },
       created_at: new Date('2026-12-01T00:00:00.000Z'),
       updated_at: new Date('2026-12-01T00:00:00.000Z'),
@@ -84,6 +124,80 @@ test('skill install summaries expose the pinned manifest description', async () 
   const [install] = await repository.listInstalls()
 
   assert.equal(install.description, '检查代码变更并给出可执行建议。')
+  assert.deepEqual(install.runtime, {
+    bins: ['review-cli'],
+    installs: [],
+  })
+})
+
+test('legacy install snapshots derive runtime requirements from SKILL.md', async () => {
+  const skillMd = [
+    '---',
+    'name: browser-use',
+    'description: Browser automation',
+    'metadata:',
+    '  openclaw:',
+    '    requires:',
+    '      bins: [browser-use]',
+    '    install:',
+    '      - id: uv',
+    '        kind: uv',
+    '        package: browser-use',
+    '        bins: [browser-use]',
+    '---',
+    '# Browser Use',
+  ].join('\n')
+  const sql = createSql(async (query) => {
+    if (!query.includes('from skill_installs')) return []
+    return [{
+      id: 'install-row-legacy',
+      public_id: 'ski_legacy',
+      skill_id: 'browser-use/browser-use/browser-use',
+      version: 'f109c38',
+      previous_version: null,
+      version_id: 'version-legacy',
+      enabled: true,
+      status: 'active',
+      manifest_snapshot: {
+        name: 'browser-use',
+        description: 'Browser automation',
+        runtime: null,
+        files: [{
+          path: 'SKILL.md',
+          size: skillMd.length,
+          sha256: 'a'.repeat(64),
+          text: skillMd,
+        }],
+      },
+      created_at: new Date('2026-12-01T00:00:00.000Z'),
+      updated_at: new Date('2026-12-01T00:00:00.000Z'),
+      skill_name: 'browser-use',
+      skill_source: 'browser-use/browser-use',
+      skill_slug: 'browser-use',
+      skill_type: 'prompt',
+      content_hash: 'a'.repeat(64),
+      audit_status: 'warn',
+      audit_risk: 'medium',
+      audit_summary: '需要本机执行',
+      audit_findings: [],
+      audit_at: new Date('2026-12-01T00:00:00.000Z'),
+      mount_count: 0,
+    }]
+  })
+  const repository = new SkillRepository(sql as never, userId, {} as never)
+
+  const [install] = await repository.listInstalls()
+
+  assert.deepEqual(install.runtime, {
+    bins: ['browser-use'],
+    installs: [{
+      id: 'uv',
+      kind: 'uv',
+      package: 'browser-use',
+      bins: ['browser-use'],
+    }],
+  })
+  assert.equal(install.runtimeStatus?.status, 'runner_offline')
 })
 
 test('dismissing a catalog skill uninstalls it and hides it for the user', async () => {

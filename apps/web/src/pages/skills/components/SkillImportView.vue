@@ -329,7 +329,7 @@ function toDetail(
   const installed = installedBySkillId.value.get(skill.skillId)
   return {
     id: skill.skillId,
-    name: skill.name,
+    name: entry.name || skill.name,
     source: sourcePreview.source,
     slug: skill.slug,
     publisher: entry.source.split('/')[0] ?? '',

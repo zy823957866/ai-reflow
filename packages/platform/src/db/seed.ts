@@ -199,15 +199,15 @@ export async function seedDemoData(databaseUrl: string) {
             ${'GitHub'},
             ${'github'},
             ${'streamable-http'},
-            ${'https://mcp.github.com'},
-            ${'none'},
-            ${jsonb(transaction, ['mcp.github.com'])},
+            ${'https://api.githubcopilot.com/mcp/'},
+            ${'bearer'},
+            ${jsonb(transaction, ['api.githubcopilot.com'])},
             ${jsonb(transaction, ['search_issues', 'get_issue', 'create_issue_comment'])},
             ${jsonb(transaction, { requestMs: 30000, sseMs: 120000 })},
             ${jsonb(transaction, { maxAttempts: 1 })},
             ${true},
-            ${'healthy'},
-            ${new Date().toISOString()}
+            ${'offline'},
+            ${null}
           ),
           (
             ${'50000000-0000-7000-8000-000000000002'},

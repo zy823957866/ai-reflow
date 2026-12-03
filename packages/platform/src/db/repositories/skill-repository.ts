@@ -20,6 +20,7 @@ import type { ObjectStorage } from '../../storage/object-storage'
 import {
   computedSkillHash,
 } from '../../skills/content-hash'
+import { deriveSkillRuntimeRequirement } from '../../skills/runtime-requirements'
 import {
   stripArchiveRoot,
   unzipSkillArchive,
@@ -36,6 +37,7 @@ import {
   consumeOperationPlan,
   createOperationPlan,
 } from './operation-plan-repository'
+import { LocalRunnerRepository } from './local-runner-repository'
 
 const PREVIEW_TTL_MS = 30 * 60 * 1000
 const PLAN_TTL_MS = 5 * 60 * 1000
@@ -523,7 +525,7 @@ export class SkillRepository {
    */
   async listInstalls() {
     const rows = await this.installRows()
-    return rows.map(toInstallSummary)
+    return this.withRuntimeStatus(rows.map(toInstallSummary))
   }
 
   /**
@@ -535,7 +537,8 @@ export class SkillRepository {
   async getInstall(installId: string) {
     const [row] = await this.installRows(installId)
     if (!row) throw notFound('技能安装')
-    return toInstallSummary(row)
+    const [install] = await this.withRuntimeStatus([toInstallSummary(row)])
+    return install!
   }
 
   /**
@@ -810,6 +813,9 @@ export class SkillRepository {
         and si.uninstalled_at is null
         and si.enabled = true
         and si.public_id = ${input.installId}
+        ${input.contentHash
+          ? this.sql`and v.content_hash = ${input.contentHash}`
+          : this.sql``}
       limit 1
     `
     if (!row) {
@@ -1456,6 +1462,7 @@ export class SkillRepository {
     const manifest = row.manifest ?? {}
     const slug = row.slug ?? String(manifest.slug ?? row.id.split('/').at(-1) ?? row.id)
     const source = row.source ?? row.publisher
+    const runtime = deriveSkillRuntimeRequirement(manifest)
     return {
       id: row.id,
       name: row.name,
@@ -1477,6 +1484,7 @@ export class SkillRepository {
       repoStars: row.repo_stars || undefined,
       firstSeenAt: iso(row.first_seen_at),
       license: row.license || undefined,
+      ...(runtime ? { runtime } : {}),
       audit: audit ?? unknownAudit(),
       installed: row.install_public_id
         ? {
@@ -1606,6 +1614,17 @@ export class SkillRepository {
     })
   }
 
+  private async withRuntimeStatus(installs: SkillInstallSummary[]) {
+    const localRunner = new LocalRunnerRepository(this.sql, this.userId)
+    return Promise.all(installs.map(async (install) => ({
+      ...install,
+      runtimeStatus: await localRunner.runtimeStatus(
+        install.installId,
+        install.runtime,
+      ),
+    })))
+  }
+
   private async requireInstall(
     installId: string,
     sql: DatabaseClient | Transaction,
@@ -1726,6 +1745,7 @@ export class SkillRepository {
 }
 
 function toInstallSummary(row: InstallRow): SkillInstallSummary {
+  const runtime = deriveSkillRuntimeRequirement(row.manifest_snapshot)
   return {
     installId: row.public_id,
     skillId: row.skill_id,
@@ -1752,6 +1772,7 @@ function toInstallSummary(row: InstallRow): SkillInstallSummary {
         : [],
       auditedAt: iso(row.audit_at),
     },
+    ...(runtime ? { runtime } : {}),
   }
 }
 
@@ -1762,6 +1783,7 @@ function toRuntimeSkill(row: {
   manifest: Record<string, unknown>
   scripts: SkillScriptDeclaration[]
 }) {
+  const runtime = deriveSkillRuntimeRequirement(row.manifest)
   return {
     skillId: row.skill_id,
     name: String(row.manifest.name ?? row.skill_id),
@@ -1770,6 +1792,7 @@ function toRuntimeSkill(row: {
     body: typeof row.manifest.body === 'string' ? row.manifest.body : '',
     scripts: row.scripts ?? [],
     type: typeof row.manifest.type === 'string' ? row.manifest.type : 'prompt',
+    ...(runtime ? { runtime } : {}),
   }
 }
 

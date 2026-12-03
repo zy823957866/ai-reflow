@@ -11,8 +11,10 @@ import {
   createObjectStorage,
   executePluginMethod,
   KnowledgeRepository,
+  LocalRunnerRepository,
   PluginRepository,
   readModelApiKey,
+  readMcpSecret,
   resolvePluginCredentialValue,
   resolveSecretRef,
   SkillRepository,
@@ -178,6 +180,7 @@ export function createRuntimeServices(
         slug: string
         headers: Record<string, string>
         auth_type: string
+        credential_id: string | null
         credential_name: string | null
         allowed_hosts: string[]
         tool_allowlist: string[]
@@ -185,6 +188,7 @@ export function createRuntimeServices(
       }>>`
         select
           m.endpoint, m.transport, m.enabled, m.slug, m.headers, m.auth_type,
+          m.credential_id,
           c.name as credential_name, m.allowed_hosts, m.tool_allowlist, m.timeouts
         from mcp_connections m
         left join credentials c on c.id = m.credential_id
@@ -232,7 +236,12 @@ export function createRuntimeServices(
       const signal = input.signal
         ? AbortSignal.any([input.signal, AbortSignal.timeout(timeoutMs)])
         : AbortSignal.timeout(timeoutMs)
-      const headers = await resolveMcpRequestHeaders(server)
+      const boundCredentialId = server.credential_id
+      const headers = await resolveMcpRequestHeaders(server, process.env, {
+        readBoundCredential: boundCredentialId
+          ? () => readMcpSecret(sql, userId, boundCredentialId, 'mcp-auth')
+          : undefined,
+      })
       const response = await fetch(url, {
         method: 'POST',
         headers,
@@ -295,6 +304,48 @@ export function createRuntimeServices(
        */
       async load(input) {
         return skillRepository.runtimeSkill(input)
+      },
+    },
+    localRunner: {
+      /**
+       * 校验技能声明的本机依赖是否已安装并获得当前 Runner 授权。
+       */
+      async status(input) {
+        return new LocalRunnerRepository(sql, userId).runtimeStatus(
+          input.installId,
+          input.runtime,
+        )
+      },
+      /**
+       * 通过当前用户唯一的 Runner 执行技能声明的二进制。
+       */
+      async call(input) {
+        const repository = new LocalRunnerRepository(sql, userId)
+        const timeoutMs = Math.min(
+          600_000,
+          Math.max(1_000, input.timeoutMs ?? 120_000),
+        )
+        const job = await repository.enqueueExec(
+          input.installId,
+          input.grantId,
+          {
+            bin: input.bin,
+            args: input.args,
+            ...(input.stdin !== undefined ? { stdin: input.stdin } : {}),
+            timeoutMs,
+            ...(input.conversationId
+              ? { conversationId: input.conversationId }
+              : {}),
+            ...(input.invocationId
+              ? { invocationId: input.invocationId }
+              : {}),
+          },
+        )
+        return repository.waitForJob(
+          job.id,
+          timeoutMs + 5_000,
+          input.signal,
+        )
       },
     },
     plugins: {

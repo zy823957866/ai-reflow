@@ -110,6 +110,50 @@ test('hybrid retrieval merges duplicate chunks without losing vector rank', asyn
   assert.equal(result.chunks[0].vectorScore, 0.9)
 })
 
+test('hybrid retrieval keeps the top keyword match when vector ranks dominate', async () => {
+  const keywordRows = [
+    chunk('chunk_exact', 0.67),
+    chunk('chunk_common_1', 0.61),
+    chunk('chunk_common_2', 0.61),
+    chunk('chunk_common_3', 0.61),
+    chunk('chunk_common_4', 0.61),
+  ]
+  const vectorRows = [
+    chunk('chunk_vec_1', 0.79),
+    chunk('chunk_vec_2', 0.78),
+    chunk('chunk_vec_3', 0.77),
+    chunk('chunk_vec_4', 0.76),
+    chunk('chunk_common_1', 0.75),
+  ]
+
+  const result = await retrieveKnowledge({
+    knowledgeBaseIds: ['kb_1'],
+    query: '愿景是什么',
+    topK: 5,
+    scoreThreshold: 0.3,
+    retrievalMode: 'hybrid',
+  }, {
+    store: {
+      async keyword() {
+        return keywordRows
+      },
+      async vector() {
+        return vectorRows
+      },
+    },
+    embedder: {
+      async embedQuery() {
+        return [0.3]
+      },
+    },
+  })
+
+  assert.ok(
+    result.chunks.some((item) => item.id === 'chunk_exact'),
+    '精确关键词命中不应被向量结果挤出 topK',
+  )
+})
+
 test('retrieval drops chunks outside the requested knowledge bases', async () => {
   const store: KnowledgeRetrievalStore = {
     async keyword() {

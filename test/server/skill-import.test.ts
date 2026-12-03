@@ -184,6 +184,60 @@ test('local zip preview discovers skills and keeps them private to the user', as
   assert.equal(artifact.repository, undefined)
 })
 
+test('local zip preview preserves declared local binary requirements', async () => {
+  const userId = '018f0000-0000-7000-8000-000000000001'
+  let captured: Record<string, unknown> | undefined
+  const preview = await buildLocalSkillImportPreview({
+    repository: {
+      async createPreview(input: Record<string, unknown>) {
+        captured = input
+        const artifact = input.artifact as { skills: unknown[] }
+        return {
+          previewId: 'skp_local_runner',
+          source: input.source,
+          sourceUrl: input.sourceUrl,
+          commit: input.commit,
+          expiresAt: new Date(Date.now() + 60_000).toISOString(),
+          skills: artifact.skills,
+        } as never
+      },
+    } as never,
+    archiveBytes: zipSync({
+      'browser-use/SKILL.md': new TextEncoder().encode([
+        '---',
+        'name: browser-use',
+        'description: Browser automation',
+        'metadata:',
+        '  openclaw:',
+        '    requires:',
+        '      bins: [browser-use]',
+        '    install:',
+        '      - id: uv',
+        '        kind: uv',
+        '        package: browser-use',
+        '        bins: [browser-use]',
+        '        label: Install Browser Use CLI',
+        '---',
+        '# Browser Use',
+      ].join('\n')),
+    }),
+    filename: 'browser-use.zip',
+    userId,
+  })
+
+  assert.deepEqual(preview.skills[0]?.runtime, {
+    bins: ['browser-use'],
+    installs: [{
+      id: 'uv',
+      kind: 'uv',
+      package: 'browser-use',
+      bins: ['browser-use'],
+      label: 'Install Browser Use CLI',
+    }],
+  })
+  assert.ok(captured)
+})
+
 test('local zip preview rejects archive traversal', async () => {
   await assert.rejects(
     () => buildLocalSkillImportPreview({
@@ -202,11 +256,15 @@ test('local zip preview rejects archive traversal', async () => {
 
 test('skills.sh preview fetches only the selected skill files from the pinned tree', async () => {
   let zipballRequested = false
+  let rootRecursiveRequested = false
   const preview = await buildSparsePreviewFixture(() => {
     zipballRequested = true
+  }, () => {
+    rootRecursiveRequested = true
   })
 
   assert.equal(zipballRequested, false)
+  assert.equal(rootRecursiveRequested, false)
   assert.equal(preview.previewId, 'skp_sparse')
   assert.equal(preview.commit, 'a'.repeat(40))
   assert.equal(preview.skills.length, 1)
@@ -219,6 +277,68 @@ test('skills.sh preview fetches only the selected skill files from the pinned tr
     ['SKILL.md', 'references/notes.md'],
   )
   assert.match(preview.skills[0]?.body ?? '', /Design reviewed/)
+})
+
+test('preview maps GitHub response body timeouts to a 504', async () => {
+  const timeout = new Error('The operation was aborted due to timeout')
+  timeout.name = 'TimeoutError'
+  const fetchImpl = (async (input: string | URL | Request) => {
+    const url = String(input)
+    if (url === 'https://api.github.com/repos/acme/timeout') {
+      return {
+        status: 200,
+        ok: true,
+        headers: new Headers(),
+        text: async () => {
+          throw timeout
+        },
+      } as unknown as Response
+    }
+    throw new Error(`unexpected GitHub URL: ${url}`)
+  }) as typeof fetch
+
+  await assert.rejects(
+    () => buildSkillImportPreview({
+      repository: {} as never,
+      sourceUrl: 'acme/timeout',
+      fetchImpl,
+      lookupImpl: async () => [{ address: '93.184.216.34', family: 4 }],
+    }),
+    (error: unknown) =>
+      error instanceof AppError
+      && error.code === 'SKILL_GITHUB_TIMEOUT'
+      && error.status === 504,
+  )
+})
+
+test('skills.sh preview matches repository-prefixed skill names', async () => {
+  const preview = await buildSparsePreviewFixture(
+    () => {
+      throw new Error('unexpected zipball request')
+    },
+    undefined,
+    {
+      owner: 'stablyai',
+      repo: 'orca',
+      sourceUrl: 'https://www.skills.sh/stablyai/orca/computer-use',
+      skills: [{
+        dir: 'orca-computer-use',
+        manifest: [
+          '---',
+          'name: orca-computer-use',
+          'description: Control desktop windows',
+          '---',
+          '# Orca Computer Use',
+        ].join('\n'),
+      }],
+    },
+  )
+
+  assert.equal(preview.skills.length, 1)
+  assert.equal(preview.skills[0]?.skillId, 'stablyai/orca/computer-use')
+  assert.equal(preview.skills[0]?.slug, 'computer-use')
+  assert.equal(preview.skills[0]?.name, 'orca-computer-use')
+  assert.equal(preview.skills[0]?.path, 'skills/orca-computer-use')
 })
 
 async function buildPreviewFixture(extraFiles: Record<string, Uint8Array>) {
@@ -293,12 +413,32 @@ async function buildPreviewFixture(extraFiles: Record<string, Uint8Array>) {
   })
 }
 
-async function buildSparsePreviewFixture(onZipball: () => void) {
+interface SparsePreviewSkillFixture {
+  dir: string
+  manifest: string
+  files?: Record<string, string>
+}
+
+interface SparsePreviewFixtureOptions {
+  owner?: string
+  repo?: string
+  sourceUrl?: string
+  skills?: SparsePreviewSkillFixture[]
+}
+
+async function buildSparsePreviewFixture(
+  onZipball: () => void,
+  onRootRecursive?: () => void,
+  options: SparsePreviewFixtureOptions = {},
+) {
+  const owner = options.owner ?? 'anthropics'
+  const repo = options.repo ?? 'skills'
   const commit = 'a'.repeat(40)
-  const files = new Map([
-    [
-      'skills/frontend-design/SKILL.md',
-      [
+  const skillsTreeSha = 'c'.repeat(40)
+  const skills = options.skills ?? [
+    {
+      dir: 'frontend-design',
+      manifest: [
         '---',
         'name: frontend-design',
         'description: Build distinctive interfaces',
@@ -308,27 +448,34 @@ async function buildSparsePreviewFixture(onZipball: () => void) {
         '',
         'Design reviewed',
       ].join('\n'),
-    ],
-    [
-      'skills/frontend-design/references/notes.md',
-      'Readable reference notes.',
-    ],
-    [
-      'skills/other/SKILL.md',
-      [
+      files: {
+        'references/notes.md': 'Readable reference notes.',
+      },
+    },
+    {
+      dir: 'other',
+      manifest: [
         '---',
         'name: other',
         'description: Another skill',
         '---',
         '# Other',
       ].join('\n'),
-    ],
-  ])
+    },
+  ]
+  const files = new Map<string, string>()
+  for (const skill of skills) {
+    files.set(`skills/${skill.dir}/SKILL.md`, skill.manifest)
+    for (const [path, content] of Object.entries(skill.files ?? {})) {
+      files.set(`skills/${skill.dir}/${path}`, content)
+    }
+  }
+  const repoApi = `https://api.github.com/repos/${owner}/${repo}`
   const shaFor = (path: string) =>
     Buffer.from(path).toString('hex').padEnd(40, '0').slice(0, 40)
   const fetchImpl = (async (input: string | URL | Request) => {
     const url = String(input)
-    if (url === 'https://api.github.com/repos/anthropics/skills') {
+    if (url === repoApi) {
       return jsonResponse({
         default_branch: 'main',
         stargazers_count: 202800,
@@ -338,31 +485,54 @@ async function buildSparsePreviewFixture(onZipball: () => void) {
     if (url.includes('/commits/main')) {
       return jsonResponse({ sha: commit })
     }
-    if (url.includes('/git/trees/')) {
+    if (url === `${repoApi}/git/trees/${commit}`) {
+      return jsonResponse({
+        truncated: false,
+        tree: [
+          {
+            path: 'skills',
+            type: 'tree',
+            sha: skillsTreeSha,
+            mode: '040000',
+          },
+        ],
+      })
+    }
+    if (url === `${repoApi}/git/trees/${skillsTreeSha}?recursive=1`) {
       return jsonResponse({
         truncated: false,
         tree: [
           ...Array.from(files.keys()).map((path) => ({
-            path,
+            path: path.replace(/^skills\//, ''),
             sha: shaFor(path),
             type: 'blob',
             size: Buffer.byteLength(files.get(path) ?? '', 'utf8'),
             mode: '100644',
           })),
-          { path: 'skills/frontend-design', type: 'tree', sha: 'b'.repeat(40) },
+          ...[...new Set(skills.map((skill) => skill.dir))].map((dir) => ({
+            path: dir,
+            type: 'tree',
+            sha: shaFor(`${dir}/tree`),
+            mode: '040000',
+          })),
         ],
       })
+    }
+    if (url.includes('/git/trees/') && url.includes('recursive=1')) {
+      onRootRecursive?.()
+      throw new Error(
+        'root recursive tree must not be requested for a skills.sh preview',
+      )
     }
     if (url.includes('/zipball/')) {
       onZipball()
       throw new Error('zipball must not be requested for a skills.sh preview')
     }
-    const blobMatch = url.match(
-      /^https:\/\/api\.github\.com\/repos\/anthropics\/skills\/git\/blobs\/([0-9a-f]+)$/,
-    )
-    if (blobMatch) {
+    const blobPrefix = `${repoApi}/git/blobs/`
+    if (url.startsWith(blobPrefix)) {
+      const sha = url.slice(blobPrefix.length)
       const path = [...files.keys()].find(
-        (item) => shaFor(item) === blobMatch[1],
+        (item) => shaFor(item) === sha,
       )
       if (!path) return new Response('not found', { status: 404 })
       const content = files.get(path)
@@ -395,7 +565,8 @@ async function buildSparsePreviewFixture(onZipball: () => void) {
   }
   return buildSkillImportPreview({
     repository: repository as never,
-    sourceUrl: 'https://www.skills.sh/anthropics/skills/frontend-design',
+    sourceUrl: options.sourceUrl
+      ?? `https://www.skills.sh/${owner}/${repo}/frontend-design`,
     fetchImpl,
     lookupImpl: async () => [{ address: '93.184.216.34', family: 4 }],
   })

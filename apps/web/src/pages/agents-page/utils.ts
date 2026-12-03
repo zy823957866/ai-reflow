@@ -1,4 +1,5 @@
 import type { ModelConnectionDto } from './api'
+import type { ToolTimelineDetail } from './types'
 
 export type AgentKnowledgeStatus = 'ready' | 'indexing' | 'failed'
 
@@ -93,6 +94,8 @@ const rootKnownKeys = new Set([
   'required',
 ])
 
+const zodFieldNamePattern = /^[A-Za-z_$][A-Za-z0-9_$]*$/
+
 /**
  * 把 JSON Schema 转成可递归编辑的字段草稿。
  *
@@ -186,6 +189,26 @@ export function serializeOutputSchema(
     return JSON.stringify(modelValue, null, 2)
   }
   return ''
+}
+
+/**
+ * 判断字段名是否符合 Zod 对象键定义。
+ *
+ * @param name 字段名。
+ * @returns 是否为合法标识符。
+ */
+export function isZodFieldName(name: string) {
+  return zodFieldNamePattern.test(name.trim())
+}
+
+/**
+ * 把字段草稿渲染为只读 Zod Schema 预览。
+ *
+ * @param fields 顶层输出字段。
+ * @returns 便于阅读的 Zod 定义文本。
+ */
+export function renderZodSchema(fields: OutputFieldDraft[]) {
+  return renderZodObject(fields, 0)
 }
 
 /**
@@ -328,6 +351,11 @@ function buildProperties(
   for (const field of fields) {
     const name = field.name.trim()
     if (!name) throw new Error('字段名不能为空。')
+    if (!isZodFieldName(name)) {
+      throw new Error(
+        `字段名不合法：${path}.${name}，需以字母、下划线或 $ 开头。`,
+      )
+    }
     if (names.has(name)) {
       throw new Error(`字段名重复：${path}.${name}`)
     }
@@ -372,6 +400,105 @@ function buildProperties(
     properties[name] = schema
   }
   return properties
+}
+
+/**
+ * 渲染 Zod 对象表达式。
+ *
+ * @param fields 当前层级字段。
+ * @param depth 当前缩进层级。
+ * @returns Zod 对象文本。
+ */
+function renderZodObject(
+  fields: OutputFieldDraft[],
+  depth: number,
+): string {
+  if (!fields.length) return 'z.object({})'
+  const indent = '  '.repeat(depth)
+  const childIndent = '  '.repeat(depth + 1)
+  const entries: string[] = fields.map((field) => {
+    const key = zodKey(field.name)
+    return `${childIndent}${key}: ${renderZodField(field, depth + 1)},`
+  })
+  return `z.object({\n${entries.join('\n')}\n${indent}})`
+}
+
+/**
+ * 渲染单个输出字段。
+ *
+ * @param field 字段草稿。
+ * @param depth 字段所在缩进层级。
+ * @returns Zod 字段表达式。
+ */
+function renderZodField(
+  field: OutputFieldDraft,
+  depth: number,
+): string {
+  const expression = renderZodType(field, depth)
+  const description = field.description.trim()
+  const described = description
+    ? `${expression}.describe(${zodQuote(description)})`
+    : expression
+  return field.required ? described : `${described}.optional()`
+}
+
+/**
+ * 渲染字段类型表达式。
+ *
+ * @param field 字段草稿。
+ * @param depth 字段所在缩进层级。
+ * @returns 类型表达式。
+ */
+function renderZodType(
+  field: OutputFieldDraft,
+  depth: number,
+): string {
+  if (field.type === 'object') {
+    return renderZodObject(field.children ?? [], depth)
+  }
+  if (field.type === 'array') {
+    const item = field.item
+    if (!item) return 'z.array(z.unknown())'
+    if (item.type === 'object') {
+      return `z.array(${renderZodObject(item.children ?? [], depth)})`
+    }
+    return `z.array(${zodPrimitive(item.type)})`
+  }
+  return zodPrimitive(field.type)
+}
+
+/**
+ * 返回基础类型对应的 Zod 表达式。
+ *
+ * @param type 输出字段类型。
+ * @returns Zod 表达式。
+ */
+function zodPrimitive(type: OutputFieldType) {
+  if (type === 'number') return 'z.number()'
+  if (type === 'integer') return 'z.number().int()'
+  if (type === 'boolean') return 'z.boolean()'
+  return 'z.string()'
+}
+
+/**
+ * 渲染 Zod 对象键。
+ *
+ * @param name 字段名。
+ * @returns 合法标识符或带引号的键。
+ */
+function zodKey(name: string) {
+  const trimmed = name.trim()
+  return isZodFieldName(trimmed) ? trimmed : zodQuote(trimmed)
+}
+
+/**
+ * 生成 Zod 文本中的单引号字符串。
+ *
+ * @param value 原始文本。
+ * @returns 转义后的字面量。
+ */
+function zodQuote(value: string) {
+  return `'${value.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`
 }
 
 /**
@@ -547,4 +674,92 @@ export function formatAgentDate(value: string) {
     month: '2-digit',
     day: '2-digit',
   })
+}
+
+/**
+ * 把工具调用参数和结果整理成可展开的步骤详情。
+ *
+ * 只有本机 Runner 工具带命令行语义；其他工具仍可通过 startedAt/finishedAt
+ * 查看耗时。
+ *
+ * @param input 工具调用名称、参数、结果、错误与时间。
+ * @returns 可直接渲染的详情字段。
+ */
+export function buildToolTimelineDetail(input: {
+  name: string
+  arguments?: unknown
+  result?: unknown
+  error?: unknown
+  startedAt?: string
+  finishedAt?: string
+}): ToolTimelineDetail {
+  const detail: ToolTimelineDetail = {}
+  if (typeof input.startedAt === 'string') {
+    detail.startedAt = input.startedAt
+  }
+  if (typeof input.finishedAt === 'string') {
+    detail.finishedAt = input.finishedAt
+  }
+  const started = parseToolTime(input.startedAt)
+  const finished = parseToolTime(input.finishedAt)
+  if (started !== undefined && finished !== undefined && finished >= started) {
+    detail.durationMs = finished - started
+  }
+
+  const hasArguments =
+    input.arguments !== undefined
+    && input.arguments !== null
+    && typeof input.arguments === 'object'
+  const argsRecord = asToolRecord(input.arguments)
+  if (input.name.startsWith('local__') && hasArguments) {
+    const args = Array.isArray(argsRecord.args)
+      ? argsRecord.args.filter(
+          (item): item is string => typeof item === 'string',
+        )
+      : []
+    if (args.length) detail.args = args
+    if (typeof argsRecord.stdin === 'string' && argsRecord.stdin) {
+      detail.stdin = argsRecord.stdin
+    }
+    const bin = input.name
+      .slice('local__'.length)
+      .replace(/_/g, '-')
+    detail.command = [bin, ...args.map(quoteToolArgument)]
+      .filter(Boolean)
+      .join(' ')
+  }
+
+  const result = asToolRecord(input.result)
+  if (typeof result.output === 'string' && result.output) {
+    detail.output = result.output
+  }
+  if (typeof result.exitCode === 'number') {
+    detail.exitCode = result.exitCode
+  }
+
+  const error = asToolRecord(input.error)
+  if (typeof error.code === 'string' && error.code) {
+    detail.errorCode = error.code
+  }
+  if (typeof error.message === 'string' && error.message) {
+    detail.errorMessage = error.message
+  }
+  return detail
+}
+
+function asToolRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {}
+}
+
+function quoteToolArgument(value: string) {
+  if (!/[\s"]/.test(value)) return value
+  return `"${value.replace(/"/g, '\\"')}"`
+}
+
+function parseToolTime(value?: string) {
+  if (!value) return undefined
+  const time = new Date(value).getTime()
+  return Number.isNaN(time) ? undefined : time
 }

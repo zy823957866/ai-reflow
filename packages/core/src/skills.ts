@@ -52,6 +52,19 @@ export interface SkillFileEntry {
   binary?: boolean
 }
 
+export interface SkillRuntimeInstall {
+  id: string
+  kind: 'uv'
+  package: string
+  bins: string[]
+  label?: string
+}
+
+export interface SkillRuntimeRequirement {
+  bins: string[]
+  installs: SkillRuntimeInstall[]
+}
+
 export interface SkillCatalogEntry {
   id: string
   name: string
@@ -69,6 +82,7 @@ export interface SkillCatalogEntry {
   repoStars?: number
   firstSeenAt?: string
   license?: string
+  runtime?: SkillRuntimeRequirement
   audit: SkillAuditSummary
   installed?: {
     installId: string
@@ -111,6 +125,7 @@ export interface SkillPreviewSkill {
   type: SkillType
   files: SkillFileEntry[]
   scripts: SkillScriptDeclaration[]
+  runtime?: SkillRuntimeRequirement
   audit: SkillAuditSummary
 }
 
@@ -165,6 +180,20 @@ export interface SkillInstallSummary {
   contentHash: string
   enabled: boolean
   audit: SkillAuditSummary
+  runtime?: SkillRuntimeRequirement
+  runtimeStatus?: {
+    status:
+      | 'prompt_only'
+      | 'ready'
+      | 'runner_offline'
+      | 'missing_bin'
+      | 'grant_required'
+      | 'unsupported'
+    missingBins: string[]
+    runnerOnline: boolean
+    runnerId?: string
+    grantId?: string
+  }
   mountCount: number
   cleanupRequired?: boolean
   installedAt: string

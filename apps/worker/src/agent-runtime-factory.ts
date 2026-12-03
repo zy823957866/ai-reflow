@@ -165,6 +165,7 @@ export function createAgentRuntimeFactory(
     chat,
     knowledge: input.services.knowledge,
     skills: input.services.skills,
+    localRunner: input.services.localRunner,
     mcp: input.services.mcp,
     plugins: input.services.plugins,
     checkpointer: input.checkpointer,

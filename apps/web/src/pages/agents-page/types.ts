@@ -7,7 +7,7 @@ import type {
   AgentMessageDto,
 } from '@/services/reflowApi'
 
-export type AgentMobilePane = 'agents' | 'conversations' | 'chat' | 'settings'
+export type AgentMobilePane = 'conversations' | 'chat' | 'settings'
 
 export interface AgentCreateDraft {
   name: string
@@ -37,4 +37,18 @@ export interface ToolTimelineItem {
   name: string
   status: 'running' | 'succeeded' | 'failed'
   summary: string
+  detail?: ToolTimelineDetail
+}
+
+export interface ToolTimelineDetail {
+  command?: string
+  args?: string[]
+  stdin?: string
+  output?: string
+  exitCode?: number
+  errorCode?: string
+  errorMessage?: string
+  startedAt?: string
+  finishedAt?: string
+  durationMs?: number
 }

@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "tsx --test --test-reporter spec \"capabilities/**/*.test.ts\" \"platform/**/*.test.ts\" \"server/**/*.test.ts\" \"web/**/*.test.ts\" \"worker/**/*.test.ts\"",
+    "test": "tsx --test --test-reporter spec \"capabilities/**/*.test.ts\" \"local-runner/**/*.test.ts\" \"platform/**/*.test.ts\" \"server/**/*.test.ts\" \"web/**/*.test.ts\" \"worker/**/*.test.ts\"",
     "test:capabilities": "tsx --test --test-reporter spec \"capabilities/**/*.test.ts\"",
     "test:platform": "tsx --test --test-reporter spec \"platform/**/*.test.ts\"",
     "test:server": "tsx --test --test-reporter spec \"server/**/*.test.ts\"",

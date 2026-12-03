@@ -43,6 +43,25 @@
       <span class="min-w-0 flex-1">{{ error }}</span>
     </div>
 
+    <div
+      v-if="snapshotStale"
+      class="mx-3 mt-2.5 flex items-start gap-2 rounded-[6px] border border-warning/30 bg-warning-soft px-2.5 py-2 text-[12px] leading-[1.5] text-muted"
+    >
+      <TriangleAlert :size="13" class="mt-0.5 shrink-0 text-warning" />
+      <span class="min-w-0 flex-1">
+        当前会话固定使用 r{{ snapshotRevision ?? '—' }} 快照，Agent 已更新到
+        r{{ latestRevision ?? '—' }}。知识库、模型与技能改动需新建会话后生效。
+      </span>
+      <Button
+        variant="outline"
+        size="xs"
+        class="h-6 shrink-0 border-warning/30 px-1.5 text-[12px] text-warning"
+        @click="$emit('create-conversation')"
+      >
+        新建会话
+      </Button>
+    </div>
+
     <div ref="scrollContainer" class="min-h-0 flex-1 overflow-y-auto px-3.5 py-3">
       <div
         v-if="!messages.length"
@@ -59,9 +78,11 @@
         </span>
       </div>
 
-      <article
+      <template
         v-for="message in messages"
         :key="message.id"
+      >
+      <article
         class="mb-3 flex min-w-0 gap-2"
         :class="message.role === 'user' ? 'flex-row-reverse' : ''"
       >
@@ -170,46 +191,17 @@
         </div>
       </article>
 
-      <div
-        v-if="toolItems.length"
-        class="mb-2 border border-line rounded-[7px] bg-[var(--surface-2)]"
-      >
-        <Button
-          variant="unstyled"
-          type="button"
-          class="flex w-full items-center gap-1.5 border-0 bg-transparent px-2.5 py-2 text-left text-[12px] text-muted"
-          @click="toolsOpen = !toolsOpen"
-        >
-          <ChevronDown
-            :size="13"
-            class="transition-transform"
-            :class="toolsOpen ? '' : '-rotate-90'"
-          />
-          <Wrench :size="12" />
-          工具步骤
-          <span class="rounded-[3px] bg-surface-3 px-1.5 py-px text-[12px] text-subtle">
-            {{ toolItems.length }}
-          </span>
-        </Button>
-        <div v-show="toolsOpen" class="border-t border-line px-2.5 py-1.5">
-          <div
-            v-for="tool in toolItems"
-            :key="tool.id"
-            class="flex min-h-7 items-center gap-2 border-b border-dashed border-line text-[12px] last:border-b-0"
-          >
-            <span
-              class="h-1.5 w-1.5 shrink-0 rounded-full"
-              :class="tool.status === 'running'
-                ? 'animate-pulse bg-warning'
-                : tool.status === 'succeeded'
-                  ? 'bg-success'
-                  : 'bg-danger'"
-            />
-            <span class="min-w-0 flex-1 truncate font-mono text-muted">{{ tool.name }}</span>
-            <span class="max-w-[52%] truncate text-subtle">{{ tool.summary }}</span>
-          </div>
-        </div>
-      </div>
+      <AgentToolSteps
+        v-if="
+          message.role === 'assistant' &&
+          message.invocationId &&
+          toolGroups[message.invocationId]?.length
+        "
+        :items="toolGroups[message.invocationId]!"
+        class="ml-9 mr-2"
+      />
+      </template>
+
     </div>
 
     <div class="border-t border-line bg-[var(--surface-2)] p-2.5">
@@ -240,14 +232,13 @@ import { Button, Textarea } from '@ai-reflow/ui'
 import {
   BookOpen,
   Bot,
-  ChevronDown,
   CircleAlert,
   LoaderCircle,
   RotateCcw,
   Send,
   Square,
+  TriangleAlert,
   UserRound,
-  Wrench,
 } from 'lucide-vue-next'
 import type {
   AgentInvocationDto,
@@ -255,16 +246,20 @@ import type {
 } from '@/services/reflowApi'
 import { renderAgentMarkdown } from '../markdown'
 import type { ToolTimelineItem } from '../types'
+import AgentToolSteps from './AgentToolSteps.vue'
 
 const props = defineProps<{
   messages: AgentMessageDto[]
-  toolItems: ToolTimelineItem[]
+  toolGroups: Record<string, ToolTimelineItem[]>
   activeInvocation?: AgentInvocationDto
   agentName?: string
   conversationTitle?: string
   streaming?: boolean
   cancelling?: boolean
   canRegenerate?: boolean
+  snapshotStale?: boolean
+  snapshotRevision?: number
+  latestRevision?: number
   disabled?: boolean
   error?: string
 }>()
@@ -273,11 +268,11 @@ const emit = defineEmits<{
   send: [content: string]
   stop: []
   regenerate: []
+  'create-conversation': []
 }>()
 
 const composer = ref('')
 const scrollContainer = ref<HTMLElement>()
-const toolsOpen = ref(true)
 
 const invocationStatusLabel = computed(() => {
   const status = props.activeInvocation?.status
@@ -296,7 +291,14 @@ const invocationStatusLabel = computed(() => {
 })
 
 watch(
-  () => [props.messages.length, props.messages.at(-1)?.content, props.toolItems.length],
+  () => [
+    props.messages.length,
+    props.messages.at(-1)?.content,
+    Object.values(props.toolGroups).reduce(
+      (total, items) => total + items.length,
+      0,
+    ),
+  ],
   async () => {
     await nextTick()
     const element = scrollContainer.value

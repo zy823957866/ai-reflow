@@ -36,7 +36,10 @@ import {
 } from './providers'
 import {
   createAgentTools,
+  createLocalAgentTools,
+  localBinaryToolName,
   toolIdempotencyKey,
+  type AgentLocalSkill,
   type AgentMcpPort,
   type AgentPluginPort,
   type AgentRunnableTool,
@@ -45,7 +48,11 @@ import {
 
 type AgentKnowledgePort = NonNullable<NodeRuntimeServices['knowledge']>
 type AgentSkillPort = NonNullable<NodeRuntimeServices['skills']>
-type LoadedAgentSkill = Awaited<ReturnType<AgentSkillPort['load']>>
+type AgentLocalRunnerPort = NonNullable<NodeRuntimeServices['localRunner']>
+type LoadedAgentSkill = Awaited<ReturnType<AgentSkillPort['load']>> & {
+  installId: string
+  grantId?: string
+}
 
 const MAX_SKILL_CONTEXT_CHARS = 80_000
 
@@ -53,6 +60,7 @@ export interface AgentRuntimeDependencies {
   chat: AgentChatProvider
   knowledge?: AgentKnowledgePort
   skills?: AgentSkillPort
+  localRunner?: AgentLocalRunnerPort
   mcp?: AgentMcpPort
   plugins?: AgentPluginPort
   toolHistory?:
@@ -163,6 +171,13 @@ export function createAgentRuntime(
 
       try {
         loadedSkills = await loadAgentSkills(input.definition, dependencies)
+        tools.push(
+          ...createLocalAgentTools(
+            dependencies.localRunner,
+            localSkillTools(loadedSkills),
+          ),
+        )
+        assertUniqueToolNames(tools)
         if (signal.aborted) {
           if (timedOut) throw invocationTimeout(input.definition.timeoutMs)
           return await cancelledResult({
@@ -282,6 +297,7 @@ export function createAgentRuntime(
       } finally {
         clearTimeout(timeout)
         active.delete(input.invocationId)
+        await cleanupAgentTools(tools)
       }
     },
 
@@ -301,12 +317,14 @@ function createAgentGraphBuilder(context: {
 }) {
   const { input, dependencies, tools, toolHistory, signal, progress } = context
   const definition = input.definition
-  const toolMap = new Map(tools.map((tool) => [tool.name, tool]))
-  const toolSchemas = tools.map(({ name, description, parameters }) => ({
-    name,
-    description,
-    parameters,
-  }))
+  const currentToolMap = () =>
+    new Map(tools.map((tool) => [tool.name, tool]))
+  const currentToolSchemas = () =>
+    tools.map(({ name, description, parameters }) => ({
+      name,
+      description,
+      parameters,
+    }))
 
   return new StateGraph(AgentGraphState)
     .addNode('prepare_input', async () => {
@@ -380,7 +398,10 @@ function createAgentGraphBuilder(context: {
         connectionId: definition.modelConnectionId,
         model: definition.model,
         messages: state.messages,
-        tools: nextStepCount >= definition.maxSteps ? [] : toolSchemas,
+        tools:
+          nextStepCount >= definition.maxSteps
+            ? []
+            : currentToolSchemas(),
         temperature: definition.temperature,
         maxTokens: definition.maxTokens,
         signal,
@@ -472,10 +493,11 @@ function createAgentGraphBuilder(context: {
               toolCallId: startedCall.id,
               name: startedCall.name,
               argumentsSummary: summarize(call.args),
+              arguments: call.args,
             },
           })
         }
-        const tool = toolMap.get(call.name)
+        const tool = currentToolMap().get(call.name)
         if (!tool) {
           const error = {
             code: 'TOOL_NOT_FOUND',
@@ -647,6 +669,7 @@ function createAgentGraphBuilder(context: {
                 toolCallId: startedCall.id,
                 name: startedCall.name,
                 resultSummary: summarize(result),
+                result,
                 replayed: false,
               },
             })
@@ -663,6 +686,17 @@ function createAgentGraphBuilder(context: {
             code: errorCodeOf(error, 'TOOL_EXECUTION_FAILED'),
             message,
             retryable: isRetryable(error),
+          }
+          const failureOutput = (error as { output?: unknown }).output
+          const failureExitCode = (error as { exitCode?: unknown }).exitCode
+          if (typeof failureOutput === 'string') {
+            startedCall.result = {
+              ok: false,
+              output: failureOutput,
+              ...(typeof failureExitCode === 'number'
+                ? { exitCode: failureExitCode }
+                : {}),
+            }
           }
           steps.push(
             toolStep(
@@ -690,6 +724,7 @@ function createAgentGraphBuilder(context: {
                 code: startedCall.error.code,
                 message,
                 retryable: startedCall.error.retryable,
+                result: startedCall.result,
               },
             })
           }
@@ -834,6 +869,20 @@ function systemInstructions(
   skills: LoadedAgentSkill[] = [],
 ) {
   const instructions = [definition.instructions.trim()]
+  const localTools = localSkillTools(skills)
+  if (localTools.length) {
+    instructions.push(
+      [
+        '本机执行工具只能操作用户已授权、且由技能声明的本机二进制。',
+        `可用本机执行工具：${localTools
+          .flatMap((skill) => skill.runtime.bins.map(localBinaryToolName))
+          .join(', ')}。`,
+        '调用时只传结构化 argv 数组，不得尝试通过参数启动其他 Shell 或绕过授权范围。',
+        '工具已经绑定到具体二进制，args 中不要再重复程序名本身。',
+        '使用本机浏览器工具时，任务结束前关闭本次由你创建且不再需要的标签页，避免给用户留下空白页。',
+      ].join('\n'),
+    )
+  }
   if (skills.length) {
     instructions.push(
       [
@@ -880,12 +929,16 @@ async function loadAgentSkills(
     )
   }
   const skills = await Promise.all(
-    configured.map((skill) =>
-      dependencies.skills!.load({
+    configured.map(async (skill) => {
+      const loaded = await dependencies.skills!.load({
         installId: skill.installId,
         ...(skill.contentHash ? { contentHash: skill.contentHash } : {}),
-      }),
-    ),
+      })
+      return {
+        ...loaded,
+        installId: skill.installId,
+      }
+    }),
   )
   const scriptSkill = skills.find((skill) => skill.scripts.length > 0)
   if (scriptSkill) {
@@ -894,6 +947,49 @@ async function loadAgentSkills(
       `技能 ${scriptSkill.name} 包含脚本，需要隔离 Runner，当前版本尚未启用。`,
     )
   }
+  const runtimeSkills = skills.filter((skill) => skill.runtime?.bins.length)
+  if (runtimeSkills.length && !dependencies.localRunner) {
+    throw new AgentRuntimeError(
+      'LOCAL_RUNNER_SERVICE_NOT_CONFIGURED',
+      '技能声明了本机执行依赖，但本机 Runner 服务未启用。',
+    )
+  }
+  const validated = await Promise.all(skills.map(async (skill) => {
+    if (!skill.runtime?.bins.length) return skill
+    const status = await dependencies.localRunner!.status({
+      installId: skill.installId,
+      runtime: skill.runtime,
+    })
+    if (status.status === 'runner_offline') {
+      throw new AgentRuntimeError(
+        'LOCAL_RUNNER_OFFLINE',
+        `技能 ${skill.name} 需要本机 Runner，但 Runner 当前离线。`,
+      )
+    }
+    if (status.status === 'missing_bin') {
+      throw new AgentRuntimeError(
+        'LOCAL_RUNNER_BIN_MISSING',
+        `技能 ${skill.name} 缺少本机依赖：${status.missingBins.join(', ')}。`,
+      )
+    }
+    if (
+      status.status !== 'ready'
+      || !status.grantId
+    ) {
+      throw new AgentRuntimeError(
+        status.status === 'unsupported'
+          ? 'LOCAL_RUNNER_UNSUPPORTED'
+          : 'LOCAL_RUNNER_GRANT_REQUIRED',
+        status.status === 'unsupported'
+          ? `技能 ${skill.name} 的本机依赖不受支持。`
+          : `技能 ${skill.name} 尚未授权在当前 Runner 上执行。`,
+      )
+    }
+    return {
+      ...skill,
+      grantId: status.grantId,
+    }
+  }))
   const total = skills.reduce((sum, skill) => sum + skill.body.length, 0)
   if (total > MAX_SKILL_CONTEXT_CHARS) {
     throw new AgentRuntimeError(
@@ -901,7 +997,34 @@ async function loadAgentSkills(
       `挂载技能正文合计超过 ${MAX_SKILL_CONTEXT_CHARS} 字符限制。`,
     )
   }
-  return skills
+  return validated
+}
+
+function localSkillTools(skills: LoadedAgentSkill[]): AgentLocalSkill[] {
+  return skills.flatMap((skill) =>
+    skill.runtime?.bins.length && skill.grantId
+      ? [{
+          installId: skill.installId,
+          name: skill.name,
+          contentHash: skill.contentHash,
+          grantId: skill.grantId,
+          runtime: skill.runtime,
+        }]
+      : [],
+  )
+}
+
+function assertUniqueToolNames(tools: AgentRunnableTool[]) {
+  const names = new Set<string>()
+  for (const tool of tools) {
+    if (names.has(tool.name)) {
+      throw new AgentRuntimeError(
+        'AGENT_TOOL_DUPLICATE',
+        `工具 ${tool.name} 重复，拒绝绑定不明确的执行目标。`,
+      )
+    }
+    names.add(tool.name)
+  }
 }
 
 function escapeContextAttribute(value: string) {
@@ -1197,6 +1320,21 @@ function checkpointIdOf(config: unknown) {
 
 function ensureNotAborted(signal: AbortSignal) {
   if (signal.aborted) throw abortError()
+}
+
+/**
+ * 在任务成功、失败或取消后执行工具的一次性收尾。
+ * 收尾失败不能覆盖主任务的执行结果。
+ */
+async function cleanupAgentTools(tools: AgentRunnableTool[]) {
+  for (const tool of tools) {
+    if (!tool.cleanup) continue
+    try {
+      await tool.cleanup()
+    } catch {
+      // 本机清理是尽力而为，主任务结果优先。
+    }
+  }
 }
 
 function abortError() {

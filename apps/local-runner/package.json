@@ -1,0 +1,19 @@
+{
+  "name": "@ai-reflow/local-runner",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx src/main.ts start",
+    "start": "tsx src/main.ts start",
+    "pair": "tsx src/main.ts pair",
+    "status": "tsx src/main.ts status",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@ai-reflow/core": "workspace:*"
+  },
+  "devDependencies": {
+    "tsx": "^4.23.15"
+  }
+}

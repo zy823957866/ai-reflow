@@ -27,10 +27,7 @@
           <XCircle v-else-if="data.runStatus === 'failed'" class="shrink-0 text-danger" :size="13" />
           <CircleAlert v-else-if="data.hasError" class="shrink-0 text-warning" :size="13" />
         </div>
-        <div class="mt-0.75 flex items-center gap-1.5 text-[12px] text-subtle">
-          <span class="mono">{{ data.node.type }}</span>
-          <span class="max-w-[70px] truncate">{{ modeSummary }}</span>
-        </div>
+        <div v-if="metaSummary" class="mt-0.75 truncate text-[12px] text-subtle">{{ metaSummary }}</div>
       </div>
       <MoreHorizontal :size="14" class="shrink-0 self-start text-subtle" />
     </div>
@@ -121,9 +118,14 @@ const outputs = computed<HandleDef[]>(() => {
 
 const modeSummary = computed(() => {
   const discriminator = manifest.value?.discriminator
-  if (!discriminator) return manifest.value?.phase ?? ''
+  if (!discriminator) return ''
   const value = props.data.node.config[discriminator.key]
   return discriminator.options.find((option) => option.value === value)?.label ?? String(value ?? '')
+})
+
+const metaSummary = computed(() => {
+  if (manifest.value?.pluginEntryId) return '插件方法'
+  return modeSummary.value || manifest.value?.category || ''
 })
 
 const summary = computed(() => {
@@ -138,7 +140,7 @@ const summary = computed(() => {
       ? `${config.serverId ?? 'MCP'} · ${config.toolName ?? '工具'}`
       : String(config.method ?? config.kind ?? 'HTTP')
   }
-  if (node.type === 'condition') return `${modeSummary.value} · 判定路由`
+  if (node.type === 'condition') return '按条件路由分支'
   if (node.type === 'start') return config.entryMode === 'webhook' ? 'Webhook 入口' : '手动入口'
   if (node.type === 'output') return modeSummary.value
   return manifest.value?.description.slice(0, 24) ?? '未注册节点'

@@ -1,4 +1,10 @@
 import type { AgentRuntimePort } from './agent'
+import type { LocalRunnerJobResult } from './local-runner'
+import type {
+  SkillInstallSummary,
+  SkillRuntimeRequirement,
+  SkillScriptDeclaration,
+} from './skills'
 
 export type WorkflowStatus = 'draft' | 'published' | 'reviewing' | 'archived' | 'error'
 
@@ -338,9 +344,33 @@ export interface NodeRuntimeServices {
       version: string
       contentHash: string
       body: string
-      scripts: import('./skills').SkillScriptDeclaration[]
+      scripts: SkillScriptDeclaration[]
       type: string
+      runtime?: SkillRuntimeRequirement
     }>
+  }
+  localRunner?: {
+    /**
+     * 在进入模型前校验技能声明的本机二进制是否可执行。
+     */
+    status(input: {
+      installId: string
+      runtime: SkillRuntimeRequirement
+    }): Promise<NonNullable<SkillInstallSummary['runtimeStatus']>>
+    /**
+     * 将已授权的本机二进制任务加入队列并等待结果。
+     */
+    call(input: {
+      installId: string
+      grantId: string
+      bin: string
+      args: string[]
+      stdin?: string
+      timeoutMs?: number
+      conversationId?: string
+      invocationId?: string
+      signal?: AbortSignal
+    }): Promise<LocalRunnerJobResult>
   }
   agent?: AgentRuntimePort
 }

@@ -7,235 +7,107 @@ const output = 'artifacts/mcp-marketplace-check'
 const chromePath = process.env.CHROME_PATH
   ?? 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'
 
-const entries = [
+const connections = [
   {
-    id: 'curated_github',
-    internalId: '01a2312d-0000-7000-8000-000000000101',
-    publicId: 'curated:github',
-    sourceName: 'io.github.github/github-mcp-server',
-    source: { kind: 'curated', name: '精选目录' },
+    id: 'mcp_github',
+    name: 'GitHub',
     slug: 'github',
-    name: 'github',
-    title: 'GitHub',
-    description: '查询仓库、Issue、Pull Request 与代码搜索，支持个人访问令牌认证。',
-    publisher: 'GitHub',
-    publisherVerified: true,
-    official: true,
-    featured: true,
-    iconUrl: '',
-    websiteUrl: 'https://github.com',
-    repositoryUrl: 'https://github.com/github/github-mcp-server',
-    categories: ['开发工具', '代码'],
-    transportKinds: ['streamable-http'],
-    authKinds: ['bearer'],
-    toolPreview: [
-      { name: 'search_repositories', title: '搜索仓库', description: '按关键词搜索仓库。' },
-      { name: 'create_issue', title: '创建 Issue', description: '在指定仓库创建 Issue。' },
-    ],
-    riskLevel: 'medium',
-    latestVersion: '0.8.2',
-    status: 'active',
-    manifestHash: 'sha256:' + 'a'.repeat(64),
+    description: '查询仓库、Issue 与 Pull Request，使用个人访问令牌认证。',
+    endpoint: 'https://api.githubcopilot.com/mcp',
+    endpointLabel: 'api.githubcopilot.com',
+    host: 'api.githubcopilot.com',
+    transport: 'streamable-http',
+    status: 'healthy',
+    enabled: true,
+    tools: 28,
+    calls: 46,
+    latencyMs: 84,
+    authType: 'bearer',
+    allowlist: ['api.githubcopilot.com'],
+    installSource: 'manual',
+    provisioningStatus: 'connected',
+    lastSyncAt: '2026-12-01T02:00:00.000Z',
     createdAt: '2026-11-20T00:00:00.000Z',
     updatedAt: '2026-12-01T00:00:00.000Z',
   },
   {
-    id: 'curated_context7',
-    internalId: '01a2312d-0000-7000-8000-000000000102',
-    publicId: 'curated:context7',
-    sourceName: 'context7',
-    source: { kind: 'curated', name: '精选目录' },
-    slug: 'context7',
-    name: 'context7',
-    title: 'Context7',
-    description: '为编码助手提供最新版本文档与代码示例。',
-    publisher: 'Upstash',
-    publisherVerified: true,
-    official: true,
-    featured: true,
-    iconUrl: '',
-    websiteUrl: 'https://context7.com',
-    repositoryUrl: 'https://github.com/upstash/context7',
-    categories: ['开发工具', '文档'],
-    transportKinds: ['streamable-http'],
-    authKinds: ['none'],
-    toolPreview: [
-      { name: 'resolve-library-id', title: '解析库', description: '查找文档库标识。' },
-    ],
-    riskLevel: 'low',
-    latestVersion: '1.4.0',
-    status: 'active',
-    manifestHash: 'sha256:' + 'b'.repeat(64),
-    createdAt: '2026-11-21T00:00:00.000Z',
-    updatedAt: '2026-12-01T00:00:00.000Z',
-  },
-  {
-    id: 'curated_dify',
-    internalId: '01a2312d-0000-7000-8000-000000000103',
-    publicId: 'curated:dify',
-    sourceName: 'dify',
-    source: { kind: 'curated', name: '精选目录' },
-    slug: 'dify-app',
-    name: 'dify-app',
-    title: 'Dify 应用',
-    description: '连接 Dify App Access Point。完整地址可能包含凭证，仅在服务端加密保存。',
-    publisher: 'Dify',
-    publisherVerified: true,
-    official: true,
-    featured: true,
-    iconUrl: '',
-    websiteUrl: 'https://dify.ai',
-    repositoryUrl: '',
-    categories: ['AI 应用'],
-    transportKinds: ['streamable-http'],
-    authKinds: ['none'],
-    toolPreview: [],
-    riskLevel: 'high',
-    latestVersion: 'latest',
-    status: 'active',
-    manifestHash: 'sha256:' + 'c'.repeat(64),
-    template: {
-      transport: 'streamable-http',
-      authType: 'none',
-      endpointIsSecret: true,
-      requiresEndpoint: true,
-      endpointPlaceholder: 'https://your-dify-app/mcp?token=...',
-    },
-    createdAt: '2026-11-22T00:00:00.000Z',
-    updatedAt: '2026-12-01T00:00:00.000Z',
-  },
-  {
-    id: 'curated_coze',
-    internalId: '01a2312d-0000-7000-8000-000000000104',
-    publicId: 'curated:coze',
-    sourceName: 'coze',
-    source: { kind: 'curated', name: '精选目录' },
-    slug: 'coze-mcp',
-    name: 'coze-mcp',
-    title: '扣子 MCP',
-    description: '使用扣子提供的远程 MCP 地址与 Bearer Token。',
-    publisher: '扣子',
-    publisherVerified: false,
-    official: false,
-    featured: true,
-    iconUrl: '',
-    websiteUrl: 'https://www.coze.cn',
-    repositoryUrl: '',
-    categories: ['AI 应用'],
-    transportKinds: ['streamable-http'],
-    authKinds: ['bearer'],
-    toolPreview: [],
-    riskLevel: 'medium',
-    latestVersion: 'latest',
-    status: 'active',
-    manifestHash: 'sha256:' + 'd'.repeat(64),
-    template: {
-      transport: 'streamable-http',
-      authType: 'bearer',
-      requiresEndpoint: true,
-      endpointPlaceholder: 'https://mcp.coze.cn/sse',
-    },
-    createdAt: '2026-11-23T00:00:00.000Z',
-    updatedAt: '2026-12-01T00:00:00.000Z',
-  },
-  {
-    id: 'io.github.upstash/context7',
-    internalId: '01a2312d-0000-7000-8000-000000000105',
-    publicId: 'registry:context7',
-    sourceName: 'io.github.upstash/context7',
-    source: { kind: 'official_registry', name: 'MCP Registry' },
-    slug: 'context7-registry',
-    name: 'io.github.upstash/context7',
-    title: 'Context7 Registry',
-    description: '官方 Registry 同步条目，工具清单在连接后读取。',
-    publisher: 'io.github.upstash',
-    publisherVerified: true,
-    official: false,
-    featured: false,
-    iconUrl: '',
-    websiteUrl: '',
-    repositoryUrl: 'https://github.com/upstash/context7',
-    categories: ['开发工具'],
-    transportKinds: ['streamable-http', 'sse'],
-    authKinds: ['none', 'bearer'],
-    toolPreview: [],
-    riskLevel: 'unknown',
-    latestVersion: '1.5.0',
-    status: 'active',
-    manifestHash: 'sha256:' + 'e'.repeat(64),
-    createdAt: '2026-11-24T00:00:00.000Z',
-    updatedAt: '2026-12-01T00:00:00.000Z',
-  },
-  {
-    id: 'io.modelcontextprotocol/filesystem',
-    internalId: '01a2312d-0000-7000-8000-000000000106',
-    publicId: 'registry:filesystem',
-    sourceName: 'io.modelcontextprotocol/filesystem',
-    source: { kind: 'official_registry', name: 'MCP Registry' },
-    slug: 'filesystem',
-    name: 'io.modelcontextprotocol/filesystem',
-    title: 'Filesystem',
-    description: '文件系统工具，当前仅有本地包元数据。',
-    publisher: 'Model Context Protocol',
-    publisherVerified: true,
-    official: false,
-    featured: false,
-    iconUrl: '',
-    websiteUrl: '',
-    repositoryUrl: 'https://github.com/modelcontextprotocol/servers',
-    categories: ['文件'],
-    transportKinds: [],
-    authKinds: [],
-    toolPreview: [],
-    riskLevel: 'unknown',
-    latestVersion: '2026.11.1',
-    status: 'active',
-    manifestHash: 'sha256:' + 'f'.repeat(64),
-    createdAt: '2026-11-25T00:00:00.000Z',
+    id: 'mcp_docs',
+    name: '内部文档',
+    slug: 'docs',
+    description: '团队文档检索，尚未完成首次连接测试。',
+    endpoint: 'https://mcp.example.com/docs',
+    endpointLabel: 'mcp.example.com',
+    host: 'mcp.example.com',
+    transport: 'sse',
+    status: 'offline',
+    enabled: false,
+    tools: 6,
+    calls: 3,
+    latencyMs: 340,
+    authType: 'none',
+    allowlist: ['mcp.example.com'],
+    installSource: 'manual',
+    provisioningStatus: 'draft',
+    createdAt: '2026-11-28T00:00:00.000Z',
     updatedAt: '2026-12-01T00:00:00.000Z',
   },
 ]
 
-const connection = {
-  id: 'mcp_github',
-  name: 'GitHub',
-  slug: 'github',
-  endpoint: 'https://api.githubcopilot.com/mcp',
-  transport: 'streamable-http',
-  status: 'healthy',
-  enabled: true,
-  tools: 28,
-  calls: 46,
-  latencyMs: 84,
-  allowlist: ['api.githubcopilot.com'],
-  marketEntryId: entries[0].internalId,
-  marketVersion: '0.8.2',
-  installSource: 'curated',
-  provisioningStatus: 'connected',
-  lastSyncAt: '2026-12-01T02:00:00.000Z',
-}
+const toolSchemaProperties = Object.fromEntries(
+  Array.from({ length: 48 }, (_, index) => [
+    `query_${index + 1}`,
+    {
+      type: 'string',
+      description: `用于验证大型 inputSchema 滚动性能的第 ${index + 1} 个参数。`,
+    },
+  ]),
+)
 
-const facets = {
-  sources: [
-    { value: 'curated', count: 4 },
-    { value: 'official_registry', count: 2 },
-  ],
-  categories: [
-    { value: '开发工具', count: 3 },
-    { value: 'AI 应用', count: 2 },
-    { value: '文件', count: 1 },
-    { value: '代码', count: 1 },
-    { value: '文档', count: 1 },
-  ],
-  auth: [
-    { value: 'none', count: 3 },
-    { value: 'bearer', count: 3 },
-  ],
-  transports: [
-    { value: 'streamable-http', count: 5 },
-    { value: 'sse', count: 1 },
-  ],
-}
+const tools = [
+  {
+    id: 'tool_search',
+    name: 'search_repositories',
+    title: '搜索仓库',
+    description: '按关键词搜索 GitHub 仓库。',
+    readOnly: true,
+    destructive: false,
+    calls: 12,
+    latencyMs: 95,
+    schema: {
+      type: 'object',
+      properties: toolSchemaProperties,
+      required: ['query_1'],
+    },
+    schemaHash: `sha256:${'a'.repeat(64)}`,
+    enabled: true,
+  },
+]
+
+const keys = [
+  {
+    id: 'key_github',
+    name: 'GitHub 生产 Token',
+    category: 'mcp',
+    authType: 'bearer',
+    maskedHint: '•••• 9f3c',
+    usedBy: 1,
+    description: 'GitHub MCP 生产环境',
+    createdAt: '2026-11-20T00:00:00.000Z',
+    updatedAt: '2026-12-01T00:00:00.000Z',
+  },
+  {
+    id: 'key_github_env',
+    name: 'GitHub Classic Token',
+    category: 'env',
+    envKey: 'GITHUB_TOKEN',
+    authType: 'bearer',
+    maskedHint: 'ENV 密钥 · •••• cBKF6',
+    usedBy: 0,
+    description: 'GitHub API 技能导入',
+    createdAt: '2026-12-02T00:00:00.000Z',
+    updatedAt: '2026-12-02T00:00:00.000Z',
+  },
+]
 
 await mkdir(output, { recursive: true })
 const browser = await chromium.launch({
@@ -265,53 +137,16 @@ for (const viewport of [
         updatedAt: '2026-11-27T00:00:00.000Z',
       })
     }
-    if (path === '/api/mcp/market') {
-      const keyword = (url.searchParams.get('q') ?? '').toLowerCase()
-      const source = url.searchParams.get('source')
-      const items = entries.filter((entry) => {
-        if (source && entry.source.kind !== source) return false
-        if (!keyword) return true
-        return [entry.title, entry.description, entry.publisher]
-          .some((value) => value.toLowerCase().includes(keyword))
-      })
-      return json(route, {
-        items,
-        page: 1,
-        pageSize: 24,
-        total: items.length,
-        facets,
-      })
-    }
-    if (path.startsWith('/api/mcp/market/')) {
-      const id = decodeURIComponent(path.slice('/api/mcp/market/'.length))
-      const entry = entries.find((item) => item.id === id) ?? entries[0]
-      return json(route, {
-        ...entry,
-        versions: [{
-          version: entry.latestVersion,
-          manifestHash: entry.manifestHash,
-          remotes: entry.transportKinds.map((type) => ({
-            type,
-            url: `https://mcp.example.com/${entry.slug}`,
-            headers: [],
-          })),
-          packages: [],
-          status: 'active',
-          syncedAt: '2026-12-01T02:00:00.000Z',
-        }],
-      })
-    }
     if (path === '/api/mcp/servers/page') {
       return json(route, {
-        items: [connection],
-        total: 1,
+        items: connections,
+        total: connections.length,
         nextCursor: null,
       })
     }
-    if (path === '/api/mcp/servers') return json(route, [connection])
-    if (path === '/api/mcp/calls') return json(route, [])
-    if (path === '/api/workflows') return json(route, [])
-    if (/^\/api\/mcp\/servers\/[^/]+\/tools$/.test(path)) return json(route, [])
+    if (path === '/api/mcp/keys') return json(route, keys)
+    if (path === '/api/model-connections/model_setting') return json(route, [])
+    if (/^\/api\/mcp\/servers\/[^/]+\/tools$/.test(path)) return json(route, tools)
     return json(route, {})
   })
 
@@ -323,61 +158,150 @@ for (const viewport of [
   page.on('pageerror', (error) => errors.push(error.message))
 
   await page.goto(`${baseUrl}/mcp`, { waitUntil: 'networkidle' })
-  await page.getByRole('heading', { name: 'MCP 连接', level: 1 }).waitFor()
-  await page.getByRole('button', { name: 'MCP 市场', exact: true }).waitFor()
-  await page.getByRole('button', { name: '我的连接' }).waitFor()
-  await page.getByRole('button', { name: '手动添加' }).waitFor()
+  await page.getByRole('button', { name: '手动添加 MCP' }).first().waitFor()
 
-  const cards = page.locator('article[role="button"]')
-  await cards.first().waitFor()
-  assert.equal(await cards.count(), entries.length)
-  assert.equal(await page.getByText('连接后查看工具').count() >= 2, true)
+  assert.equal(await page.getByText('MCP 市场').count(), 0)
+  assert.equal(await page.getByText('Dify 应用').count(), 0)
+  assert.equal(await page.getByText('扣子 MCP').count(), 0)
+  assert.equal(await page.getByText('网关设置').count(), 0)
+  assert.equal(await page.getByText('从目录导入').count(), 0)
+
+  const cards = page.locator('article')
+  assert.equal(await cards.count(), connections.length)
+
   const githubCard = cards.filter({
     has: page.getByRole('heading', { name: 'GitHub', exact: true }),
   })
+  assert.equal(await githubCard.count(), 1)
+  assert.equal(await githubCard.getByText('运行中').count(), 1)
   assert.equal(
-    await githubCard.getByText('已测试').count(),
+    await page.getByText('内部文档', { exact: true }).count(),
     1,
   )
+  await githubCard.getByRole('button', { name: '禁用' }).waitFor()
+  await githubCard.getByRole('button', { name: '删除' }).waitFor()
+  await githubCard.getByRole('button', { name: '详情' }).waitFor()
+  assert.equal(await page.getByRole('button', { name: '测试连接' }).count(), 0)
+  assert.equal(await page.getByRole('button', { name: '启用', exact: true }).count(), 1)
 
   if (viewport.name === 'desktop') {
     const links = await page.locator('aside a, nav a').evaluateAll((nodes) =>
       nodes.map((node) => node.getAttribute('href')),
     )
-    const expected = ['/templates', '/plugins', '/mcp', '/agents', '/skills']
+    const expected = ['/agents', '/mcp', '/plugins', '/skills']
     const positions = expected.map((href) => links.indexOf(href))
     assert.ok(positions.every((position) => position >= 0), '主菜单缺少条目')
     assert.deepEqual(
       [...positions].sort((a, b) => a - b),
       positions,
-      '菜单顺序应为模板市场、插件市场、MCP 连接、智能体、技能市场',
+      '菜单顺序应为智能体、MCP 连接、插件市场、技能市场',
     )
   }
 
-  await page.screenshot({ path: `${output}/${viewport.name}-market.png`, fullPage: true })
+  await page.screenshot({ path: `${output}/${viewport.name}-connections.png`, fullPage: true })
+
+  const search = page.getByRole('textbox', { name: '搜索 MCP 连接' })
+  await search.fill('GitHub')
+  await page.waitForTimeout(150)
+  assert.equal(await cards.count(), 1)
+  await search.fill('')
+  await page.waitForTimeout(150)
+  assert.equal(await cards.count(), connections.length)
 
   await githubCard.click()
   const drawer = page.getByRole('dialog')
   await drawer.waitFor()
-  await drawer.getByText('发布方已验证不代表安全扫描通过').waitFor()
+  await drawer.getByText('连接配置', { exact: true }).waitFor()
+  await drawer.getByText('https://api.githubcopilot.com/mcp', { exact: true }).first().waitFor()
+  assert.equal(await drawer.getByText('复制配置', { exact: true }).count(), 0)
+  assert.equal(await drawer.getByText('工作流即工具', { exact: true }).count(), 0)
+  assert.equal(await drawer.getByText('最近调用', { exact: true }).count(), 0)
+  assert.equal(await drawer.getByRole('button', { name: '测试连接' }).count(), 0)
+  await drawer.getByText('工具目录', { exact: true }).waitFor()
+  await drawer.getByText('认证与密钥', { exact: true }).waitFor()
+  await drawer.getByText('绑定已保存密钥', { exact: true }).waitFor()
+  await drawer.getByText('search_repositories', { exact: true }).first().waitFor()
+  await drawer.getByRole('button', { name: '测试调用' }).click()
+  const debug = page.getByTestId('mcp-tool-debug')
+  await debug.waitFor()
+  await debug.getByRole('button', { name: 'Schema' }).click()
+  await debug.getByTestId('mcp-tool-schema').waitFor()
+  await debug.getByText('inputSchema', { exact: true }).waitFor()
+  const schemaCode = debug.getByTestId('mcp-tool-schema').locator('pre')
+  const schemaScroll = await schemaCode.evaluate((element) => ({
+    clientHeight: element.clientHeight,
+    scrollHeight: element.scrollHeight,
+  }))
+  assert.ok(
+    schemaScroll.scrollHeight > schemaScroll.clientHeight,
+    `${viewport.name} 的大型 Schema 应拥有独立滚动区`,
+  )
+  await schemaCode.evaluate((element) => {
+    element.scrollTop = 240
+  })
+  assert.ok(await schemaCode.evaluate((element) => element.scrollTop > 0))
+  await page.screenshot({ path: `${output}/${viewport.name}-schema.png`, fullPage: false })
+  await debug.getByRole('button', { name: '关闭调试' }).click()
+  await debug.waitFor({ state: 'hidden' })
   await page.screenshot({ path: `${output}/${viewport.name}-detail.png`, fullPage: false })
-  await drawer.getByRole('button', { name: '关闭 MCP 详情' }).click()
+  await drawer.getByRole('button', { name: '关闭详情' }).click()
   await drawer.waitFor({ state: 'hidden' })
 
-  await page.getByRole('button', { name: '手动添加' }).click()
-  await page.getByRole('heading', { name: '手动添加 MCP 连接' }).waitFor()
-  await page.getByRole('button', { name: '使用 Dify 应用模板' }).waitFor()
-  await page.getByRole('button', { name: '使用扣子 MCP 模板' }).waitFor()
-  await page.screenshot({ path: `${output}/${viewport.name}-manual.png`, fullPage: true })
+  await page.getByRole('button', { name: '手动添加 MCP' }).first().click()
+  const manual = page.getByRole('dialog')
+  await manual.waitFor()
+  await manual.getByRole('button', { name: '表单填写' }).waitFor()
+  await manual.getByRole('button', { name: 'JSON 导入' }).waitFor()
+  assert.equal(await manual.getByRole('button', { name: '关闭' }).count(), 1)
+  assert.equal(await manual.getByText('使用 Dify 应用模板').count(), 0)
+  assert.equal(await manual.getByText('使用扣子 MCP 模板').count(), 0)
+  assert.equal(await manual.getByText('网关设置').count(), 0)
 
-  await page.getByRole('button', { name: '我的连接' }).click()
-  await page.getByText('外部 MCP Server', { exact: false }).first().waitFor()
-  assert.match(
-    (await page.getByRole('button', { name: '我的连接' }).getAttribute('class')) ?? '',
-    /border-primary/,
-  )
-  await page.waitForTimeout(250)
-  await page.screenshot({ path: `${output}/${viewport.name}-connections.png`, fullPage: true })
+  await manual.getByRole('button', { name: 'JSON 导入' }).click()
+  await manual.getByText('粘贴 mcpServers JSON').waitFor()
+  await page.screenshot({ path: `${output}/${viewport.name}-manual.png`, fullPage: false })
+  await manual.getByRole('button', { name: '取消' }).click()
+  await manual.waitFor({ state: 'hidden' })
+
+  await page.goto(`${baseUrl}/models?section=keys`, { waitUntil: 'networkidle' })
+  await page.getByRole('heading', { name: '密钥管理' }).waitFor()
+  const mcpKeyTab = page.getByRole('tab', { name: /MCP/ })
+  const envKeyTab = page.getByRole('tab', { name: /ENV/ })
+  await mcpKeyTab.waitFor()
+  await envKeyTab.waitFor()
+  const visibleKey = viewport.name === 'desktop'
+    ? page.locator('tbody tr:visible').getByText('GitHub 生产 Token', { exact: true })
+    : page.locator('article:visible').getByText('GitHub 生产 Token', { exact: true })
+  await visibleKey.waitFor()
+
+  await envKeyTab.click()
+  const visibleEnvKey = viewport.name === 'desktop'
+    ? page.locator('tbody tr:visible').getByText('GitHub Classic Token', { exact: true })
+    : page.locator('article:visible').getByText('GitHub Classic Token', { exact: true })
+  await visibleEnvKey.waitFor()
+  const visibleEnvRow = viewport.name === 'desktop'
+    ? page.locator('tbody tr:visible').filter({ hasText: 'GitHub Classic Token' })
+    : page.locator('article:visible').filter({ hasText: 'GitHub Classic Token' })
+  await visibleEnvRow.getByText('GITHUB_TOKEN', { exact: true }).waitFor()
+
+  await page.getByRole('button', { name: '新增密钥' }).click()
+  const keyDialog = page.getByRole('dialog')
+  await keyDialog.getByText('新增密钥', { exact: true }).waitFor()
+  await keyDialog.getByLabel('密钥名称').waitFor()
+  await keyDialog.getByLabel('环境变量名').waitFor()
+  await page.screenshot({ path: `${output}/${viewport.name}-env-key.png`, fullPage: false })
+  await keyDialog.getByRole('button', { name: '取消' }).click()
+  await keyDialog.waitFor({ state: 'hidden' })
+
+  await mcpKeyTab.click()
+  await visibleKey.waitFor()
+  await page.getByRole('button', { name: '新增密钥' }).click()
+  await keyDialog.getByText('新增密钥', { exact: true }).waitFor()
+  await keyDialog.getByLabel('认证方式').waitFor()
+  assert.equal(await keyDialog.getByLabel('环境变量名').count(), 0)
+  await page.screenshot({ path: `${output}/${viewport.name}-keys.png`, fullPage: false })
+  await keyDialog.getByRole('button', { name: '取消' }).click()
+  await keyDialog.waitFor({ state: 'hidden' })
 
   const overflow = await page.evaluate(() => ({
     documentWidth: document.documentElement.scrollWidth,
@@ -387,6 +311,7 @@ for (const viewport of [
     overflow.documentWidth <= overflow.viewportWidth + 1,
     `${viewport.name} 横向溢出 ${overflow.documentWidth}px > ${overflow.viewportWidth}px`,
   )
+  assert.deepEqual(errors, [])
   report.push({ viewport: viewport.name, errors, overflow })
   await context.close()
 }

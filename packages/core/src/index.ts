@@ -1,6 +1,7 @@
 export * from './agent'
 export * from './plugin-methods'
 export * from './skills'
+export * from './local-runner'
 export * from './types'
 export * from './schemas'
 export * from './redaction'

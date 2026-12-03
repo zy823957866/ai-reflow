@@ -17,13 +17,14 @@ import {
   assertPublicNetworkHost,
   computedSkillHash,
   fetchDirect,
+  parseSkillMarkdown,
+  readSkillRuntimeRequirements,
   stripArchiveRoot,
   unzipSkillArchive,
   zipSkillFiles,
   type HostLookup,
   type SkillRepository,
 } from '@ai-reflow/platform'
-import { parse as parseYaml } from 'yaml'
 
 const MAX_JSON_BYTES = 2 * 1024 * 1024
 const MAX_PACKAGE_BYTES = 20 * 1024 * 1024
@@ -84,45 +85,7 @@ export interface SkillImportDependencies {
   timeoutMs?: number
 }
 
-export interface ParsedSkillMd {
-  data: Record<string, unknown>
-  body: string
-}
-
-/**
- * 解析 SKILL.md frontmatter。只接受 YAML，不执行任何脚本风格块。
- *
- * @param raw 文件文本。
- * @returns frontmatter 与正文。
- */
-export function parseSkillMd(raw: string): ParsedSkillMd {
-  const match = raw.match(/^\uFEFF?---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/)
-  if (!match) return { data: {}, body: raw.trim() }
-  if (/(?:^|[\s[])!{2}[A-Za-z]/.test(match[1]!)) {
-    throw new AppError({
-      code: 'SKILL_MANIFEST_INVALID',
-      message: 'SKILL.md frontmatter 不能使用自定义 YAML 标签。',
-      status: 422,
-    })
-  }
-  let parsed: unknown
-  try {
-    parsed = parseYaml(match[1]!)
-  } catch {
-    throw new AppError({
-      code: 'SKILL_MANIFEST_INVALID',
-      message: 'SKILL.md frontmatter 不是合法的 YAML。',
-      status: 422,
-    })
-  }
-  return {
-    data:
-      parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-        ? (parsed as Record<string, unknown>)
-        : {},
-    body: (match[2] ?? '').trim(),
-  }
-}
+export const parseSkillMd = parseSkillMarkdown
 
 /**
  * 解析仓库根 `skills.sh.json` 的自定义目录。
@@ -517,12 +480,21 @@ function parseArchiveSkillPreviews(input: {
         : dir.split('/').at(-1) ?? 'skill',
     )
     if (!slug) continue
+    const requestedSlug = input.skillSlug
+      ? slugifySkillName(input.skillSlug)
+      : undefined
     if (
       input.skillSlug
-      && !matchesSkillSlug(input.skillSlug, slug, dir)
+      && !matchesSkillSlug(
+        input.skillSlug,
+        slug,
+        dir,
+        input.source.split('/').at(-1),
+      )
     ) {
       continue
     }
+    const outputSlug = requestedSlug || slug
     const folder = collectSkillFiles(input.archive, dir)
     if (!folder.length) continue
     const contentHash = computedSkillHash(folder.map((file) => ({
@@ -530,6 +502,7 @@ function parseArchiveSkillPreviews(input: {
       content: input.archive[joinSkillPath(dir, file.path)]!,
     })))
     const scripts = readScriptDeclarations(parsed.data, folder)
+    const runtime = readSkillRuntimeRequirements(parsed.data)
     const license =
       typeof parsed.data.license === 'string' && parsed.data.license.trim()
         ? parsed.data.license.trim()
@@ -539,11 +512,12 @@ function parseArchiveSkillPreviews(input: {
       files: folder,
       body: parsed.body,
       scripts,
+      runtime,
       license,
     })
     skills.push({
-      skillId: skillIdentity(input.source, slug),
-      slug,
+      skillId: skillIdentity(input.source, outputSlug),
+      slug: outputSlug,
       name:
         typeof parsed.data.name === 'string' && parsed.data.name.trim()
           ? parsed.data.name.trim()
@@ -560,6 +534,7 @@ function parseArchiveSkillPreviews(input: {
       type: scripts.length ? 'script' : 'prompt',
       files: folder,
       scripts,
+      ...(runtime ? { runtime } : {}),
       audit,
     })
   }
@@ -594,10 +569,24 @@ interface RepositoryInfo {
   license: string
 }
 
+interface GitHubTreeEntry {
+  path: string
+  type: string
+  sha: string
+  size: number
+  mode: string
+}
+
+interface GitHubTreeResult {
+  truncated: boolean
+  entries: GitHubTreeEntry[]
+}
+
 /**
- * 读取仓库信息、固定 commit，并通过 Git Trees API 递归列出文件。
+ * 读取仓库信息并固定 commit。
  *
- * 固定 commit 后再读取该 commit 的 tree，避免分支在下载 zipball 前移动。
+ * skills.sh 来源已经提供技能 slug，只需要读取标准技能容器即可定位目标，
+ * 避免超大仓库的完整递归文件树拖垮预览请求。
  *
  * @param location 来源信息。
  * @param deps GitHub 依赖。
@@ -625,38 +614,15 @@ async function resolveRepository(
       status: 502,
     })
   }
-  const tree = await githubJson(
-    `${repoApi}/git/trees/${sha}?recursive=1`,
-    deps,
-  ) as Record<string, unknown>
-  if (tree.truncated === true) {
-    throw new AppError({
-      code: 'SKILL_REPOSITORY_TREE_TOO_LARGE',
-      message: '仓库文件树过大，GitHub 无法一次返回完整目录。',
-      status: 413,
-    })
+  let entries = location.skillSlug
+    ? await resolveTargetedRepositoryTree(location, sha, repoApi, deps)
+    : await resolveFullRepositoryTree(repoApi, sha, deps)
+  if (
+    location.skillSlug
+    && !entries.some((entry) => isSkillMdPath(entry.path))
+  ) {
+    entries = await resolveFullRepositoryTree(repoApi, sha, deps)
   }
-  const entries = Array.isArray(tree.tree)
-    ? tree.tree.filter((entry): entry is Record<string, unknown> =>
-        Boolean(entry) && typeof entry === 'object',
-      )
-    : []
-  const paths = entries
-    .filter((entry) => entry.type === 'blob' || entry.type === 'tree')
-    .map((entry) => String(entry.path ?? ''))
-    .filter(Boolean)
-  const files = entries
-    .filter((entry) => entry.type === 'blob')
-    .map((entry) => ({
-      path: String(entry.path ?? ''),
-      sha: String(entry.sha ?? ''),
-      size:
-        typeof entry.size === 'number' && entry.size >= 0
-          ? entry.size
-          : 0,
-      mode: String(entry.mode ?? ''),
-    }))
-    .filter((entry) => entry.path && entry.sha)
   const license =
     metadata.license && typeof metadata.license === 'object'
       ? String(
@@ -665,16 +631,267 @@ async function resolveRepository(
           ?? '',
         )
       : ''
+  return repositoryInfoFromEntries(
+    sha,
+    entries,
+    typeof metadata.stargazers_count === 'number'
+      ? metadata.stargazers_count
+      : 0,
+    license,
+  )
+}
+
+/**
+ * 读取完整递归文件树，供普通 GitHub 仓库导入使用。
+ *
+ * @param repoApi 仓库 API 根地址。
+ * @param sha 固定后的 commit SHA。
+ * @param deps GitHub 依赖。
+ * @returns 完整文件树条目。
+ */
+async function resolveFullRepositoryTree(
+  repoApi: string,
+  sha: string,
+  deps: SkillImportDependencies,
+) {
+  const tree = await githubTree(repoApi, sha, true, deps)
+  if (tree.truncated) {
+    throw new AppError({
+      code: 'SKILL_REPOSITORY_TREE_TOO_LARGE',
+      message: '仓库文件树过大，GitHub 无法一次返回完整目录。',
+      status: 413,
+    })
+  }
+  return tree.entries
+}
+
+/**
+ * 只读取根目录和标准技能容器子树。
+ *
+ * 大型仓库的递归文件树可能包含数十万条目。技能发现只依赖 SKILL.md 所在
+ * 目录，因此按仓库根树逐级定位 `skills/` 等容器即可，无需下载整棵树。
+ *
+ * @param location 来源信息。
+ * @param sha 固定后的 commit SHA。
+ * @param repoApi 仓库 API 根地址。
+ * @param deps GitHub 依赖。
+ * @returns 根目录与技能容器内的条目。
+ */
+async function resolveTargetedRepositoryTree(
+  location: SkillSourceLocation,
+  sha: string,
+  repoApi: string,
+  deps: SkillImportDependencies,
+) {
+  const treeCache = new Map<string, GitHubTreeResult>()
+  const loadTree = async (treeSha: string, recursive: boolean) => {
+    const key = `${treeSha}:${recursive ? 'recursive' : 'flat'}`
+    const cached = treeCache.get(key)
+    if (cached) return cached
+    const tree = await githubTree(repoApi, treeSha, recursive, deps)
+    treeCache.set(key, tree)
+    return tree
+  }
+
+  const root = await loadTree(sha, false)
+  const entries = [...root.entries]
+  const extraContainers = await readTargetedExtraContainers(
+    location,
+    root.entries,
+    deps,
+  )
+  const candidates = targetedTreeContainers(location, extraContainers)
+    .sort((left, right) =>
+      left.split('/').length - right.split('/').length
+      || left.length - right.length,
+    )
+  const containers: string[] = []
+  for (const candidate of candidates) {
+    const normalized = candidate.replace(/^\/+|\/+$/g, '')
+    if (!normalized) continue
+    if (containers.some((container) =>
+      normalized === container || normalized.startsWith(`${container}/`)
+    )) {
+      continue
+    }
+    containers.push(normalized)
+  }
+
+  for (const container of containers) {
+    const treeSha = await resolveTreeShaAtPath(sha, container, loadTree)
+    if (!treeSha) continue
+    const subtree = await loadTree(treeSha, true)
+    for (const entry of subtree.entries) {
+      entries.push({
+        ...entry,
+        path: `${container}/${entry.path}`,
+      })
+    }
+  }
+  return entries
+}
+
+/**
+ * 根据技能来源确定需要读取的容器路径。
+ *
+ * @param location 来源信息。
+ * @param extraContainers `skills.sh.json` 声明的额外目录。
+ * @returns 仓库根路径列表。
+ */
+function targetedTreeContainers(
+  location: SkillSourceLocation,
+  extraContainers: string[],
+) {
+  const base = location.subdir?.replace(/^\/+|\/+$/g, '') ?? ''
+  const containers = base
+    ? [base]
+    : PRIORITY_CONTAINERS.filter((container) => container !== '')
+  return [
+    ...containers,
+    ...extraContainers.map((container) =>
+      base ? `${base}/${container}` : container
+    ),
+  ]
+}
+
+/**
+ * 读取仓库根目录的 `skills.sh.json` 扩展容器声明。
+ *
+ * @param location 来源信息。
+ * @param rootEntries 根目录条目。
+ * @param deps GitHub 依赖。
+ * @returns 额外容器路径。
+ */
+async function readTargetedExtraContainers(
+  location: SkillSourceLocation,
+  rootEntries: GitHubTreeEntry[],
+  deps: SkillImportDependencies,
+) {
+  const manifest = rootEntries.find((entry) =>
+    entry.path === 'skills.sh.json' && entry.type === 'blob'
+  )
+  if (!manifest) return []
+  const bytes = await downloadGitHubBlob(
+    location,
+    manifest.sha,
+    manifest.path,
+    deps,
+  )
+  return parseSkillsShPaths(new TextDecoder().decode(bytes))
+}
+
+/**
+ * 从根树逐级定位容器目录的 tree SHA。
+ *
+ * @param rootSha 根 tree SHA。
+ * @param path 容器相对路径。
+ * @param loadTree 带缓存的 tree 读取器。
+ * @returns 容器 tree SHA；路径不存在时返回 undefined。
+ */
+async function resolveTreeShaAtPath(
+  rootSha: string,
+  path: string,
+  loadTree: (sha: string, recursive: boolean) => Promise<GitHubTreeResult>,
+) {
+  let current = rootSha
+  for (const segment of path.split('/').filter(Boolean)) {
+    const tree = await loadTree(current, false)
+    const entry = tree.entries.find((item) =>
+      item.path === segment && item.type === 'tree'
+    )
+    if (!entry) return undefined
+    current = entry.sha
+  }
+  return current
+}
+
+/**
+ * 读取一个 commit 的 Git Trees 结果。
+ *
+ * @param repoApi 仓库 API 根地址。
+ * @param sha tree 或 commit SHA。
+ * @param recursive 是否递归。
+ * @param deps GitHub 依赖。
+ * @returns 截断标记与规范化条目。
+ */
+async function githubTree(
+  repoApi: string,
+  sha: string,
+  recursive: boolean,
+  deps: SkillImportDependencies,
+): Promise<GitHubTreeResult> {
+  const payload = await githubJson(
+    `${repoApi}/git/trees/${sha}${recursive ? '?recursive=1' : ''}`,
+    deps,
+  ) as Record<string, unknown>
   return {
-    commit: sha,
-    paths,
-    files,
-    stars:
-      typeof metadata.stargazers_count === 'number'
-        ? metadata.stargazers_count
-        : 0,
+    truncated: payload.truncated === true,
+    entries: parseGitHubTreeEntries(payload),
+  }
+}
+
+/**
+ * 规范化 Git Trees API 条目。
+ *
+ * @param payload Git Trees 响应。
+ * @returns 只包含有效路径和 SHA 的条目。
+ */
+function parseGitHubTreeEntries(payload: Record<string, unknown>) {
+  return (Array.isArray(payload.tree) ? payload.tree : [])
+    .filter((entry): entry is Record<string, unknown> =>
+      Boolean(entry) && typeof entry === 'object',
+    )
+    .map((entry) => ({
+      path: String(entry.path ?? ''),
+      type: String(entry.type ?? ''),
+      sha: String(entry.sha ?? ''),
+      size:
+        typeof entry.size === 'number' && entry.size >= 0
+          ? entry.size
+          : 0,
+      mode: String(entry.mode ?? ''),
+    }))
+    .filter((entry) => entry.path && entry.sha)
+}
+
+/**
+ * 把文件树条目转换成预览所需路径与文件元数据。
+ *
+ * @param commit 固定 commit。
+ * @param entries 文件树条目。
+ * @param stars 仓库 star 数。
+ * @param license 仓库许可证。
+ * @returns 仓库信息。
+ */
+function repositoryInfoFromEntries(
+  commit: string,
+  entries: GitHubTreeEntry[],
+  stars: number,
+  license: string,
+): RepositoryInfo {
+  const unique = new Map<string, GitHubTreeEntry>()
+  for (const entry of entries) unique.set(entry.path, entry)
+  const normalized = [...unique.values()]
+  return {
+    commit,
+    paths: normalized
+      .filter((entry) => entry.type === 'blob' || entry.type === 'tree')
+      .map((entry) => entry.path),
+    files: normalized
+      .filter((entry) => entry.type === 'blob')
+      .map((entry) => ({
+        path: entry.path,
+        sha: entry.sha,
+        size: entry.size,
+        mode: entry.mode,
+      })),
+    stars,
     license,
   }
+}
+
+function isSkillMdPath(path: string) {
+  return path.split('/').at(-1)?.toLowerCase() === 'skill.md'
 }
 
 /**
@@ -732,12 +949,14 @@ async function downloadSparseSkillArchive(
   let matchedDirs = await matchSkillDirectories(
     exact.length ? exact : skillMds,
     expectedSlug,
+    location.repo,
     read,
   )
   if (!matchedDirs.length && exact.length && exact.length < skillMds.length) {
     matchedDirs = await matchSkillDirectories(
       skillMds,
       expectedSlug,
+      location.repo,
       read,
     )
   }
@@ -836,6 +1055,7 @@ async function downloadSparseSkillArchive(
 async function matchSkillDirectories(
   skillMds: string[],
   expectedSlug: string,
+  repositoryName: string,
   read: (path: string) => Promise<Uint8Array>,
 ) {
   const parsed = await mapWithConcurrency(
@@ -858,7 +1078,12 @@ async function matchSkillDirectories(
     parsed
       .filter((item) =>
         item.slug
-        && matchesSkillSlug(expectedSlug, item.slug, item.dir)
+        && matchesSkillSlug(
+          expectedSlug,
+          item.slug,
+          item.dir,
+          repositoryName,
+        )
       )
       .map((item) => item.dir),
   )]
@@ -883,7 +1108,7 @@ async function downloadGitHubBlob(
       status: 413,
     })
   }
-  const bytes = new Uint8Array(await response.arrayBuffer())
+  const bytes = new Uint8Array(await readGitHubBytes(response))
   if (bytes.byteLength > MAX_SKILL_FILE_BYTES) {
     throw new AppError({
       code: 'SKILL_PACKAGE_FILE_TOO_LARGE',
@@ -933,7 +1158,7 @@ async function downloadZipball(
       status: 413,
     })
   }
-  const bytes = new Uint8Array(await response.arrayBuffer())
+  const bytes = new Uint8Array(await readGitHubBytes(response))
   if (bytes.byteLength > MAX_PACKAGE_BYTES) {
     throw new AppError({
       code: 'SKILL_PACKAGE_TOO_LARGE',
@@ -954,7 +1179,7 @@ async function githubJson(url: string, deps: SkillImportDependencies) {
       status: 502,
     })
   }
-  const text = await response.text()
+  const text = await readGitHubText(response)
   if (Buffer.byteLength(text, 'utf8') > MAX_JSON_BYTES) {
     throw new AppError({
       code: 'SKILL_GITHUB_RESPONSE_TOO_LARGE',
@@ -971,6 +1196,59 @@ async function githubJson(url: string, deps: SkillImportDependencies) {
       status: 502,
     })
   }
+}
+
+/**
+ * 将 GitHub 响应体读取阶段的超时或连接中断转换为稳定错误。
+ *
+ * @param response GitHub 响应。
+ * @returns UTF-8 文本。
+ */
+async function readGitHubText(response: Response) {
+  try {
+    return await response.text()
+  } catch (error) {
+    throw githubBodyError(error)
+  }
+}
+
+/**
+ * 读取 GitHub 二进制响应体。
+ *
+ * @param response GitHub 响应。
+ * @returns 响应字节。
+ */
+async function readGitHubBytes(response: Response) {
+  try {
+    return await response.arrayBuffer()
+  } catch (error) {
+    throw githubBodyError(error)
+  }
+}
+
+function githubBodyError(error: unknown): AppError {
+  if (isAbortError(error)) return githubTimeoutError()
+  return new AppError({
+    code: 'SKILL_GITHUB_NETWORK_FAILED',
+    message: '读取 GitHub 响应失败。',
+    status: 502,
+  })
+}
+
+function isAbortError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false
+  if (error.name === 'TimeoutError' || error.name === 'AbortError') return true
+  const cause = (error as { cause?: unknown }).cause
+  return cause instanceof Error
+    && (cause.name === 'TimeoutError' || cause.name === 'AbortError')
+}
+
+function githubTimeoutError() {
+  return new AppError({
+    code: 'SKILL_GITHUB_TIMEOUT',
+    message: 'GitHub 请求超时。',
+    status: 504,
+  })
 }
 
 async function githubRequest(
@@ -1006,13 +1284,7 @@ async function githubRequest(
       })
     } catch (error) {
       if (error instanceof AppError) throw error
-      if (error instanceof Error && error.name === 'TimeoutError') {
-        throw new AppError({
-          code: 'SKILL_GITHUB_TIMEOUT',
-          message: 'GitHub 请求超时。',
-          status: 504,
-        })
-      }
+      if (isAbortError(error)) throw githubTimeoutError()
       throw new AppError({
         code: 'SKILL_GITHUB_NETWORK_FAILED',
         message: '无法连接 GitHub。',
@@ -1192,10 +1464,43 @@ function matchesSkillSlug(
   expected: string,
   slug: string,
   dir: string,
+  repositoryName?: string,
 ) {
-  const normalized = expected.toLowerCase()
+  const normalized = slugifySkillName(expected)
   return slug === slugifySkillName(normalized)
     || dir.split('/').at(-1)?.toLowerCase() === normalized
+    || (
+      repositoryName
+      && matchesRepositoryPrefixedSlug(slug, normalized, repositoryName)
+    )
+    || (
+      repositoryName
+      && matchesRepositoryPrefixedSlug(
+        dir.split('/').at(-1) ?? '',
+        normalized,
+        repositoryName,
+      )
+    )
+}
+
+/**
+ * skills.sh 会把仓库名前缀从展示 slug 中省略，例如把
+ * `orca-computer-use` 展示为 `computer-use`。
+ *
+ * @param candidate 技能名或目录名。
+ * @param expected 期望 slug。
+ * @param repositoryName 仓库名。
+ * @returns 是否为仓库名前缀别名。
+ */
+function matchesRepositoryPrefixedSlug(
+  candidate: string,
+  expected: string,
+  repositoryName: string,
+) {
+  const normalizedCandidate = slugifySkillName(candidate)
+  const prefix = `${slugifySkillName(repositoryName)}-`
+  return normalizedCandidate.startsWith(prefix)
+    && normalizedCandidate.slice(prefix.length) === expected
 }
 
 function firstParagraph(body: string) {

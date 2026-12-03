@@ -163,6 +163,618 @@ export async function storeMcpSecret(
   }
 }
 
+export type ManagedSecretCategory = 'mcp' | 'env'
+
+export interface ManagedMcpKeyInput {
+  name: string
+  category?: ManagedSecretCategory
+  authType?: 'bearer' | 'api-key' | 'custom-header'
+  key?: string
+  headerName?: string
+  envKey?: string
+  description?: string
+}
+
+/**
+ * 查询系统设置中可供 MCP 连接复用的密钥。
+ *
+ * 只返回掩码、类型和使用数量，密文与明文都不会进入 DTO。
+ *
+ * @param sql 数据库连接。
+ * @param userId 当前用户内部 ID。
+ * @returns 密钥元数据列表。
+ */
+export async function listManagedMcpKeys(
+  sql: DatabaseClient,
+  userId: string,
+) {
+  const rows = await sql<Array<{
+    id: string
+    name: string
+    masked_hint: string
+    metadata: Record<string, unknown> | null
+    created_at: Date
+    updated_at: Date
+    used_by: number
+  }>>`
+    select
+      c.id, c.name, c.masked_hint, c.metadata, c.created_at, c.updated_at,
+      (
+        select count(*)::int
+        from mcp_connections m
+        where m.user_id = c.user_id
+          and m.credential_id = c.id
+      ) as used_by
+    from credentials c
+    where c.user_id = ${userId}
+      and c.metadata->>'type' in ('mcp-auth', 'env-secret')
+      and c.metadata->>'managed' = 'true'
+    order by c.updated_at desc
+  `
+  return rows.map((row) => ({
+    id: row.id,
+    name: managedKeyLabel(row),
+    category: managedKeyCategory(row.metadata),
+    authType: managedKeyAuthType(row.metadata),
+    headerName: stringMetadata(row.metadata, 'headerName'),
+    envKey: stringMetadata(row.metadata, 'envKey'),
+    description: stringMetadata(row.metadata, 'description'),
+    maskedHint: row.masked_hint,
+    usedBy: row.used_by,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  }))
+}
+
+/**
+ * 创建可复用的 MCP 密钥。
+ *
+ * custom-header 的值以 JSON 保存，与连接执行时的 header 解析格式保持一致。
+ *
+ * @param transaction 当前数据库事务。
+ * @param userId 当前用户内部 ID。
+ * @param input 展示名称、认证方式与一次性密钥值。
+ * @returns 新建密钥元数据。
+ */
+export async function createManagedMcpKey(
+  transaction: Transaction,
+  userId: string,
+  input: ManagedMcpKeyInput,
+) {
+  const category = input.category ?? 'mcp'
+  if (!input.key) {
+    throw new AppError({
+      code: 'MCP_KEY_VALUE_REQUIRED',
+      message: '请填写密钥值。',
+      status: 422,
+    })
+  }
+  if (category === 'env') {
+    if (!input.envKey) {
+      throw new AppError({
+        code: 'ENV_SECRET_KEY_REQUIRED',
+        message: 'ENV 密钥需要填写环境变量名。',
+        status: 422,
+      })
+    }
+    await assertManagedEnvKeyAvailable(transaction, userId, input.envKey)
+    const encrypted = encryptSecret(input.key)
+    const [created] = await transaction<Array<{
+      id: string
+      created_at: Date
+      updated_at: Date
+    }>>`
+      insert into credentials (
+        user_id, name, kind, ciphertext, iv, auth_tag, key_version,
+        masked_hint, metadata
+      )
+      values (
+        ${userId}, ${`env-secret-${randomBytes(6).toString('hex')}`},
+        ${'api_key'}, ${encrypted.ciphertext}, ${encrypted.iv},
+        ${encrypted.authTag}, ${1}, ${managedKeyMask(input.key, category)},
+        ${jsonb(transaction, {
+          external: false,
+          type: 'env-secret',
+          category,
+          managed: true,
+          label: input.name,
+          envKey: input.envKey,
+          ...(input.description ? { description: input.description } : {}),
+        })}
+      )
+      returning id, created_at, updated_at
+    `
+    return {
+      id: created.id,
+      name: input.name,
+      category,
+      authType: 'bearer' as const,
+      envKey: input.envKey,
+      description: input.description ?? '',
+      maskedHint: managedKeyMask(input.key, category),
+      usedBy: 0,
+      createdAt: created.created_at,
+      updatedAt: created.updated_at,
+    }
+  }
+  if (!input.authType) {
+    throw new AppError({
+      code: 'MCP_KEY_AUTH_REQUIRED',
+      message: 'MCP 密钥需要选择认证方式。',
+      status: 422,
+    })
+  }
+  const storedValue = input.authType === 'custom-header'
+    ? JSON.stringify({ [input.headerName!]: input.key })
+    : input.key
+  const encrypted = encryptSecret(storedValue)
+  const name = `mcp-key-${randomBytes(6).toString('hex')}`
+  const [created] = await transaction<Array<{
+    id: string
+    created_at: Date
+    updated_at: Date
+  }>>`
+    insert into credentials (
+      user_id, name, kind, ciphertext, iv, auth_tag, key_version,
+      masked_hint, metadata
+    )
+    values (
+      ${userId}, ${name}, ${input.authType === 'bearer' ? 'bearer' : 'api_key'},
+      ${encrypted.ciphertext}, ${encrypted.iv}, ${encrypted.authTag}, ${1},
+      ${managedKeyMask(input.key, category)},
+      ${jsonb(transaction, {
+        external: false,
+        type: 'mcp-auth',
+        category,
+        managed: true,
+        label: input.name,
+        authType: input.authType,
+        ...(input.headerName ? { headerName: input.headerName } : {}),
+        ...(input.description ? { description: input.description } : {}),
+      })}
+    )
+    returning id, created_at, updated_at
+  `
+  return {
+    id: created.id,
+    name: input.name,
+    category,
+    authType: input.authType,
+    headerName: input.headerName,
+    envKey: '',
+    description: input.description ?? '',
+    maskedHint: managedKeyMask(input.key, category),
+    usedBy: 0,
+    createdAt: created.created_at,
+    updatedAt: created.updated_at,
+  }
+}
+
+/**
+ * 更新可复用的 MCP 密钥元数据；未提供 key 时保留原密文。
+ *
+ * @param transaction 当前数据库事务。
+ * @param userId 当前用户内部 ID。
+ * @param keyId 凭据内部 ID。
+ * @param input 部分更新字段。
+ * @returns 更新后的密钥元数据。
+ */
+export async function updateManagedMcpKey(
+  transaction: Transaction,
+  userId: string,
+  keyId: string,
+  input: Partial<ManagedMcpKeyInput>,
+) {
+  const existing = await requireManagedSecret(transaction, userId, keyId)
+  const category = managedKeyCategory(existing.metadata)
+  const label = input.name ?? managedKeyLabel(existing)
+  const description = input.description
+    ?? stringMetadata(existing.metadata, 'description')
+  if (category === 'env') {
+    const existingEnvKey = stringMetadata(existing.metadata, 'envKey')
+    const envKey = input.envKey ?? existingEnvKey
+    if (!envKey) {
+      throw new AppError({
+        code: 'ENV_SECRET_KEY_REQUIRED',
+        message: 'ENV 密钥需要填写环境变量名。',
+        status: 422,
+      })
+    }
+    if (envKey !== existingEnvKey) {
+      await assertManagedEnvKeyAvailable(
+        transaction,
+        userId,
+        envKey,
+        keyId,
+      )
+    }
+    const encrypted = input.key ? encryptSecret(input.key) : null
+    const metadata = {
+      ...existing.metadata,
+      external: false,
+      type: 'env-secret',
+      category,
+      managed: true,
+      label,
+      envKey,
+      description,
+    }
+    const [updated] = await transaction<Array<{
+      id: string
+      masked_hint: string
+      metadata: Record<string, unknown>
+      created_at: Date
+      updated_at: Date
+    }>>`
+      update credentials
+      set
+        ciphertext = ${encrypted?.ciphertext ?? existing.ciphertext},
+        iv = ${encrypted?.iv ?? existing.iv},
+        auth_tag = ${encrypted?.authTag ?? existing.auth_tag},
+        masked_hint = ${input.key
+          ? managedKeyMask(input.key, category)
+          : existing.masked_hint},
+        metadata = ${jsonb(transaction, metadata)},
+        updated_at = now()
+      where user_id = ${userId}
+        and id = ${keyId}
+      returning id, masked_hint, metadata, created_at, updated_at
+    `
+    return {
+      id: updated.id,
+      name: managedKeyLabel(updated),
+      category,
+      authType: 'bearer' as const,
+      envKey: stringMetadata(updated.metadata, 'envKey'),
+      description: stringMetadata(updated.metadata, 'description'),
+      maskedHint: updated.masked_hint,
+      usedBy: 0,
+      createdAt: updated.created_at,
+      updatedAt: updated.updated_at,
+    }
+  }
+  const existingAuthType = managedKeyAuthType(existing.metadata)
+  const authType = input.authType ?? existingAuthType
+  const existingHeaderName = stringMetadata(existing.metadata, 'headerName')
+  if (authType === 'custom-header' && !input.headerName && !existingHeaderName) {
+    throw new AppError({
+      code: 'MCP_KEY_HEADER_REQUIRED',
+      message: '自定义 Header 认证需要填写 Header 名称。',
+      status: 422,
+    })
+  }
+  const headerName = authType === 'custom-header'
+    ? input.headerName ?? existingHeaderName
+    : ''
+  const authTypeChanged = authType !== existingAuthType
+  const headerNameChanged = Boolean(
+    input.headerName !== undefined
+    && input.headerName !== existingHeaderName,
+  )
+  if (!input.key && (authTypeChanged || headerNameChanged)) {
+    throw new AppError({
+      code: 'MCP_KEY_VALUE_REQUIRED',
+      message: '切换认证方式或 Header 名称时，请重新填写密钥值。',
+      status: 422,
+    })
+  }
+  const encrypted = input.key
+    ? encryptSecret(
+        authType === 'custom-header'
+          ? JSON.stringify({ [headerName!]: input.key })
+          : input.key,
+      )
+    : null
+  const metadata = {
+    ...existing.metadata,
+    external: false,
+    type: 'mcp-auth',
+    category,
+    managed: true,
+    label,
+    authType,
+    ...(headerName ? { headerName } : {}),
+    description,
+  }
+  if (!headerName) delete metadata.headerName
+  const [updated] = await transaction<Array<{
+    id: string
+    masked_hint: string
+    metadata: Record<string, unknown>
+    created_at: Date
+    updated_at: Date
+  }>>`
+    update credentials
+    set
+      kind = ${authType === 'bearer' ? 'bearer' : 'api_key'},
+      ciphertext = ${encrypted?.ciphertext ?? existing.ciphertext},
+      iv = ${encrypted?.iv ?? existing.iv},
+      auth_tag = ${encrypted?.authTag ?? existing.auth_tag},
+      masked_hint = ${input.key
+        ? managedKeyMask(input.key, category)
+        : existing.masked_hint},
+      metadata = ${jsonb(transaction, metadata)},
+      updated_at = now()
+    where user_id = ${userId}
+      and id = ${keyId}
+    returning id, masked_hint, metadata, created_at, updated_at
+  `
+  if (authTypeChanged) {
+    await transaction`
+      update mcp_connections
+      set auth_type = ${authType}, updated_at = now()
+      where user_id = ${userId}
+        and credential_id = ${keyId}
+    `
+  }
+  const [{ used_by: usedBy }] = await transaction<Array<{ used_by: number }>>`
+    select count(*)::int as used_by
+    from mcp_connections
+    where user_id = ${userId}
+      and credential_id = ${keyId}
+  `
+  return {
+    id: updated.id,
+    name: managedKeyLabel(updated),
+    category,
+    authType: managedKeyAuthType(updated.metadata),
+    headerName: stringMetadata(updated.metadata, 'headerName'),
+    envKey: '',
+    description: stringMetadata(updated.metadata, 'description'),
+    maskedHint: updated.masked_hint,
+    usedBy,
+    createdAt: updated.created_at,
+    updatedAt: updated.updated_at,
+  }
+}
+
+/**
+ * 删除未被 MCP 连接引用的可复用密钥。
+ *
+ * @param sql 数据库连接。
+ * @param userId 当前用户内部 ID。
+ * @param keyId 凭据内部 ID。
+ * @returns 删除确认。
+ */
+export async function removeManagedMcpKey(
+  sql: DatabaseClient,
+  userId: string,
+  keyId: string,
+) {
+  await requireManagedSecret(sql, userId, keyId)
+  const [{ count }] = await sql<Array<{ count: number }>>`
+    select count(*)::int as count
+    from mcp_connections
+    where user_id = ${userId}
+      and credential_id = ${keyId}
+  `
+  if (count > 0) {
+    throw new AppError({
+      code: 'MCP_KEY_IN_USE',
+      message: `该密钥正在被 ${count} 个 MCP 连接使用，请先解除绑定。`,
+      status: 409,
+      details: { usedBy: count },
+    })
+  }
+  await sql`
+    delete from credentials
+    where user_id = ${userId}
+      and id = ${keyId}
+      and metadata->>'type' in ('mcp-auth', 'env-secret')
+      and metadata->>'managed' = 'true'
+  `
+  return { deleted: true as const }
+}
+
+/**
+ * 校验密钥归属和用途，供 MCP 连接绑定前调用。
+ *
+ * @param reader 数据库连接或事务。
+ * @param userId 当前用户内部 ID。
+ * @param keyId 凭据内部 ID。
+ * @returns 密钥认证方式与可选 Header 名称。
+ */
+export async function resolveManagedMcpKey(
+  reader: DatabaseClient | Transaction,
+  userId: string,
+  keyId: string,
+) {
+  const row = await requireManagedMcpKey(reader, userId, keyId)
+  return {
+    id: row.id,
+    authType: managedKeyAuthType(row.metadata),
+    headerName: stringMetadata(row.metadata, 'headerName'),
+  }
+}
+
+/**
+ * 读取 managed MCP 密钥明文，仅供编辑表单按需回显。
+ *
+ * custom-header 的密文保存为 JSON，这里只返回 metadata 指定 Header 的实际值。
+ *
+ * @param reader 数据库连接或事务。
+ * @param userId 当前用户内部 ID。
+ * @param keyId 凭据内部 ID。
+ * @returns 可直接用于认证的密钥值。
+ */
+export async function revealManagedMcpKey(
+  reader: DatabaseClient | Transaction,
+  userId: string,
+  keyId: string,
+) {
+  const row = await requireManagedSecret(reader, userId, keyId)
+  const value = decryptSecretWithKey(row, loadEnvironment().ENCRYPTION_KEY)
+  if (
+    managedKeyCategory(row.metadata) !== 'mcp'
+    || managedKeyAuthType(row.metadata) !== 'custom-header'
+  ) {
+    return value
+  }
+
+  const headerName = stringMetadata(row.metadata, 'headerName')
+  try {
+    const headers = JSON.parse(value) as Record<string, unknown>
+    const headerValue = headers[headerName]
+    if (typeof headerValue === 'string') return headerValue
+  } catch {
+    // 统一在下方转换为可诊断的服务端错误。
+  }
+  throw new AppError({
+    code: 'MCP_KEY_SECRET_INVALID',
+    message: '密钥内容格式异常，请重新填写密钥值。',
+    status: 500,
+  })
+}
+
+export async function readManagedEnvSecret(
+  reader: DatabaseClient | Transaction,
+  userId: string,
+  envKey: string,
+) {
+  const [row] = await reader<Array<{
+    ciphertext: string
+    iv: string
+    auth_tag: string
+  }>>`
+    select ciphertext, iv, auth_tag
+    from credentials
+    where user_id = ${userId}
+      and metadata->>'type' = 'env-secret'
+      and metadata->>'managed' = 'true'
+      and metadata->>'envKey' = ${envKey}
+    limit 1
+  `
+  if (!row) return null
+  return decryptSecretWithKey(row, loadEnvironment().ENCRYPTION_KEY)
+}
+
+async function requireManagedSecret(
+  reader: DatabaseClient | Transaction,
+  userId: string,
+  keyId: string,
+) {
+  const [row] = await reader<Array<{
+    id: string
+    ciphertext: string
+    iv: string
+    auth_tag: string
+    masked_hint: string
+    metadata: Record<string, unknown> | null
+    created_at: Date
+    updated_at: Date
+  }>>`
+    select
+      id, ciphertext, iv, auth_tag, masked_hint, metadata, created_at, updated_at
+    from credentials
+    where user_id = ${userId}
+      and id = ${keyId}
+      and metadata->>'type' in ('mcp-auth', 'env-secret')
+      and metadata->>'managed' = 'true'
+    limit 1
+  `
+  if (!row) {
+    throw new AppError({
+      code: 'MCP_KEY_NOT_FOUND',
+      message: '密钥不存在或已被删除。',
+      status: 404,
+    })
+  }
+  return row
+}
+
+async function requireManagedMcpKey(
+  reader: DatabaseClient | Transaction,
+  userId: string,
+  keyId: string,
+) {
+  const row = await requireManagedSecret(reader, userId, keyId)
+  if (managedKeyCategory(row.metadata) !== 'mcp') {
+    throw new AppError({
+      code: 'MCP_KEY_NOT_FOUND',
+      message: '密钥不存在或已被删除。',
+      status: 404,
+    })
+  }
+  return row
+}
+
+async function assertManagedEnvKeyAvailable(
+  reader: DatabaseClient | Transaction,
+  userId: string,
+  envKey: string,
+  excludeKeyId?: string,
+) {
+  const rows = excludeKeyId
+    ? await reader<Array<{ id: string }>>`
+        select id
+        from credentials
+        where user_id = ${userId}
+          and metadata->>'type' = 'env-secret'
+          and metadata->>'managed' = 'true'
+          and metadata->>'envKey' = ${envKey}
+          and id <> ${excludeKeyId}
+        limit 1
+      `
+    : await reader<Array<{ id: string }>>`
+        select id
+        from credentials
+        where user_id = ${userId}
+          and metadata->>'type' = 'env-secret'
+          and metadata->>'managed' = 'true'
+          and metadata->>'envKey' = ${envKey}
+        limit 1
+      `
+  const [row] = rows
+  if (!row) return
+  throw new AppError({
+    code: 'ENV_SECRET_KEY_EXISTS',
+    message: `环境变量 ${envKey} 已存在，请直接编辑原密钥。`,
+    status: 409,
+    details: { envKey },
+  })
+}
+
+function managedKeyLabel(row: {
+  metadata: Record<string, unknown> | null
+}) {
+  return stringMetadata(row.metadata, 'label') || '未命名密钥'
+}
+
+function managedKeyCategory(
+  metadata: Record<string, unknown> | null,
+): ManagedSecretCategory {
+  if (metadata?.category === 'env' || metadata?.type === 'env-secret') {
+    return 'env'
+  }
+  return 'mcp'
+}
+
+function managedKeyAuthType(
+  metadata: Record<string, unknown> | null,
+): 'bearer' | 'api-key' | 'custom-header' {
+  const value = metadata?.authType
+  return value === 'bearer'
+    || value === 'api-key'
+    || value === 'custom-header'
+    ? value
+    : 'bearer' as const
+}
+
+function stringMetadata(
+  metadata: Record<string, unknown> | null,
+  key: string,
+) {
+  const value = metadata?.[key]
+  return typeof value === 'string' ? value : ''
+}
+
+function managedKeyMask(
+  value: string,
+  category: ManagedSecretCategory,
+) {
+  return `${category === 'env' ? 'ENV' : 'MCP'} 密钥 · •••• ${maskTail(value)}`
+}
+
 /**
  * 读取指定类型的 MCP 加密材料。
  *
@@ -448,56 +1060,6 @@ export function decryptExternalSecretReference(
   if (!row || row.metadata?.external !== true) return null
   const value = decryptSecretWithKey(row, encryptionKey)
   return value.startsWith('secret://') ? value : null
-}
-
-/**
- * 将入站 MCP 访问令牌加密保存，并仅暴露摘要和掩码。
- *
- * @param transaction 当前数据库事务。
- * @param userId 当前 workspace 内部 ID。
- * @param input 暴露 ID、令牌、作用域和可选过期时间。
- * @returns 凭据内部 ID、掩码与不可逆摘要。
- */
-export async function storeInboundMcpToken(
-  transaction: Transaction,
-  userId: string,
-  input: {
-    exposurePublicId: string
-    token: string
-    scopes: string[]
-    expiresAt?: string | null
-  },
-) {
-  const tokenHash = createHash('sha256').update(input.token).digest('hex')
-  const name = `mcp-inbound-${input.exposurePublicId}-${randomBytes(4).toString('hex')}`
-  const encrypted = encryptSecret(input.token)
-  const maskedHint = `AI Reflow MCP · •••• ${input.token.slice(-4).toUpperCase()}`
-  const [created] = await transaction<Array<{ id: string }>>`
-    insert into credentials (
-      user_id, name, kind, ciphertext, iv, auth_tag, key_version,
-      masked_hint, metadata
-    )
-    values (
-      ${userId}, ${name}, ${'bearer'}, ${encrypted.ciphertext},
-      ${encrypted.iv}, ${encrypted.authTag}, ${1}, ${maskedHint},
-      ${jsonb(transaction, {
-        external: false,
-        type: 'mcp-inbound',
-        exposurePublicId: input.exposurePublicId,
-        tokenHash,
-        scopes: input.scopes,
-        expiresAt: input.expiresAt ?? null,
-        revokedAt: null,
-      })}
-    )
-    returning id
-  `
-  return {
-    credentialId: created.id,
-    maskedHint,
-    tokenHash,
-    name,
-  }
 }
 
 /**

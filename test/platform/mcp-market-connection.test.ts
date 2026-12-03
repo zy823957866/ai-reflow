@@ -9,8 +9,12 @@ import {
 import {
   allowPrivateMcpEndpoints,
   assertMcpEndpointProtocolAllowed,
+  createManagedMcpKey,
   isMcpEndpointProtocolAllowed,
+  readManagedEnvSecret,
+  revealManagedMcpKey,
   toMcpConnectionDto,
+  updateManagedMcpKey,
   type McpConnectionRow,
 } from '@ai-reflow/platform'
 
@@ -52,6 +56,26 @@ test('migration adds market tables, provisioning fields and MCP plan kinds', () 
   }
   assert.match(migration, /mcp_connect/)
   assert.match(migration, /mcp_upgrade/)
+})
+
+test('GitHub MCP seed and curated template both require bearer auth', () => {
+  const seed = readFileSync(
+    new URL('../../packages/platform/src/db/seed.ts', import.meta.url),
+    'utf8',
+  )
+  const curated = readFileSync(
+    new URL('../../packages/platform/src/mcp-market/curated.ts', import.meta.url),
+    'utf8',
+  )
+
+  assert.match(
+    seed,
+    /\$\{'mcp_github'\}[\s\S]{0,700}?\$\{'https:\/\/api\.githubcopilot\.com\/mcp\/'\},\s*\$\{'bearer'\}/,
+  )
+  assert.match(
+    curated,
+    /publicId: 'curated_github'[\s\S]*?authType: 'bearer'/,
+  )
 })
 
 test('connection schemas only accept remote MCP settings', () => {
@@ -193,6 +217,181 @@ test('MCP endpoint secrets are encrypted before persistence', async () => {
   )
 })
 
+test('managed MCP keys encrypt plaintext and keep metadata server-side', async () => {
+  const { tx, calls } = createManagedKeyTransaction()
+  const created = await createManagedMcpKey(tx as never, userId, {
+    name: 'GitHub 生产 Token',
+    authType: 'bearer',
+    key: 'ghp_managed_secret',
+    description: 'GitHub MCP',
+  })
+
+  assert.equal(created.name, 'GitHub 生产 Token')
+  assert.equal(created.authType, 'bearer')
+  assert.match(created.maskedHint, /•••• CRET$/)
+  assert.equal(JSON.stringify(calls).includes('ghp_managed_secret'), false)
+  const insert = calls.find((call) =>
+    call.query.includes('insert into credentials'))
+  const metadata = insert?.values.find(
+    (value) => value && typeof value === 'object' && '__jsonb' in value,
+  ) as { __jsonb: Record<string, unknown> } | undefined
+  assert.deepEqual(metadata?.__jsonb, {
+    external: false,
+    type: 'mcp-auth',
+    category: 'mcp',
+    managed: true,
+    label: 'GitHub 生产 Token',
+    authType: 'bearer',
+    description: 'GitHub MCP',
+  })
+})
+
+test('managed MCP key values are decrypted only for the edit form', async () => {
+  const encrypted = encryptedRow('ghp_managed_secret', encryptionKey)
+  const { tx } = createManagedKeyTransaction({
+    authType: 'bearer',
+    headerName: '',
+    encryptedValue: encrypted,
+  })
+
+  const value = await revealManagedMcpKey(
+    tx as never,
+    userId,
+    'credential-key',
+  )
+
+  assert.equal(value, 'ghp_managed_secret')
+})
+
+test('managed custom header keys reveal only the configured header value', async () => {
+  const encrypted = encryptedRow(
+    JSON.stringify({ 'X-API-Key': 'header-secret' }),
+    encryptionKey,
+  )
+  const { tx } = createManagedKeyTransaction({
+    authType: 'custom-header',
+    headerName: 'X-API-Key',
+    encryptedValue: encrypted,
+  })
+
+  const value = await revealManagedMcpKey(
+    tx as never,
+    userId,
+    'credential-key',
+  )
+
+  assert.equal(value, 'header-secret')
+})
+
+test('managed MCP key auth changes require a replacement secret', async () => {
+  const { tx } = createManagedKeyTransaction({
+    authType: 'bearer',
+    headerName: '',
+  })
+
+  await assert.rejects(
+    updateManagedMcpKey(tx as never, userId, 'credential-key', {
+      authType: 'custom-header',
+      headerName: 'X-API-Key',
+    }),
+    (error: unknown) =>
+      error instanceof Error
+      && 'code' in error
+      && error.code === 'MCP_KEY_VALUE_REQUIRED',
+  )
+})
+
+test('managed MCP key auth changes update bound connections', async () => {
+  const { tx, calls } = createManagedKeyTransaction({
+    authType: 'bearer',
+    headerName: '',
+  })
+
+  const updated = await updateManagedMcpKey(
+    tx as never,
+    userId,
+    'credential-key',
+    {
+      authType: 'custom-header',
+      headerName: 'X-API-Key',
+      key: 'replacement-secret',
+    },
+  )
+
+  assert.equal(updated.authType, 'custom-header')
+  assert.equal(updated.headerName, 'X-API-Key')
+  assert.equal(updated.usedBy, 2)
+  assert.ok(calls.some((call) =>
+    call.query.includes('update mcp_connections')
+    && call.values.includes('custom-header')))
+  assert.equal(JSON.stringify(calls).includes('replacement-secret'), false)
+})
+
+test('managed ENV secrets encrypt values and preserve variable metadata', async () => {
+  const { tx, calls } = createEnvSecretTransaction()
+  const created = await createManagedMcpKey(tx as never, userId, {
+    name: 'GitHub Classic Token',
+    category: 'env',
+    envKey: 'GITHUB_TOKEN',
+    key: 'ghp_env_secret',
+    description: 'GitHub API',
+  })
+
+  assert.equal(created.category, 'env')
+  assert.equal(created.envKey, 'GITHUB_TOKEN')
+  assert.equal(created.usedBy, 0)
+  assert.equal(JSON.stringify(calls).includes('ghp_env_secret'), false)
+  const insert = calls.find((call) =>
+    call.query.includes('insert into credentials'))
+  const metadata = insert?.values.find(
+    (value) => value && typeof value === 'object' && '__jsonb' in value,
+  ) as { __jsonb: Record<string, unknown> } | undefined
+  assert.deepEqual(metadata?.__jsonb, {
+    external: false,
+    type: 'env-secret',
+    category: 'env',
+    managed: true,
+    label: 'GitHub Classic Token',
+    envKey: 'GITHUB_TOKEN',
+    description: 'GitHub API',
+  })
+})
+
+test('managed ENV secrets reject duplicate variable names', async () => {
+  const { tx } = createEnvSecretTransaction({ duplicate: true })
+
+  await assert.rejects(
+    createManagedMcpKey(tx as never, userId, {
+      name: '重复 Token',
+      category: 'env',
+      envKey: 'GITHUB_TOKEN',
+      key: 'ghp_duplicate',
+    }),
+    (error: unknown) =>
+      error instanceof Error
+      && 'code' in error
+      && error.code === 'ENV_SECRET_KEY_EXISTS',
+  )
+})
+
+test('managed ENV secrets decrypt only the requested variable', async () => {
+  const encrypted = encryptedRow('ghp_managed_secret', encryptionKey)
+  const value = await readManagedEnvSecret(
+    sqlReturning(encrypted, {
+      external: false,
+      type: 'env-secret',
+      category: 'env',
+      managed: true,
+      label: 'GitHub Classic Token',
+      envKey: 'GITHUB_TOKEN',
+    }) as never,
+    userId,
+    'GITHUB_TOKEN',
+  )
+
+  assert.equal(value, 'ghp_managed_secret')
+})
+
 function connectionRow(
   overrides: Partial<McpConnectionRow> = {},
 ): McpConnectionRow {
@@ -272,6 +471,98 @@ function createTransaction() {
     }
     if (query.includes('insert into credentials')) {
       return [{ id: 'credential-1' }]
+    }
+    return []
+  }
+  return { tx, calls }
+}
+
+function createManagedKeyTransaction(options?: {
+  authType: 'bearer' | 'api-key' | 'custom-header'
+  headerName: string
+  encryptedValue?: ReturnType<typeof encryptedRow>
+}) {
+  const calls: Array<{ query: string; values: unknown[] }> = []
+  const existing = options
+    ? {
+        id: 'credential-key',
+        ciphertext: options.encryptedValue?.ciphertext ?? 'encrypted-value',
+        iv: options.encryptedValue?.iv ?? 'encrypted-iv',
+        auth_tag: options.encryptedValue?.auth_tag ?? 'encrypted-tag',
+        masked_hint: 'MCP 密钥 · •••• old',
+        metadata: {
+          external: false,
+          type: 'mcp-auth',
+          managed: true,
+          label: 'GitHub 生产 Token',
+          authType: options.authType,
+          ...(options.headerName ? { headerName: options.headerName } : {}),
+        },
+        created_at: new Date('2026-11-20T00:00:00.000Z'),
+        updated_at: new Date('2026-12-01T00:00:00.000Z'),
+      }
+    : undefined
+  const tx = (
+    strings: TemplateStringsArray,
+    ...values: unknown[]
+  ) => {
+    const query = strings.join('?')
+    calls.push({ query, values })
+    if (query.includes('::jsonb')) {
+      return { __jsonb: JSON.parse(String(values[0])) }
+    }
+    if (query.includes('from credentials')) {
+      return existing ? [existing] : []
+    }
+    if (query.includes('insert into credentials')) {
+      return [{
+        id: 'credential-created',
+        created_at: new Date('2026-12-01T00:00:00.000Z'),
+        updated_at: new Date('2026-12-01T00:00:00.000Z'),
+      }]
+    }
+    if (query.includes('update credentials')) {
+      const metadata = values.find(
+        (value) => value && typeof value === 'object' && '__jsonb' in value,
+      ) as { __jsonb: Record<string, unknown> } | undefined
+      return [{
+        id: 'credential-key',
+        masked_hint: 'MCP 密钥 · •••• cret',
+        metadata: metadata?.__jsonb ?? {},
+        created_at: existing?.created_at,
+        updated_at: new Date('2026-12-02T00:00:00.000Z'),
+      }]
+    }
+    if (query.includes('count(*)::int as used_by')) {
+      return [{ used_by: 2 }]
+    }
+    return []
+  }
+  return { tx, calls }
+}
+
+function createEnvSecretTransaction(options?: {
+  duplicate?: boolean
+}) {
+  const calls: Array<{ query: string; values: unknown[] }> = []
+  const tx = (
+    strings: TemplateStringsArray,
+    ...values: unknown[]
+  ) => {
+    const query = strings.join('?')
+    calls.push({ query, values })
+    if (query.includes('::jsonb')) {
+      return { __jsonb: JSON.parse(String(values[0])) }
+    }
+    if (query.includes("metadata->>'envKey'")) {
+      return options?.duplicate ? [{ id: 'credential-existing' }] : []
+    }
+    if (query.includes('insert into credentials')) {
+      return [{
+        id: 'credential-created',
+        created_at: new Date('2026-12-01T00:00:00.000Z'),
+        updated_at: new Date('2026-12-01T00:00:00.000Z'),
+      }]
     }
     return []
   }

@@ -173,6 +173,21 @@ export async function retrieveKnowledge(
         left.chunkIndex - right.chunkIndex,
     )
 
+  // 混合检索里向量分数通常整体偏高，纯关键词命中的精确片段容易被挤出
+  // topK。保留关键词第一名作为召回锚点，避免“愿景”这类精确实体词丢失。
+  const keywordAnchors =
+    mode === 'hybrid'
+      ? [...keywordRows]
+          .sort(
+            (left, right) =>
+              right.score - left.score ||
+              left.chunkIndex - right.chunkIndex,
+          )
+          .map((row) => ranked.find((item) => item.id === row.id))
+          .filter((row): row is RetrievedKnowledgeChunk => Boolean(row))
+          .slice(0, 1)
+      : []
+
   let rerankApplied = false
   let rerankModel: string | undefined
   let candidates = ranked
@@ -218,7 +233,9 @@ export async function retrieveKnowledge(
       }
     }
   }
-  const merged = candidates.slice(0, topK)
+  const merged = rerankApplied
+    ? candidates.slice(0, topK)
+    : includeKeywordAnchors(candidates, keywordAnchors, topK)
 
   const maxContextChars = dependencies.maxContextChars ?? 12_000
   const selected: RetrievedKnowledgeChunk[] = []
@@ -332,6 +349,25 @@ function mergeRetrievalRows(
 
 function maxScore(rows: RetrievedKnowledgeChunk[]) {
   return rows.reduce((maximum, row) => Math.max(maximum, row.score), 0)
+}
+
+function includeKeywordAnchors(
+  rows: RetrievedKnowledgeChunk[],
+  anchors: RetrievedKnowledgeChunk[],
+  topK: number,
+) {
+  const limit = Math.min(20, Math.max(1, topK))
+  const selected = rows.slice(0, limit)
+  for (const anchor of anchors) {
+    if (selected.some((row) => row.id === anchor.id)) continue
+    if (selected.length >= limit) selected.pop()
+    selected.push(anchor)
+  }
+  return selected.sort(
+    (left, right) =>
+      right.score - left.score ||
+      left.chunkIndex - right.chunkIndex,
+  )
 }
 
 function describeLocation(metadata: Record<string, unknown>) {

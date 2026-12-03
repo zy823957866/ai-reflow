@@ -6,6 +6,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
 import { AppError } from '@ai-reflow/core'
 import type { DatabaseClient } from '../client'
+import { BOUND_CREDENTIAL_REF } from '../../secrets'
 import {
   allowPrivateMcpEndpoints,
   assertMcpEndpointProtocolAllowed,
@@ -13,6 +14,7 @@ import {
 } from '../../mcp-market/normalize'
 import {
   readMcpSecret,
+  resolveManagedMcpKey,
   resolveSecretReference,
   storeMcpSecret,
 } from './credential-store'
@@ -35,6 +37,8 @@ export interface McpConnectionRow {
   auth_type: string
   credential_id: string | null
   credential_name: string | null
+  credential_hint: string | null
+  credential_metadata: Record<string, unknown> | null
   headers: Record<string, string>
   allowed_hosts: string[]
   tool_allowlist: string[]
@@ -75,20 +79,6 @@ interface McpToolRow {
   latency_ms: number | null
 }
 
-interface McpCallRow {
-  public_id: string
-  direction: 'outbound' | 'inbound'
-  server_public_id: string | null
-  tool_name: string
-  run_public_id: string | null
-  client_id: string | null
-  status: 'started' | 'succeeded' | 'failed' | 'cancelled'
-  error_code: string | null
-  duration_ms: number | null
-  metadata: Record<string, unknown>
-  created_at: Date
-}
-
 export interface McpServerInput {
   name: string
   slug: string
@@ -117,7 +107,8 @@ export interface McpProvisioningInput {
   transport: 'streamable-http' | 'sse'
   endpoint: string
   endpointIsSecret?: boolean
-  authType?: 'none' | 'bearer' | 'custom-header'
+  authType?: 'none' | 'bearer' | 'api-key' | 'custom-header'
+  keyId?: string
   token?: string
   headers?: Record<string, string>
   allowlist?: string[]
@@ -310,8 +301,17 @@ export class McpRepository {
           entryId: input.marketEntryId,
         })
       : null
-    const authType = input.authType ?? 'none'
+    let authType = input.authType ?? 'none'
     let authCredentialId: string | null = input.authCredentialId ?? null
+    if (input.keyId) {
+      const key = await resolveManagedMcpKey(
+        transaction,
+        this.userId,
+        input.keyId,
+      )
+      authType = key.authType
+      authCredentialId = key.id
+    }
     if (authType !== 'none') {
       if (!authCredentialId) {
         const value = authType === 'custom-header'
@@ -546,22 +546,36 @@ export class McpRepository {
     endpoint?: string | null
     command?: string | null
     secretRef?: string | null
+    keyId?: string | null
   }) {
     return this.sql.begin(async (transaction) => {
       const existing = await this.require(serverId, transaction)
-      const credentialId = input.secretRef === null
-        ? null
-        : input.secretRef
-          ? await resolveSecretReference(
-              transaction,
-              this.userId,
-              input.secretRef,
-              {
-                source: input.name ?? existing.name,
-                kind: credentialKind(input.authType ?? existing.auth_type),
-              },
-            )
-          : existing.credential_id
+      let authType = input.authType ?? existing.auth_type
+      let credentialId = existing.credential_id
+      if (input.keyId) {
+        const key = await resolveManagedMcpKey(
+          transaction,
+          this.userId,
+          input.keyId,
+        )
+        authType = key.authType
+        credentialId = key.id
+      } else if (input.keyId === null || input.authType === 'none') {
+        authType = 'none'
+        credentialId = null
+      } else if (input.secretRef === null) {
+        credentialId = null
+      } else if (input.secretRef) {
+        credentialId = await resolveSecretReference(
+          transaction,
+          this.userId,
+          input.secretRef,
+          {
+            source: input.name ?? existing.name,
+            kind: credentialKind(authType),
+          },
+        )
+      }
       const transport = input.transport ?? existing.transport
       const endpoint = input.endpoint === undefined ? existing.endpoint : input.endpoint
       const command = input.command === undefined ? existing.command : input.command
@@ -589,7 +603,7 @@ export class McpRepository {
           endpoint = ${endpoint},
           command = ${command},
           args = ${jsonb(transaction, input.args ?? existing.args)},
-          auth_type = ${input.authType ?? existing.auth_type},
+          auth_type = ${authType},
           credential_id = ${credentialId},
           headers = ${jsonb(transaction, input.headers ?? existing.headers)},
           allowed_hosts = ${jsonb(transaction, input.allowlist ?? existing.allowed_hosts)},
@@ -672,13 +686,6 @@ export class McpRepository {
    */
   async test(serverId: string) {
     const server = await this.require(serverId)
-    if (!server.enabled) {
-      throw new AppError({
-        code: 'MCP_SERVER_DISABLED',
-        message: 'MCP Server 已停用，不能测试连接。',
-        status: 409,
-      })
-    }
     if (server.transport === 'stdio') {
       throw new AppError({
         code: 'MCP_STDIO_REQUIRES_WORKER',
@@ -742,14 +749,11 @@ export class McpRepository {
       select
         t.id, t.name, t.title, t.description, t.input_schema, t.output_schema,
         t.annotations, t.schema_hash, t.enabled, t.last_seen_at,
-        count(a.id)::int as call_count,
-        avg(a.duration_ms)::int as latency_ms
+        0::int as call_count,
+        null::int as latency_ms
       from mcp_tools t
-      left join mcp_call_audit a
-        on a.tool_id = t.id and a.user_id = t.user_id
       where t.user_id = ${this.userId}
         and t.server_id = ${server.id}
-      group by t.id
       order by t.name
     `
     return rows.map((row) => ({
@@ -772,7 +776,7 @@ export class McpRepository {
   }
 
   /**
-   * 执行一次不写工作流的 MCP 测试调用，并写入最小化审计。
+   * 执行一次不写工作流的 MCP 测试调用。
    *
    * @param serverId 外部 Server ID。
    * @param toolName 工具原始名称。
@@ -781,13 +785,6 @@ export class McpRepository {
    */
   async callTool(serverId: string, toolName: string, args: Record<string, unknown>) {
     const server = await this.require(serverId)
-    if (!server.enabled) {
-      throw new AppError({
-        code: 'MCP_SERVER_DISABLED',
-        message: 'MCP Server 已停用。',
-        status: 409,
-      })
-    }
     if (server.transport === 'stdio') {
       throw new AppError({
         code: 'MCP_STDIO_REQUIRES_WORKER',
@@ -821,27 +818,15 @@ export class McpRepository {
       })
     }
     validateToolArguments(tool.input_schema, args)
-    const [audit] = await this.sql<Array<{ id: string }>>`
-      insert into mcp_call_audit (
-        user_id, direction, server_id, tool_id, client_id, tool_name,
-        status, metadata
-      )
-      values (
-        ${this.userId}, ${'outbound'}, ${server.id}, ${tool.id},
-        ${'control-plane-test'}, ${tool.name}, ${'started'},
-        ${jsonb(this.sql, { testInvocation: true, workflowRunCreated: false })}
-      )
-      returning id
-    `
     const startedAt = performance.now()
+    let connection: Awaited<ReturnType<McpRepository['connect']>> | undefined
     try {
-      const connection = await this.connect(server)
+      connection = await this.connect(server)
       const result = await connection.client.callTool(
         { name: tool.name, arguments: args },
         undefined,
         { timeout: connection.requestTimeoutMs },
       )
-      await connection.close()
       const durationMs = Math.round(performance.now() - startedAt)
       const envelope = {
         result,
@@ -857,86 +842,16 @@ export class McpRepository {
           status: 502,
         })
       }
-      await this.sql`
-        update mcp_call_audit
-        set
-          status = ${result.isError ? 'failed' : 'succeeded'},
-          error_code = ${result.isError ? 'MCP_TOOL_ERROR' : null},
-          duration_ms = ${durationMs},
-          metadata = ${jsonb(this.sql, {
-            testInvocation: true,
-            workflowRunCreated: false,
-            schemaHash: tool.schema_hash,
-          })}
-        where id = ${audit.id}
-      `
       return envelope
     } catch (error) {
-      const durationMs = Math.round(performance.now() - startedAt)
-      const normalized = normalizeMcpError(error, {
+      throw normalizeMcpError(error, {
         code: 'MCP_CALL_ERROR',
         message: 'MCP 工具调用失败。',
         details: { serverId, toolName },
       })
-      await this.sql`
-        update mcp_call_audit
-        set
-          status = 'failed',
-          error_code = ${normalized.code},
-          duration_ms = ${durationMs},
-          metadata = ${jsonb(this.sql, {
-            testInvocation: true,
-            workflowRunCreated: false,
-            schemaHash: tool.schema_hash,
-          })}
-        where id = ${audit.id}
-      `
-      throw normalized
+    } finally {
+      await connection?.close().catch(() => undefined)
     }
-  }
-
-  /**
-   * 查询 MCP 调用审计。
-   *
-   * @param query 方向、状态、工具和客户端筛选。
-   * @returns 已脱敏审计 DTO。
-   */
-  async calls(query: {
-    direction?: string
-    status?: string
-    tool?: string
-    client?: string
-    limit?: number
-  } = {}) {
-    const rows = await this.sql<McpCallRow[]>`
-      select
-        a.id as public_id, a.direction, m.public_id as server_public_id,
-        a.tool_name, r.public_id as run_public_id, a.client_id, a.status,
-        a.error_code, a.duration_ms, a.metadata, a.created_at
-      from mcp_call_audit a
-      left join mcp_connections m on m.id = a.server_id
-      left join runs r on r.id = a.run_id
-      where a.user_id = ${this.userId}
-        ${query.direction ? this.sql`and a.direction = ${query.direction}` : this.sql``}
-        ${query.status ? this.sql`and a.status = ${query.status}` : this.sql``}
-        ${query.tool ? this.sql`and a.tool_name = ${query.tool}` : this.sql``}
-        ${query.client ? this.sql`and a.client_id = ${query.client}` : this.sql``}
-      order by a.created_at desc
-      limit ${Math.min(200, Math.max(1, query.limit ?? 100))}
-    `
-    return rows.map((row) => ({
-      id: row.public_id,
-      direction: row.direction,
-      serverId: row.server_public_id ?? undefined,
-      toolName: row.tool_name,
-      runId: row.run_public_id ?? undefined,
-      clientId: row.client_id ?? undefined,
-      status: row.status,
-      errorCode: row.error_code ?? undefined,
-      durationMs: row.duration_ms ?? undefined,
-      metadata: row.metadata,
-      at: iso(row.created_at)!,
-    }))
   }
 
   /**
@@ -970,7 +885,10 @@ export class McpRepository {
       select
         m.id, m.public_id, m.scope_type, m.scope_id, m.name, m.slug, m.description,
         m.transport, m.endpoint, m.command, m.args, m.auth_type,
-        m.credential_id, c.name as credential_name, m.headers, m.allowed_hosts,
+        m.credential_id, c.name as credential_name,
+        c.masked_hint as credential_hint,
+        c.metadata as credential_metadata,
+        m.headers, m.allowed_hosts,
         m.tool_allowlist, m.timeouts, m.retry_policy, m.enabled,
         m.health_status, m.last_checked_at, m.market_entry_id,
         m.market_version, m.install_source, m.manifest_hash,
@@ -978,15 +896,14 @@ export class McpRepository {
         m.endpoint_credential_id, m.endpoint_is_secret, m.endpoint_label,
         m.created_at, m.updated_at,
         count(distinct t.id)::int as tool_count,
-        count(a.id)::int as call_count,
-        avg(a.duration_ms)::int as latency_ms
+        0::int as call_count,
+        null::int as latency_ms
       from mcp_connections m
       left join credentials c on c.id = m.credential_id
       left join mcp_tools t on t.server_id = m.id
-      left join mcp_call_audit a on a.server_id = m.id
       where m.user_id = ${this.userId}
         ${serverId ? reader`and m.public_id = ${serverId}` : reader``}
-      group by m.id, c.name
+      group by m.id, c.id, c.name
       order by m.created_at
     `
   }
@@ -1186,6 +1103,12 @@ export function toMcpConnectionDto(row: McpConnectionRow) {
       ? `secret://workspace/${row.credential_name}`
       : undefined,
     authType: row.auth_type,
+    managedKeyId: row.credential_metadata?.type === 'mcp-auth'
+      && row.credential_metadata.managed === true
+      ? row.credential_id ?? undefined
+      : undefined,
+    credentialMask: row.credential_hint ?? undefined,
+    hasCredential: Boolean(row.credential_id),
     headers: row.headers,
     allowlist: row.allowed_hosts,
     toolAllowlist: row.tool_allowlist,
@@ -1410,7 +1333,13 @@ async function resolveMcpHeaders(
   const headers = new Headers()
   for (const [key, value] of Object.entries(server.headers ?? {})) {
     if (!value) continue
-    headers.set(key, normalizeAuthHeader(key, resolveHeaderSecret(String(value))))
+    headers.set(
+      key,
+      normalizeAuthHeader(
+        key,
+        await resolveHeaderSecret(String(value), server, sql, userId),
+      ),
+    )
   }
   if (server.auth_type === 'none') return headers
   if (headers.has('authorization') || headers.has('x-api-key')) return headers
@@ -1483,12 +1412,35 @@ function parseHeaderRecord(value: string) {
 /**
  * 解析单个请求头里的凭据引用。
  *
- * 控制面只支持 `secret://env/NAME`；其它来源明确报错，避免把引用原文发到远端。
+ * 支持 `secret://env/NAME` 与 `secret://credential/self`（连接自身绑定的
+ * 托管密钥）；其它来源明确报错，避免把引用原文发到远端。
  *
  * @param value 请求头值。
+ * @param server 连接行，用于定位绑定密钥。
+ * @param sql 数据库连接或事务。
+ * @param userId 当前 workspace 内部 ID。
  * @returns 明文请求头值。
  */
-function resolveHeaderSecret(value: string) {
+async function resolveHeaderSecret(
+  value: string,
+  server: McpConnectionRow,
+  sql: DatabaseClient,
+  userId: string,
+) {
+  if (value === BOUND_CREDENTIAL_REF) {
+    const bound = server.credential_id
+      ? await readMcpSecret(sql, userId, server.credential_id, 'mcp-auth')
+      : null
+    if (!bound) {
+      throw new AppError({
+        code: 'MCP_CREDENTIAL_UNRESOLVED',
+        message: '请求头引用了连接绑定的密钥，但该连接尚未绑定可用密钥。',
+        status: 503,
+        retryable: true,
+      })
+    }
+    return bound
+  }
   if (!value.startsWith('secret://')) return value
   const match = /^secret:\/\/env\/([A-Za-z_][A-Za-z0-9_]*)$/.exec(value)
   if (!match) {
@@ -1610,17 +1562,34 @@ function normalizeMcpError(
 ) {
   if (error instanceof AppError) return error
   const message = error instanceof Error ? error.message : String(error)
+  const reason = redactMcpErrorReason(message)
   const timeout =
     (error instanceof Error && error.name === 'TimeoutError') ||
     /timeout|timed out|ETIMEDOUT/i.test(message)
+  const unauthorized = !timeout
+    && /unauthori[sz]ed|authorization|access token|\b401\b/i.test(message)
+  if (unauthorized) {
+    return new AppError({
+      code: 'MCP_AUTHORIZATION_REQUIRED',
+      message: '该 MCP Server 需要授权：上游要求提供访问令牌，请在「认证与密钥」中绑定密钥后重试。',
+      status: 502,
+      retryable: false,
+      details: {
+        ...fallback.details,
+        reason,
+      },
+    })
+  }
   return new AppError({
     code: timeout ? 'MCP_TIMEOUT' : fallback.code,
-    message: timeout ? 'MCP 请求超时。' : fallback.message,
+    message: timeout
+      ? 'MCP 请求超时。'
+      : `${fallback.message}${reason ? `原因：${reason}` : ''}`,
     status: timeout ? 504 : 502,
     retryable: true,
     details: {
       ...fallback.details,
-      reason: redactMcpErrorReason(message),
+      reason,
     },
   })
 }

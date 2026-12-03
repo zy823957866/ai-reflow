@@ -48,6 +48,7 @@ export interface AgentMessageRow {
   user_id: string
   conversation_id: string
   invocation_id: string | null
+  invocation_public_id?: string | null
   seq: number
   role: 'user' | 'assistant' | 'system'
   content: Record<string, unknown>
@@ -120,7 +121,7 @@ export function toAgentMessageDto(row: AgentMessageRow) {
   return {
     id: row.public_id,
     conversationId: row.conversation_id,
-    invocationId: row.invocation_id,
+    invocationId: row.invocation_public_id ?? row.invocation_id,
     seq: row.seq,
     role: row.role,
     content:
@@ -351,6 +352,22 @@ export class AgentConversationRepository {
   }
 
   /**
+   * 删除会话及其消息、invocation 记录。
+   *
+   * @param conversationId 外部会话 ID。
+   * @returns 删除确认。
+   */
+  async remove(conversationId: string) {
+    const row = await this.require(conversationId)
+    await this.sql`
+      delete from agent_conversations
+      where user_id = ${this.userId}
+        and id = ${row.id}
+    `
+    return { deleted: true as const }
+  }
+
+  /**
    * 分页读取会话消息。
    * @param conversationId 外部会话 ID。
    * @param afterSeq 只读取该序号之后的消息。
@@ -360,12 +377,13 @@ export class AgentConversationRepository {
   async messages(conversationId: string, afterSeq = 0, limit = 200) {
     const conversation = await this.require(conversationId)
     const rows = await this.sql<AgentMessageRow[]>`
-      select *
-      from agent_messages
-      where user_id = ${this.userId}
-        and conversation_id = ${conversation.id}
-        and seq > ${afterSeq}
-      order by seq
+      select m.*, i.public_id as invocation_public_id
+      from agent_messages m
+      left join agent_invocations i on i.id = m.invocation_id
+      where m.user_id = ${this.userId}
+        and m.conversation_id = ${conversation.id}
+        and m.seq > ${afterSeq}
+      order by m.seq
       limit ${Math.min(500, Math.max(1, limit))}
     `
     return rows.map(toAgentMessageDto)
@@ -502,11 +520,12 @@ export class AgentConversationRepository {
           where id = ${conversation.id}
         `
         const messages = await transaction<AgentMessageRow[]>`
-          select *
-          from agent_messages
-          where conversation_id = ${conversation.id}
-            and public_id in (${userPublicId}, ${assistantPublicId})
-          order by seq
+          select m.*, i.public_id as invocation_public_id
+          from agent_messages m
+          left join agent_invocations i on i.id = m.invocation_id
+          where m.conversation_id = ${conversation.id}
+            and m.public_id in (${userPublicId}, ${assistantPublicId})
+          order by m.seq
         `
         return {
           conversationId,

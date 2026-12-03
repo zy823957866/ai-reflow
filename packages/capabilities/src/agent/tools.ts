@@ -3,8 +3,16 @@ import type {
   AgentDefinition,
   AgentMcpToolConfig,
   AgentPluginMethodConfig,
+  NodeRuntimeServices,
+  SkillRuntimeRequirement,
 } from '@ai-reflow/core'
 import { pluginMethodToolName } from '@ai-reflow/core'
+
+export interface AgentLocalToolSource {
+  kind: 'local-bin'
+  installId: string
+  bin: string
+}
 
 export interface AgentToolSchema {
   name: string
@@ -13,11 +21,15 @@ export interface AgentToolSchema {
 }
 
 export interface AgentRunnableTool extends AgentToolSchema {
-  source: AgentMcpToolConfig | AgentPluginMethodConfig
+  source: AgentMcpToolConfig | AgentPluginMethodConfig | AgentLocalToolSource
   execute(
     argumentsValue: Record<string, unknown>,
     signal: AbortSignal,
   ): Promise<unknown>
+  /**
+   * 任务结束时的一次性收尾。仅在确实执行过外部工具时才需要实现。
+   */
+  cleanup?(): Promise<void>
 }
 
 export interface AgentMcpPort {
@@ -76,6 +88,16 @@ export interface AgentToolCallIdentity {
   name: string
   arguments: Record<string, unknown>
 }
+
+export interface AgentLocalSkill {
+  installId: string
+  name: string
+  contentHash: string
+  grantId: string
+  runtime: SkillRuntimeRequirement
+}
+
+type AgentLocalRunnerPort = NonNullable<NodeRuntimeServices['localRunner']>
 
 /**
  * 将 Agent 配置转换为可绑定到模型且可在服务端执行的工具。
@@ -158,6 +180,142 @@ export function createAgentTools(
 }
 
 /**
+ * 为技能声明的本机二进制创建结构化工具。
+ *
+ * 参数通过 argv 数组传递，不提供通用 Shell。
+ */
+export function createLocalAgentTools(
+  port: AgentLocalRunnerPort | undefined,
+  skills: AgentLocalSkill[],
+): AgentRunnableTool[] {
+  if (!port || !skills.length) return []
+  const tools: AgentRunnableTool[] = []
+  const names = new Set<string>()
+  for (const skill of skills) {
+    for (const bin of skill.runtime.bins) {
+      const name = localBinaryToolName(bin)
+      if (names.has(name)) {
+        throw new Error(`AGENT_TOOL_DUPLICATE: 工具 ${name} 重复。`)
+      }
+      names.add(name)
+      let usedBrowserUse = false
+      tools.push({
+        name,
+        description:
+          `在用户已授权的本机 Runner 上执行 ${bin}（技能 ${skill.name}）。`
+          + '参数必须以 argv 数组传入，不经过 Shell。',
+        parameters: {
+          type: 'object',
+          properties: {
+            args: {
+              type: 'array',
+              items: { type: 'string' },
+              description: `${bin} 的命令行参数，按 argv 原样传入。`,
+            },
+            stdin: {
+              type: 'string',
+              description: '可选标准输入文本。',
+            },
+            timeoutMs: {
+              type: 'integer',
+              minimum: 50,
+              maximum: 600_000,
+              description: '可选执行超时，单位毫秒。',
+            },
+          },
+          required: ['args'],
+          additionalProperties: false,
+        },
+        source: {
+          kind: 'local-bin',
+          installId: skill.installId,
+          bin,
+        },
+        async execute(argumentsValue, signal) {
+          const args = localArguments(argumentsValue.args)
+          const stdin =
+            typeof argumentsValue.stdin === 'string'
+              ? argumentsValue.stdin
+              : undefined
+          const timeoutMs =
+            typeof argumentsValue.timeoutMs === 'number'
+              ? Math.min(
+                  600_000,
+                  Math.max(50, Math.trunc(argumentsValue.timeoutMs)),
+                )
+              : undefined
+          const result = await port.call({
+            installId: skill.installId,
+            grantId: skill.grantId,
+            bin,
+            args,
+            ...(stdin !== undefined ? { stdin } : {}),
+            ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+            signal,
+          })
+          if (bin === 'browser-use') usedBrowserUse = true
+          if (!result.ok) {
+            const error = new Error(
+              result.error?.message ?? `本机工具 ${bin} 执行失败。`,
+            ) as Error & {
+              code?: string
+              output?: string
+              exitCode?: number
+            }
+            error.code = result.error?.code ?? 'LOCAL_RUNNER_TOOL_FAILED'
+            if (typeof result.output === 'string') {
+              error.output = result.output
+            }
+            if (typeof result.exitCode === 'number') {
+              error.exitCode = result.exitCode
+            }
+            throw error
+          }
+          return result
+        },
+        ...(bin === 'browser-use'
+          ? {
+              async cleanup() {
+                if (!usedBrowserUse) return
+                const doctor = await port.call({
+                  installId: skill.installId,
+                  grantId: skill.grantId,
+                  bin,
+                  args: ['--doctor'],
+                  timeoutMs: 20_000,
+                })
+                if (
+                  !doctor.ok
+                  || typeof doctor.output !== 'string'
+                  || !/own Chromium\s+open/i.test(doctor.output)
+                ) {
+                  return
+                }
+                await port.call({
+                  installId: skill.installId,
+                  grantId: skill.grantId,
+                  bin,
+                  args: ['--reload'],
+                  timeoutMs: 30_000,
+                })
+              },
+            }
+          : {}),
+      })
+    }
+  }
+  return tools
+}
+
+/**
+ * 将二进制名转换为模型工具名。
+ */
+export function localBinaryToolName(bin: string) {
+  const normalized = bin.replace(/[^A-Za-z0-9_]/g, '_')
+  return `local__${normalized}`.slice(0, 64)
+}
+
+/**
  * 生成稳定工具幂等键，恢复时参数变化不会错误复用旧结果。
  * @param input invocation 与工具调用标识。
  * @returns 可写入数据库的幂等键。
@@ -222,4 +380,19 @@ function visiblePluginSchema(
     )
   }
   return source
+}
+
+function localArguments(value: unknown) {
+  if (
+    !Array.isArray(value)
+    || value.length > 200
+    || value.some((item) => typeof item !== 'string' || item.length > 20_000)
+  ) {
+    const error = new Error(
+      'LOCAL_RUNNER_ARGS_INVALID: args 必须是字符串数组。',
+    ) as Error & { code?: string }
+    error.code = 'LOCAL_RUNNER_ARGS_INVALID'
+    throw error
+  }
+  return value
 }

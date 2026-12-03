@@ -4,7 +4,9 @@
       v-model:nodes="nodes"
       v-model:edges="edges"
       :node-types="nodeTypes"
+      :edge-types="edgeTypes"
       :fit-view-on-init="true"
+      :only-render-visible-elements="true"
       :min-zoom="0.25"
       :max-zoom="1.8"
       :default-viewport="{ x: 0, y: 0, zoom: 0.86 }"
@@ -37,7 +39,7 @@
         <Button variant="ghost" size="icon-sm" title="放大" @click="zoomIn"><Plus :size="15" /></Button>
         <Button variant="ghost" size="icon-sm" title="适应视图" @click="fitView"><Maximize2 :size="15" /></Button>
         <span class="toolbar-separator" />
-        <Button variant="outline" class="tool-btn !border-ink !bg-ink !text-white" @click="$emit('open-palette')"><Plus :size="14" /> 添加节点</Button>
+        <Button variant="outline" class="tool-btn !border-ink !bg-ink !text-white" @click="openPickerFromToolbar($event)"><Plus :size="14" /> 添加节点</Button>
       </Panel>
       <Panel position="bottom-center" class="canvas-help">
         拖动画布平移 · 滚轮缩放 · 从节点端口拖出连线
@@ -47,7 +49,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, markRaw, ref, watch } from 'vue'
+import { computed, markRaw, onUnmounted, ref, watch } from 'vue'
 import {
   Background,
   MiniMap,
@@ -55,6 +57,7 @@ import {
   VueFlow,
   type Connection,
   type Edge as FlowEdge,
+  type EdgeTypesObject,
   type Node as FlowNode,
   setupVueFlow,
 } from '@xyflow/vue'
@@ -66,7 +69,12 @@ import {
   Undo2,
 } from 'lucide-vue-next'
 import { Button } from '@ai-reflow/ui'
-import { getEdgeRegistration, getNodeRegistration, getNodeRegistrations } from '@/shared/registry'
+import {
+  getEdgeRegistration,
+  getNodeRegistration,
+  getNodeRegistrations,
+  onNodeRegistryChange,
+} from '@/shared/registry'
 import type {
   NodeRunStatus,
   WorkflowDefinition,
@@ -74,6 +82,15 @@ import type {
   WorkflowNode,
 } from '@/shared/types'
 import GenericNodeCard from './GenericNodeCard.vue'
+import InsertableEdge from './InsertableEdge.vue'
+
+interface PickerAnchor {
+  clientX: number
+  clientY: number
+  flowX: number
+  flowY: number
+  edgeId?: string
+}
 
 const props = defineProps<{
   definition: WorkflowDefinition
@@ -92,7 +109,7 @@ const emit = defineEmits<{
   'pane-click': []
   undo: []
   redo: []
-  'open-palette': []
+  'open-palette': [anchor: PickerAnchor]
   'drop-node': [type: string, x: number, y: number]
 }>()
 
@@ -104,20 +121,35 @@ const {
   zoomOut: flowZoomOut,
   setCenter: flowSetCenter,
   viewport,
+  updateNode: flowUpdateNode,
+  updateNodeData: flowUpdateNodeData,
 } = setupVueFlow()
 const viewportZoom = computed(() => viewport.value.zoom)
 
-const nodeTypes = Object.fromEntries(
-  getNodeRegistrations().map((registration) => [
-    registration.manifest.type,
-    markRaw(registration.component ?? GenericNodeCard),
-  ]),
-)
+/** 从注册表构建节点组件映射。 */
+function buildNodeTypes() {
+  return Object.fromEntries(
+    getNodeRegistrations().map((registration) => [
+      registration.manifest.type,
+      markRaw(registration.component ?? GenericNodeCard),
+    ]),
+  )
+}
+
+const nodeTypes = ref(buildNodeTypes())
+const cleanupNodeTypes = onNodeRegistryChange(() => {
+  nodeTypes.value = buildNodeTypes()
+})
+onUnmounted(cleanupNodeTypes)
+
+const edgeTypes = {
+  insertable: markRaw(InsertableEdge),
+} as unknown as EdgeTypesObject
 
 const defaultEdgeOptions = computed(() => {
   const registration = getEdgeRegistration()
   return {
-    type: 'default',
+    type: 'insertable',
     style: registration.style,
     labelStyle: { fill: '#7A8292', fontSize: 12, fontFamily: 'var(--font-mono)' },
     labelBgStyle: { fill: '#FFFFFF', stroke: '#E4E7EC' },
@@ -155,9 +187,13 @@ function focusNode(nodeId: string) {
   flowSetCenter(node.position.x + 97, node.position.y + 48, { zoom: 1, duration: 260 })
 }
 
-/** 将工作流定义转换为 Vue Flow 节点模型。 */
-function buildNodes(): FlowNode[] {
-  return props.definition.nodes.map((node) => ({
+/**
+ * 将单个工作流节点转换为 Vue Flow 节点模型。
+ * @param node 工作流节点。
+ * @returns Vue Flow 节点。
+ */
+function createFlowNode(node: WorkflowNode): FlowNode {
+  return {
     id: node.id,
     type: node.type,
     position: { x: node.x, y: node.y },
@@ -165,9 +201,15 @@ function buildNodes(): FlowNode[] {
       node,
       runStatus: props.runStatuses?.[node.id] ?? 'pending',
       hasError: props.validationErrors?.some((error) => error.nodeId === node.id),
+      color: getNodeRegistration(node.type)?.manifest.color ?? '#C6CBD4',
     },
     selected: props.selectedNodeIds.includes(node.id),
-  }))
+  }
+}
+
+/** 将工作流定义转换为 Vue Flow 节点模型。 */
+function buildNodes(): FlowNode[] {
+  return props.definition.nodes.map(createFlowNode)
 }
 
 /** 将工作流定义转换为 Vue Flow 边模型。 */
@@ -180,39 +222,119 @@ function buildEdges(): FlowEdge[] {
       target: edge.target,
       sourceHandle: edge.sourceHandle,
       targetHandle: edge.targetHandle,
-      type: 'default',
+      type: 'insertable',
       label: edge.label,
       animated: registration.animated,
       style: registration.style,
+      labelShowBg: true,
       labelStyle: { fill: '#6E7687', fontSize: 12, fontFamily: 'var(--font-mono)' },
       labelBgStyle: { fill: '#FBFAFF', stroke: '#DAD5FF' },
       labelBgPadding: [5, 3],
       labelBgBorderRadius: 4,
       markerEnd: registration.markerEnd ? { type: 'arrowclosed', color: '#8F87D8' } : undefined,
+      data: {
+        onInsert: (anchor: PickerAnchor) => emit('open-palette', anchor),
+      },
     }
   })
 }
 
-/** 工作流定义变化时同步画布节点与连线。 */
-function syncFromDefinition() {
-  nodes.value = buildNodes()
-  edges.value = buildEdges()
+/** 仅在节点增删时重建节点集合，避免配置输入触发全画布重绘。 */
+function syncNodeStructure() {
+  const existing = new Map(nodes.value.map((node) => [String(node.id), node]))
+  const next = props.definition.nodes.map(
+    (node) => existing.get(node.id) ?? createFlowNode(node),
+  )
+  const changed =
+    next.length !== nodes.value.length ||
+    next.some((node, index) => node !== nodes.value[index])
+  if (changed) nodes.value = next
+}
+
+/** 撤销、重做或外部定位后，只更新发生位移的节点。 */
+function syncNodePositions() {
+  const byId = new Map(nodes.value.map((node) => [String(node.id), node]))
+  for (const node of props.definition.nodes) {
+    const flowNode = byId.get(node.id)
+    if (!flowNode) continue
+    if (flowNode.position.x === node.x && flowNode.position.y === node.y) continue
+    flowNode.position = { x: node.x, y: node.y }
+    flowUpdateNode(node.id, { position: { x: node.x, y: node.y } })
+  }
+}
+
+/** 同步选中态，不重建节点组件。 */
+function syncSelection() {
+  const selected = new Set(props.selectedNodeIds)
+  for (const node of nodes.value) {
+    const nextSelected = selected.has(String(node.id))
+    if (node.selected === nextSelected) continue
+    node.selected = nextSelected
+    flowUpdateNode(String(node.id), { selected: nextSelected })
+  }
+}
+
+/** 同步运行状态与校验状态到节点数据。 */
+function syncNodeDecorations() {
+  const byId = new Map(nodes.value.map((node) => [String(node.id), node]))
+  for (const node of props.definition.nodes) {
+    const runStatus = props.runStatuses?.[node.id] ?? 'pending'
+    const hasError = Boolean(
+      props.validationErrors?.some((error) => error.nodeId === node.id),
+    )
+    const flowNode = byId.get(node.id)
+    if (flowNode?.data) {
+      flowNode.data.runStatus = runStatus
+      flowNode.data.hasError = hasError
+    }
+    flowUpdateNodeData(node.id, { runStatus, hasError })
+  }
 }
 
 watch(
   () => props.definition,
-  () => syncFromDefinition(),
-  { deep: true },
+  () => {
+    nodes.value = buildNodes()
+    edges.value = buildEdges()
+  },
 )
 
 watch(
-  () => props.selectedNodeIds,
-  (ids) => {
-    nodes.value = nodes.value.map((node) => ({
-      ...node,
-      selected: ids.includes(String(node.id)),
-    }))
+  () => props.definition.nodes.map((node) => node.id).join('|'),
+  syncNodeStructure,
+)
+
+watch(
+  () => props.definition.nodes.map((node) => `${node.id}:${node.x}:${node.y}`).join('|'),
+  syncNodePositions,
+)
+
+watch(
+  () =>
+    props.definition.edges
+      .map(
+        (edge) =>
+          `${edge.id}:${edge.source}:${edge.target}:${edge.sourceHandle ?? ''}:${edge.targetHandle ?? ''}:${edge.label ?? ''}:${edge.type}`,
+      )
+      .join('|'),
+  () => {
+    edges.value = buildEdges()
   },
+)
+
+watch(
+  () => props.selectedNodeIds.join('|'),
+  syncSelection,
+)
+
+watch(
+  () => JSON.stringify(props.runStatuses ?? {}),
+  syncNodeDecorations,
+)
+
+watch(
+  () => props.validationErrors,
+  syncNodeDecorations,
   { deep: true },
 )
 
@@ -306,12 +428,41 @@ function onDrop(event: DragEvent) {
 }
 
 /**
+ * 返回画布可视区域中心的流坐标。
+ * @returns 流坐标。
+ */
+function getCenterFlowPosition() {
+  const rect = wrapper.value?.getBoundingClientRect()
+  if (!rect) return { x: 0, y: 0 }
+  const { x, y, zoom } = viewport.value
+  return {
+    x: (rect.width / 2 - x) / zoom,
+    y: (rect.height / 2 - y) / zoom,
+  }
+}
+
+/**
+ * 以工具栏按钮为锚点打开节点选择浮层。
+ * @param event 点击事件。
+ */
+function openPickerFromToolbar(event: MouseEvent) {
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  const center = getCenterFlowPosition()
+  emit('open-palette', {
+    clientX: rect.left,
+    clientY: rect.bottom + 6,
+    flowX: center.x,
+    flowY: center.y,
+  })
+}
+
+/**
  * 返回缩略图节点颜色。
  * @param node Vue Flow 节点
  * @returns 注册表声明的节点颜色
  */
 function minimapColor(node: FlowNode) {
-  return getNodeRegistration(props.definition.nodes.find((item) => item.id === node.id)?.type ?? '')?.manifest.color ?? '#C6CBD4'
+  return (node.data?.color as string | undefined) ?? '#C6CBD4'
 }
 
 defineExpose({
@@ -319,6 +470,7 @@ defineExpose({
   zoomIn,
   zoomOut,
   focusNode,
+  getCenterFlowPosition,
 })
 </script>
 
@@ -332,9 +484,7 @@ defineExpose({
 }
 
 .vue-flow {
-  background:
-    radial-gradient(circle at 1px 1px, rgba(139, 147, 163, 0.18) 1px, transparent 0) 0 0 / 18px 18px,
-    var(--canvas);
+  background: var(--canvas);
 }
 
 .canvas-toolbar {

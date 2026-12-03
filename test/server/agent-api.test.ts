@@ -86,6 +86,23 @@ test('duplicate active sends surface CONVERSATION_BUSY', async () => {
   )
 })
 
+test('conversation deletion delegates to the repository', async () => {
+  let deletedId = ''
+  const operations = makeOperations({
+    conversations: {
+      async remove(id: string) {
+        deletedId = id
+        return { deleted: true }
+      },
+    } as never,
+  })
+
+  assert.deepEqual(await operations.deleteConversation('conv_1'), {
+    deleted: true,
+  })
+  assert.equal(deletedId, 'conv_1')
+})
+
 test('invocation cancel is idempotent at the API boundary', async () => {
   let calls = 0
   const operations = makeOperations({

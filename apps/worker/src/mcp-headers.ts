@@ -3,6 +3,7 @@ import {
   NodeExecutionError,
 } from '@ai-reflow/core'
 import {
+  BOUND_CREDENTIAL_REF,
   isSecretRef,
   normalizeAuthHeader,
   resolveMcpEnvToken,
@@ -16,6 +17,7 @@ import {
  *
  * @param server 连接行。
  * @param env 环境变量来源。
+ * @param options 读取连接绑定密钥的回调。
  * @returns 可直接发送的请求头。
  */
 export async function resolveMcpRequestHeaders(server: {
@@ -23,7 +25,10 @@ export async function resolveMcpRequestHeaders(server: {
   headers: Record<string, string> | null
   auth_type: string
   credential_name: string | null
-}, env: NodeJS.ProcessEnv = process.env): Promise<Record<string, string>> {
+}, env: NodeJS.ProcessEnv = process.env, options: {
+  /** 读取连接绑定密钥的明文；未绑定或不可读时返回 null。 */
+  readBoundCredential?: () => Promise<string | null>
+} = {}): Promise<Record<string, string>> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     Accept: 'application/json, text/event-stream',
@@ -37,6 +42,20 @@ export async function resolveMcpRequestHeaders(server: {
           message: `MCP 请求头 ${key} 必须使用 secret:// 引用。`,
           status: 422,
         })
+      }
+      if (text === BOUND_CREDENTIAL_REF) {
+        const bound = options.readBoundCredential
+          ? await options.readBoundCredential()
+          : null
+        if (!bound) {
+          throw new AppError({
+            code: 'MCP_CREDENTIAL_UNRESOLVED',
+            message: '请求头引用了连接绑定的密钥，但该连接尚未绑定可用密钥。',
+            status: 503,
+          })
+        }
+        headers[key] = normalizeAuthHeader(key, bound)
+        continue
       }
       const resolved = await resolveSecretRef(text, env)
       headers[key] = normalizeAuthHeader(key, resolved)

@@ -109,6 +109,10 @@ export class AgentApiOperations {
     )
   }
 
+  deleteConversation(id: string) {
+    return this.repositories.conversations.remove(id)
+  }
+
   messages(id: string, query: Record<string, string>) {
     return this.repositories.conversations.messages(
       id,
@@ -141,6 +145,16 @@ export class AgentApiOperations {
 
   getInvocation(id: string) {
     return this.repositories.invocations.get(id)
+  }
+
+  listInvocations(query: Record<string, string>) {
+    return this.repositories.invocations.list({
+      ...(query.conversationId
+        ? { conversationId: query.conversationId }
+        : {}),
+      ...(query.status ? { status: query.status } : {}),
+      limit: Number(query.limit ?? 100),
+    })
   }
 
   invocationEvents(

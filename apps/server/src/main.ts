@@ -34,9 +34,13 @@ import {
   createModelConnectionSchema,
   discoverModelConnectionSchema,
   knowledgeSearchSchema,
-  mcpAccessTokenCreateSchema,
+  localRunnerCompleteSchema,
+  localRunnerHeartbeatSchema,
+  localRunnerPairSchema,
   mcpConnectFromPlanSchema,
   mcpConnectPlanSchema,
+  mcpManagedKeyCreateSchema,
+  mcpManagedKeyUpdateSchema,
   mcpManualConnectionSchema,
   mcpToolCallSchema,
   modelSettingSelectorSchema,
@@ -51,6 +55,7 @@ import {
   skillInstallPlanInputSchema,
   skillInstallUpdateSchema,
   skillMountInputSchema,
+  skillRuntimeGrantSchema,
   skillSourceInputSchema,
   skillUpgradePlanInputSchema,
   templateClonePlanSchema,
@@ -59,17 +64,9 @@ import {
   updateMcpServerSchema,
   updateModelConnectionSchema,
   updateWorkflowSchema,
-  workflowMcpExposureSchema,
-  workflowMcpTokenRotationSchema,
   type WorkflowDefinition,
 } from '@ai-reflow/core'
-import { Server } from '@modelcontextprotocol/sdk/server/index.js'
-import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
-import {
-  CallToolRequestSchema,
-  ListToolsRequestSchema,
-} from '@modelcontextprotocol/sdk/types.js'
-import type { IncomingMessage, ServerResponse } from 'node:http'
+import type { ServerResponse } from 'node:http'
 import type { ZodType } from 'zod'
 import {
   AgentConversationRepository,
@@ -78,7 +75,7 @@ import {
   CatalogRepository,
   KnowledgeIngestRepository,
   KnowledgeRepository,
-  McpExposureRepository,
+  LocalRunnerRepository,
   McpMarketRepository,
   McpRepository,
   ModelRepository,
@@ -89,14 +86,17 @@ import {
   WorkflowRepository,
   UserRepository,
   configureOutboundProxy,
+  createManagedMcpKey,
   createObjectStorage,
   createDatabase,
   debugPluginMethod,
   ensureDifyPluginInstalled,
+  listManagedMcpKeys,
   loadEnvironment,
-  resolveMcpRequestUserId,
+  removeManagedMcpKey,
+  revealManagedMcpKey,
+  updateManagedMcpKey,
   verifyPassword,
-  type AuthenticatedMcpExposure,
   type DatabaseClient,
   type UserDto,
 } from '@ai-reflow/platform'
@@ -142,6 +142,7 @@ import {
   buildSkillImportPreview,
   buildSkillUpdatePreview,
 } from './skill-import'
+import { resolveSkillImportToken } from './skill-import-auth'
 import { listWebSkills } from './skills-sh-catalog'
 import {
   assertAdmin,
@@ -538,6 +539,177 @@ class UsersController {
 }
 
 /**
+ * 当前登录用户的本机 Runner 管理与技能执行授权接口。
+ */
+@Controller('api')
+class LocalRunnersController {
+  /**
+   * 注入数据库和当前请求。
+   *
+   * @param database 数据库服务。
+   * @param request 已由 AuthGuard 认证的请求。
+   */
+  constructor(
+    @Inject(DatabaseService) private readonly database: DatabaseService,
+    @Inject(REQUEST) private readonly request: AuthenticatedRequest,
+  ) {}
+
+  /**
+   * 创建一次性配对码。
+   *
+   * @returns 配对码与过期时间。
+   */
+  @Post('local-runners/pairing-codes')
+  @HttpCode(201)
+  createPairingCode() {
+    return this.repository().createPairingCode()
+  }
+
+  /**
+   * 用一次性配对码注册本机 Runner。
+   *
+   * @param body 配对码、名称和设备能力。
+   * @returns Runner 标识与一次性返回的 token。
+   */
+  @Post('local-runners/pair')
+  @HttpCode(201)
+  pair(@Body() body: unknown) {
+    return LocalRunnerRepository.pairWithCode(
+      this.database.sql,
+      parseBody(localRunnerPairSchema, body),
+    )
+  }
+
+  /**
+   * 查询当前用户的 Runner。
+   *
+   * @returns Runner 摘要或空值。
+   */
+  @Get('local-runners/current')
+  current() {
+    return this.repository().current()
+  }
+
+  /**
+   * 撤销当前用户 Runner 和全部本地执行授权。
+   *
+   * @returns 撤销确认。
+   */
+  @Delete('local-runners/current')
+  revoke() {
+    return this.repository().revoke()
+  }
+
+  /**
+   * 创建当前用户的 Runner 仓库。
+   *
+   * @returns Runner 仓库。
+   */
+  private repository() {
+    if (!this.request.authUser) {
+      throw new AppError({
+        code: 'UNAUTHENTICATED',
+        message: '请先登录。',
+        status: 401,
+      })
+    }
+    return new LocalRunnerRepository(
+      this.database.sql,
+      this.request.authUser.id,
+    )
+  }
+}
+
+/**
+ * 本机 Runner 使用独立 Bearer token 领取和回传任务。
+ */
+@Controller('api')
+class LocalRunnerController {
+  /**
+   * 注入数据库和当前请求。
+   *
+   * @param database 数据库服务。
+   * @param request 当前 HTTP 请求。
+   */
+  constructor(
+    @Inject(DatabaseService) private readonly database: DatabaseService,
+    @Inject(REQUEST) private readonly request: AuthenticatedRequest,
+  ) {}
+
+  /**
+   * 更新 Runner 心跳和本机二进制能力。
+   *
+   * @param body Runner 能力清单。
+   * @returns 当前 Runner 摘要。
+   */
+  @Post('local-runner/heartbeat')
+  @HttpCode(200)
+  async heartbeat(@Body() body: unknown) {
+    const identity = await this.identity()
+    const input = parseBody(localRunnerHeartbeatSchema, body)
+    const repository = new LocalRunnerRepository(
+      this.database.sql,
+      identity.userId,
+    )
+    const runner = await repository.heartbeat(
+      identity.runnerId,
+      input.capabilities,
+    )
+    return {
+      runner,
+      allowedBins: await repository.authorizedBins(identity.runnerId),
+      declaredBins: await repository.declaredRuntimeBins(),
+    }
+  }
+
+  /**
+   * 领取属于当前 Runner 的最早任务。
+   *
+   * @returns 待执行任务或 null。
+   */
+  @Post('local-runner/jobs/claim')
+  @HttpCode(200)
+  async claim() {
+    const identity = await this.identity()
+    const job = await new LocalRunnerRepository(
+      this.database.sql,
+      identity.userId,
+    ).claim(identity.runnerId)
+    return { job: job ?? null }
+  }
+
+  /**
+   * 回传任务执行结果。
+   *
+   * @param id 任务外部标识。
+   * @param body 执行结果。
+   * @returns 完成确认。
+   */
+  @Post('local-runner/jobs/:id/result')
+  @HttpCode(200)
+  async complete(@Param('id') id: string, @Body() body: unknown) {
+    const identity = await this.identity()
+    const input = parseBody(localRunnerCompleteSchema, body)
+    return new LocalRunnerRepository(
+      this.database.sql,
+      identity.userId,
+    ).complete(identity.runnerId, id, input.result)
+  }
+
+  /**
+   * 解析并验证 Runner 独立 token。
+   *
+   * @returns Runner 归属用户与 Runner 标识。
+   */
+  private identity() {
+    return LocalRunnerRepository.authenticate(
+      this.database.sql,
+      localRunnerToken(this.request),
+    )
+  }
+}
+
+/**
  * Reflow P0 REST 与 SSE 控制面。
  */
 @Controller('api')
@@ -757,15 +929,6 @@ class ApiController {
   }
 
   /**
-   * 创建入站 MCP 暴露与访问令牌仓库。
-   *
-   * @returns 入站暴露仓库。
-   */
-  private mcpExposures() {
-    return new McpExposureRepository(this.database.sql, this.currentUserId())
-  }
-
-  /**
    * 健康检查。
    * @returns 服务与数据库状态。
    */
@@ -878,6 +1041,15 @@ class ApiController {
   }
 
   /**
+   * 删除会话及其消息与调用记录。
+   * @param id 外部会话 ID。
+   */
+  @Delete('agent-conversations/:id')
+  deleteAgentConversation(@Param('id') id: string) {
+    return this.agentApi().deleteConversation(id)
+  }
+
+  /**
    * 分页读取会话消息。
    * @param id 外部会话 ID。
    * @param query after 与 limit。
@@ -918,6 +1090,15 @@ class ApiController {
     @Body() body: unknown,
   ) {
     return this.agentApi().retryMessage(id, body)
+  }
+
+  /**
+   * 读取会话的 Agent invocation 列表。
+   * @param query 会话、状态与数量筛选。
+   */
+  @Get('agent-invocations')
+  listAgentInvocations(@Query() query: Record<string, string>) {
+    return this.agentApi().listInvocations(query)
   }
 
   /**
@@ -2014,92 +2195,71 @@ class ApiController {
   }
 
   /**
-   * 查询 MCP 出站与入站调用审计。
+   * 查询系统设置中的 MCP 密钥。
    *
-   * @param query 方向、状态、工具、客户端与 limit。
-   * @returns 已脱敏调用记录。
+   * @returns 不含明文和密文的密钥元数据。
    */
-  @Get('mcp/calls')
-  mcpCalls(@Query() query: Record<string, string>) {
-    return this.mcp().calls({
-      direction: query.direction,
-      status: query.status,
-      tool: query.tool,
-      client: query.client,
-      limit: query.limit ? Number(query.limit) : undefined,
-    })
+  @Get('mcp/keys')
+  mcpKeys() {
+    return listManagedMcpKeys(this.database.sql, this.currentUserId())
   }
 
   /**
-   * 查询工作流已绑定发布版本的 MCP 暴露状态。
+   * 读取单个 MCP 密钥明文，仅供编辑表单回显。
    *
-   * @param id 外部工作流 ID。
-   * @returns 工作流摘要与可选暴露配置。
+   * @param id 密钥 ID。
+   * @returns 已解密且可直接用于认证的密钥值。
    */
-  @Get('workflows/:id/mcp-exposure')
-  workflowMcpExposure(@Param('id') id: string) {
-    return this.mcpExposures().getForWorkflow(id)
-  }
-
-  /**
-   * 创建或更新工作流的入站 MCP 暴露。
-   *
-   * 暴露始终绑定不可变发布版本，不会读取或运行草稿。
-   *
-   * @param id 外部工作流 ID。
-   * @param body 发布版本、工具定义、认证与并发限制。
-   * @returns 更新后的暴露 DTO。
-   */
-  @Post('workflows/:id/mcp-exposure')
-  @HttpCode(200)
-  upsertWorkflowMcpExposure(@Param('id') id: string, @Body() body: unknown) {
-    return this.mcpExposures().upsert(
+  @Get('mcp/keys/:id/secret')
+  @Header('Cache-Control', 'no-store')
+  async revealMcpKey(@Param('id') id: string) {
+    const key = await revealManagedMcpKey(
+      this.database.sql,
+      this.currentUserId(),
       id,
-      parseBody(workflowMcpExposureSchema, body),
     )
+    return { key }
   }
 
   /**
-   * 轮换工作流入站令牌并立即使旧令牌失效。
+   * 新增可复用的 MCP 密钥。
    *
-   * @param id 外部工作流 ID。
-   * @param body 新令牌、作用域和可选过期时间。
-   * @returns 不含明文的令牌元数据。
+   * @param body 密钥名称、认证方式与一次性密钥值。
+   * @returns 新建密钥元数据。
    */
-  @Post('workflows/:id/mcp-exposure/rotate-token')
-  @HttpCode(200)
-  rotateWorkflowMcpToken(@Param('id') id: string, @Body() body: unknown) {
-    return this.mcpExposures().rotateToken(
-      id,
-      parseBody(workflowMcpTokenRotationSchema, body),
-    )
-  }
-
-  /**
-   * 查询入站访问凭据元数据，不返回明文、密文或完整摘要。
-   *
-   * @returns 凭据掩码、作用域、关联暴露和状态。
-   */
-  @Get('mcp/access-tokens')
-  mcpAccessTokens() {
-    return this.mcpExposures().accessTokens()
-  }
-
-  /**
-   * 为指定入站暴露创建访问令牌。
-   *
-   * @param body 暴露 ID、新令牌、作用域和可选过期时间。
-   * @returns 不含明文的令牌元数据。
-   */
-  @Post('mcp/access-tokens')
+  @Post('mcp/keys')
   @HttpCode(201)
-  createMcpAccessToken(@Body() body: unknown) {
-    const input = parseBody(mcpAccessTokenCreateSchema, body)
-    return this.mcpExposures().rotateTokenByExposure(input.exposureId, {
-      token: input.token,
-      scopes: input.scopes,
-      expiresAt: input.expiresAt,
-    })
+  createMcpKey(@Body() body: unknown) {
+    const input = parseBody(mcpManagedKeyCreateSchema, body)
+    return this.database.sql.begin((transaction) =>
+      createManagedMcpKey(transaction, this.currentUserId(), input),
+    )
+  }
+
+  /**
+   * 更新 MCP 密钥元数据或替换密钥值。
+   *
+   * @param id 密钥 ID。
+   * @param body 部分更新字段。
+   * @returns 更新后的密钥元数据。
+   */
+  @Patch('mcp/keys/:id')
+  updateMcpKey(@Param('id') id: string, @Body() body: unknown) {
+    const input = parseBody(mcpManagedKeyUpdateSchema, body)
+    return this.database.sql.begin((transaction) =>
+      updateManagedMcpKey(transaction, this.currentUserId(), id, input),
+    )
+  }
+
+  /**
+   * 删除未被连接引用的 MCP 密钥。
+   *
+   * @param id 密钥 ID。
+   * @returns 删除确认。
+   */
+  @Delete('mcp/keys/:id')
+  removeMcpKey(@Param('id') id: string) {
+    return removeManagedMcpKey(this.database.sql, this.currentUserId(), id)
   }
 
   /**
@@ -2631,12 +2791,17 @@ class ApiController {
    * @param body 来源地址与可选 ref。
    */
   @Post('skill-imports/preview')
-  previewSkillImport(@Body() body: unknown) {
+  async previewSkillImport(@Body() body: unknown) {
     const input = parseBody(skillSourceInputSchema, body)
+    const token = await resolveSkillImportToken(
+      this.database.sql,
+      this.currentUserId(),
+    )
     return buildSkillImportPreview({
       repository: this.skills(),
       sourceUrl: input.sourceUrl,
       ref: input.ref,
+      token,
     })
   }
 
@@ -2762,10 +2927,15 @@ class ApiController {
    * @param id 外部安装 ID。
    */
   @Post('skill-installs/:id/check-update')
-  checkSkillUpdate(@Param('id') id: string) {
+  async checkSkillUpdate(@Param('id') id: string) {
+    const token = await resolveSkillImportToken(
+      this.database.sql,
+      this.currentUserId(),
+    )
     return buildSkillUpdatePreview({
       repository: this.skills(),
       installId: id,
+      token,
     })
   }
 
@@ -2793,6 +2963,38 @@ class ApiController {
       id,
       parseBody(skillInstallInputSchema, body),
     )
+  }
+
+  /**
+   * 授权技能声明的本机二进制在本机 Runner 执行。
+   *
+   * @param id 外部安装 ID。
+   * @param body 用户确认的二进制白名单。
+   * @returns 授权标识与范围。
+   */
+  @Post('skill-installs/:id/runtime-grants')
+  @HttpCode(201)
+  grantSkillRuntime(@Param('id') id: string, @Body() body: unknown) {
+    const input = parseBody(skillRuntimeGrantSchema, body)
+    return new LocalRunnerRepository(
+      this.database.sql,
+      this.currentUserId(),
+    ).grantRuntime(id, input.bins)
+  }
+
+  /**
+   * 为技能声明的受支持依赖创建本机安装任务。
+   *
+   * @param id 外部安装 ID。
+   * @returns 排队后的安装任务。
+   */
+  @Post('skill-installs/:id/runtime-install')
+  @HttpCode(202)
+  installSkillRuntime(@Param('id') id: string) {
+    return new LocalRunnerRepository(
+      this.database.sql,
+      this.currentUserId(),
+    ).enqueueRuntimeInstall(id)
   }
 
   /**
@@ -2834,357 +3036,6 @@ class ApiController {
 /**
  * 原生 Node 请求扩展，用于读取 Nest 已解析的 JSON 请求体。
  */
-interface McpHttpRequest extends IncomingMessage {
-  body?: unknown
-}
-
-/**
- * 对外提供 Workflow as MCP Tool 的 Streamable HTTP 端点。
- *
- * 该控制器只负责 MCP 协议适配；认证、版本绑定、运行创建和审计全部委托
- * 给独立入站仓库，避免与出站 Server 生命周期耦合。
- */
-@Controller()
-class McpGatewayController {
-  /**
-   * 注入数据库服务。
-   *
-   * @param database 数据库与 MCP 默认用户。
-   */
-  constructor(@Inject(DatabaseService) private readonly database: DatabaseService) {}
-
-  /**
-   * 接收 MCP Streamable HTTP JSON-RPC 请求。
-   *
-   * @param request 原生 HTTP 请求。
-   * @param response 原生 HTTP 响应。
-   * @param body Nest 已解析的 JSON 请求体。
-   */
-  @Post('mcp')
-  async handleMcp(
-    @Req() request: McpHttpRequest,
-    @Res() response: ServerResponse,
-    @Body() body: unknown,
-  ) {
-    const authorization = requestHeader(request, 'authorization')
-    const apiKey = requestHeader(request, 'x-api-key')
-    let repository = new McpExposureRepository(
-      this.database.sql,
-      this.database.userId,
-    )
-    const config = loadEnvironment()
-    const clientId = requestHeader(request, 'x-ai-reflow-client')
-      ?? requestHeader(request, 'user-agent')
-      ?? 'mcp-client'
-    let exposures: AuthenticatedMcpExposure[]
-    try {
-      const ownerId = await resolveMcpRequestUserId(
-        this.database.sql,
-        authorization,
-        apiKey,
-      )
-      if (ownerId) {
-        repository = new McpExposureRepository(this.database.sql, ownerId)
-      }
-      exposures = await repository.authenticate(
-        authorization,
-        apiKey,
-        config.MCP_ALLOW_UNAUTHENTICATED,
-      )
-    } catch (error) {
-      sendMcpHttpError(response, error)
-      return
-    }
-
-    const server = createMcpServer(repository, exposures, clientId)
-    const transport = new StreamableHTTPServerTransport({
-      sessionIdGenerator: undefined,
-    })
-    const closeSession = () => {
-      void transport.close()
-      void server.close()
-    }
-    response.once('close', closeSession)
-    try {
-      await server.connect(transport)
-      await transport.handleRequest(request, response, body)
-    } catch (error) {
-      if (!response.headersSent) sendMcpHttpError(response, error)
-      else response.end()
-    } finally {
-      if (response.writableEnded) {
-        response.off('close', closeSession)
-        closeSession()
-      }
-    }
-  }
-
-  /**
-   * 明确拒绝无状态的 GET SSE 请求。
-   *
-   * @param _request 原生 HTTP 请求。
-   * @param response 原生 HTTP 响应。
-   */
-  @Get('mcp')
-  mcpGet(_request: IncomingMessage, @Res() response: ServerResponse) {
-    sendMethodNotAllowed(response, 'GET')
-  }
-
-  /**
-   * 明确拒绝删除会话请求。
-   *
-   * @param _request 原生 HTTP 请求。
-   * @param response 原生 HTTP 响应。
-   */
-  @Delete('mcp')
-  mcpDelete(_request: IncomingMessage, @Res() response: ServerResponse) {
-    sendMethodNotAllowed(response, 'DELETE')
-  }
-}
-
-/**
- * 创建单次 MCP 请求使用的协议 Server。
- *
- * @param repository 入站暴露与运行仓库。
- * @param exposures 当前令牌授权的暴露。
- * @param clientId 外部客户端标识。
- * @returns 已注册 `tools/list` 与 `tools/call` 的 MCP Server。
- */
-function createMcpServer(
-  repository: McpExposureRepository,
-  exposures: AuthenticatedMcpExposure[],
-  clientId: string,
-) {
-  const server = new Server(
-    { name: 'ai-reflow', version: '0.1.0' },
-    {
-      capabilities: { tools: {} },
-      instructions:
-        '调用 run_ 前缀工具会创建固定发布版本的生产运行；使用 get_run 与 cancel_run 查询或取消。',
-    },
-  )
-
-  server.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: listMcpTools(exposures),
-  }))
-
-  server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
-    const name = request.params.name
-    const args = asMcpRecord(request.params.arguments)
-    try {
-      if (name === 'get_run') {
-        const runId = requireRunId(args)
-        const run = await repository.getRunScoped(runId, exposures, clientId)
-        return mcpToolResult(run, false, true)
-      }
-      if (name === 'cancel_run') {
-        const runId = requireRunId(args)
-        const run = await repository.cancelRunScoped(runId, exposures, clientId)
-        return mcpToolResult(run, false, true)
-      }
-      const exposure = exposures.find((item) => item.toolName === name)
-      if (!exposure) {
-        return mcpToolFailure({
-          code: 'MCP_TOOL_NOT_FOUND',
-          message: `工具 ${name} 不存在或不在当前令牌作用域内。`,
-        })
-      }
-      const run = await repository.runExposure(
-        exposure,
-        args,
-        clientId,
-        String(extra.requestId),
-      )
-      return mcpToolResult(
-        run,
-        false,
-        exposure.outputMode === 'structured',
-      )
-    } catch (error) {
-      return mcpToolFailure(toMcpError(error))
-    }
-  })
-
-  return server
-}
-
-/**
- * 根据当前令牌作用域构造 `tools/list` 结果。
- *
- * @param exposures 当前令牌授权的暴露。
- * @returns 只包含当前令牌可调用工具的 MCP 工具描述。
- */
-function listMcpTools(exposures: AuthenticatedMcpExposure[]) {
-  const tools: Array<Record<string, unknown>> = exposures
-    .filter((exposure) => exposure.scopes.includes('workflow:run'))
-    .map((exposure) => ({
-      name: exposure.toolName,
-      title: exposure.title,
-      description: exposure.description,
-      inputSchema: normalizeMcpInputSchema(exposure.inputSchema),
-      annotations: {
-        readOnlyHint: false,
-        destructiveHint: true,
-        idempotentHint: false,
-        openWorldHint: true,
-      },
-      _meta: {
-        exposureId: exposure.publicId,
-        workflowId: exposure.workflowPublicId,
-        workflowVersionId: exposure.workflowVersionPublicId,
-        workflowVersion: exposure.workflowVersion,
-        schemaHash: exposure.versionSchemaHash,
-      },
-    }))
-  if (exposures.some((exposure) => exposure.scopes.includes('run:read'))) {
-    tools.push({
-      name: 'get_run',
-      title: '查询 MCP 运行',
-      description: '查询当前访问令牌作用域内的 AI Reflow 运行详情。',
-      inputSchema: runIdInputSchema(),
-      annotations: {
-        readOnlyHint: true,
-        destructiveHint: false,
-        idempotentHint: true,
-        openWorldHint: false,
-      },
-    })
-  }
-  if (exposures.some((exposure) => exposure.scopes.includes('run:cancel'))) {
-    tools.push({
-      name: 'cancel_run',
-      title: '取消 MCP 运行',
-      description: '请求取消当前访问令牌作用域内的 AI Reflow 运行。',
-      inputSchema: runIdInputSchema(),
-      annotations: {
-        readOnlyHint: false,
-        destructiveHint: false,
-        idempotentHint: true,
-        openWorldHint: false,
-      },
-    })
-  }
-  return tools
-}
-
-/**
- * 统一 MCP 输入 schema，保证 `tools/list` 的结构符合协议要求。
- *
- * @param schema 发布版本锁定的 start.inputSchema。
- * @returns 至少包含 object properties 的 JSON Schema。
- */
-function normalizeMcpInputSchema(schema: Record<string, unknown>) {
-  return {
-    ...schema,
-    type: 'object',
-    properties: asMcpRecord(schema.properties),
-  }
-}
-
-/**
- * 构造 runId 参数 schema。
- *
- * @returns `get_run` 与 `cancel_run` 共用的 JSON Schema。
- */
-function runIdInputSchema() {
-  return {
-    type: 'object',
-    properties: {
-      runId: {
-        type: 'string',
-        description: 'AI Reflow 外部运行 ID，例如 run_xxx。',
-      },
-    },
-    required: ['runId'],
-    additionalProperties: false,
-  }
-}
-
-/**
- * 构造标准化 MCP 工具成功结果。
- *
- * @param value 运行 DTO。
- * @param isError 是否为错误结果。
- * @param structured 是否同时返回 structuredContent。
- * @returns MCP `tools/call` 结果。
- */
-function mcpToolResult(
-  value: unknown,
-  isError: boolean,
-  structured: boolean,
-) {
-  const structuredValue = asMcpRecord(value)
-  return {
-    content: [{ type: 'text' as const, text: JSON.stringify(value) }],
-    ...(structured ? { structuredContent: structuredValue } : {}),
-    isError,
-  }
-}
-
-/**
- * 构造标准化 MCP 工具错误结果。
- *
- * @param error 已脱敏错误。
- * @returns 带稳定错误码的 MCP `tools/call` 结果。
- */
-function mcpToolFailure(error: {
-  code: string
-  message: string
-  details?: unknown
-}) {
-  const payload = {
-    error: {
-      code: error.code,
-      message: error.message,
-      details: error.details,
-    },
-  }
-  return {
-    content: [{ type: 'text' as const, text: JSON.stringify(payload) }],
-    structuredContent: payload,
-    isError: true,
-  }
-}
-
-/**
- * 将未知异常映射为可返回给 MCP 客户端的稳定错误。
- *
- * @param error 控制器捕获的异常。
- * @returns 错误码、消息和可选详情。
- */
-function toMcpError(error: unknown) {
-  if (error instanceof AppError) {
-    return {
-      code: error.code,
-      message: error.message,
-      details: error.details,
-    }
-  }
-  console.error('MCP 工具调用失败', error)
-  return {
-    code: 'MCP_INTERNAL_ERROR',
-    message: 'MCP 工具调用失败，请稍后重试。',
-  }
-}
-
-/**
- * 从工具参数读取必填 runId。
- *
- * @param args MCP 工具参数。
- * @returns 外部运行 ID。
- */
-function requireRunId(args: Record<string, unknown>) {
-  const runId = args.runId
-  if (typeof runId !== 'string' || !runId.trim()) {
-    throw new AppError({
-      code: 'MCP_INPUT_INVALID',
-      message: '缺少必填参数：runId。',
-      status: 422,
-    })
-  }
-  return runId.trim()
-}
-
 /**
  * 读取单个请求头值。
  *
@@ -3198,6 +3049,20 @@ function requestHeader(
 ) {
   const value = request.headers[name]
   return Array.isArray(value) ? value[0] : value
+}
+
+/**
+ * 读取本机 Runner 独立 token。
+ *
+ * @param request 当前 HTTP 请求。
+ * @returns Bearer 或专用请求头中的 token。
+ */
+function localRunnerToken(request: AuthenticatedRequest) {
+  const authorization = requestHeader(request, 'authorization')
+  if (authorization?.startsWith('Bearer ')) {
+    return authorization.slice('Bearer '.length).trim()
+  }
+  return requestHeader(request, 'x-local-runner-token')?.trim() ?? ''
 }
 
 /**
@@ -3219,60 +3084,6 @@ function sessionSecret() {
 function isSecureRequest(request: AuthenticatedRequest) {
   return request.secure === true
     || requestHeader(request, 'x-forwarded-proto') === 'https'
-}
-
-/**
- * 将仓库异常写为 MCP HTTP 错误响应。
- *
- * @param response 原生 HTTP 响应。
- * @param error 捕获的异常。
- */
-function sendMcpHttpError(response: ServerResponse, error: unknown) {
-  const status = error instanceof AppError ? error.status : 500
-  const code = error instanceof AppError ? error.code : 'MCP_INTERNAL_ERROR'
-  const message = error instanceof AppError
-    ? error.message
-    : 'MCP 网关处理请求失败。'
-  if (!(error instanceof AppError)) console.error('MCP HTTP 请求失败', error)
-  response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })
-  response.end(JSON.stringify({
-    jsonrpc: '2.0',
-    error: { code: status === 401 ? -32001 : -32603, message, data: { code } },
-    id: null,
-  }))
-}
-
-/**
- * 写明确的 405 响应。
- *
- * @param response 原生 HTTP 响应。
- * @param method 被拒绝的方法。
- */
-function sendMethodNotAllowed(response: ServerResponse, method: string) {
-  response.writeHead(405, {
-    'Content-Type': 'application/json; charset=utf-8',
-    Allow: 'POST',
-  })
-  response.end(JSON.stringify({
-    jsonrpc: '2.0',
-    error: {
-      code: -32000,
-      message: `${method} 不受支持；当前入站 MCP 使用无状态 POST 请求。`,
-    },
-    id: null,
-  }))
-}
-
-/**
- * 将任意 JSON 值读取为对象。
- *
- * @param value 任意值。
- * @returns 对象或空对象。
- */
-function asMcpRecord(value: unknown): Record<string, unknown> {
-  return value && typeof value === 'object' && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : {}
 }
 
 /**
@@ -3303,8 +3114,9 @@ function parseBody<T>(schema: ZodType<T>, value: unknown): T {
   controllers: [
     AuthController,
     UsersController,
+    LocalRunnersController,
+    LocalRunnerController,
     ApiController,
-    McpGatewayController,
   ],
   providers: [DatabaseService],
 })
@@ -3331,6 +3143,7 @@ async function bootstrap() {
       'Mcp-Session-Id',
       'Mcp-Protocol-Version',
       'X-AI-Reflow-Client',
+      'X-Local-Runner-Token',
     ],
     exposedHeaders: ['Mcp-Session-Id', 'Mcp-Protocol-Version'],
     methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],

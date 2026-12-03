@@ -1,5 +1,5 @@
 <template>
-  <section class="border-b border-line px-3.5 py-3">
+  <div class="space-y-2">
     <div class="mb-2.5 flex items-center justify-between gap-2">
       <div class="flex min-w-0 items-center gap-1.5">
         <Wrench :size="13" class="shrink-0 text-subtle" />
@@ -88,7 +88,7 @@
         </div>
       </template>
     </SelectedResourceList>
-  </section>
+  </div>
 </template>
 
 <script setup lang="ts">

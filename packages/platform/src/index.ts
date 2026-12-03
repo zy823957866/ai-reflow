@@ -20,6 +20,13 @@ export {
   type SkillAuditInput,
 } from './skills/audit'
 export {
+  deriveSkillRuntimeRequirement,
+  normalizeSkillRuntimeRequirement,
+  parseSkillMarkdown,
+  readSkillRuntimeRequirements,
+  type ParsedSkillMarkdown,
+} from './skills/runtime-requirements'
+export {
   SKILL_PACKAGE_LIMITS,
   assertSafeEntryPath,
   stripArchiveRoot,
@@ -57,18 +64,30 @@ export {
   SkillRepository,
 } from './db/repositories/skill-repository'
 export {
+  LocalRunnerRepository,
+} from './db/repositories/local-runner-repository'
+export {
   ModelRepository,
   type ModelConnectionInput,
 } from './db/repositories/model-repository'
 export {
+  createManagedMcpKey,
   decryptPluginCredential,
+  listManagedMcpKeys,
   readPluginCredential,
+  readManagedEnvSecret,
   readMcpSecret,
   readExternalSecretReference,
   readModelApiKey,
+  removeManagedMcpKey,
+  revealManagedMcpKey,
   resolvePluginCredentialValue,
+  resolveManagedMcpKey,
   storePluginCredential,
   storeMcpSecret,
+  updateManagedMcpKey,
+  type ManagedMcpKeyInput,
+  type ManagedSecretCategory,
 } from './db/repositories/credential-store'
 export {
   allowPrivateNetworkAccess,
@@ -88,6 +107,7 @@ export {
   type PluginMethodDebugResult,
 } from './plugin-debug'
 export {
+  BOUND_CREDENTIAL_REF,
   isSecretRef,
   normalizeAuthHeader,
   resolveMcpEnvToken,
@@ -141,13 +161,6 @@ export {
   type McpConnectPlanInput,
   type McpMarketQuery,
 } from './db/repositories/mcp-market-repository'
-export {
-  McpExposureRepository,
-  resolveMcpRequestUserId,
-  type AuthenticatedMcpExposure,
-  type McpExposureInput,
-  type McpExposureTokenInput,
-} from './db/repositories/mcp-exposure-repository'
 export { TemplateRepository } from './db/repositories/template-repository'
 export { PluginRepository } from './db/repositories/plugin-repository'
 export {

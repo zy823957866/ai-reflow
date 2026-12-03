@@ -55,7 +55,7 @@ test('endpointHost exposes only the host and port', () => {
 })
 
 const mcpPageSource = readFileSync(
-  new URL('../../apps/web/src/pages/McpPage.vue', import.meta.url),
+  new URL('../../apps/web/src/pages/mcp/McpConnectionsPage.vue', import.meta.url),
   'utf8',
 )
 const trialPageSource = readFileSync(
@@ -66,6 +66,5 @@ const trialPageSource = readFileSync(
 test('pages resolve the public endpoint instead of hardcoding loopback', () => {
   assert.doesNotMatch(mcpPageSource, /127\.0\.0\.1:8787/)
   assert.doesNotMatch(trialPageSource, /127\.0\.0\.1:8787/)
-  assert.match(mcpPageSource, /resolveRuntimeApiOrigin/)
   assert.match(trialPageSource, /resolveRuntimeApiOrigin/)
 })

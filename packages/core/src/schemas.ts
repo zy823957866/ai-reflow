@@ -270,6 +270,7 @@ export const updateMcpServerSchema = z.object({
   args: z.array(z.string().max(500)).max(100).optional(),
   authType: mcpAuthTypeSchema.optional(),
   secretRef: secretRefSchema.nullable().optional(),
+  keyId: z.string().trim().min(1).max(200).nullable().optional(),
   headers: z
     .record(z.string().trim().min(1).max(120), mcpHeaderValueSchema)
     .optional(),
@@ -287,6 +288,18 @@ export const updateMcpServerSchema = z.object({
 
 const remoteMcpTransportSchema = z.enum(['streamable-http', 'sse'])
 const mcpMarketAuthSchema = z.enum(['none', 'bearer', 'custom-header'])
+const mcpManualAuthSchema = z.enum([
+  'none',
+  'bearer',
+  'api-key',
+  'custom-header',
+])
+const mcpManagedKeyAuthSchema = z.enum([
+  'bearer',
+  'api-key',
+  'custom-header',
+])
+const managedSecretCategorySchema = z.enum(['mcp', 'env'])
 const mcpConnectionTimeoutSchema = z
   .object({
     connectMs: z.number().int().min(1000).max(120_000).optional(),
@@ -342,7 +355,8 @@ export const mcpManualConnectionSchema = z
     transport: remoteMcpTransportSchema,
     endpoint: z.string().trim().url().max(4000),
     endpointIsSecret: z.boolean().optional().default(false),
-    authType: mcpMarketAuthSchema.optional().default('none'),
+    authType: mcpManualAuthSchema.optional().default('none'),
+    keyId: z.string().trim().min(1).max(200).optional(),
     token: z.string().min(1).max(4000).optional(),
     headers: mcpConnectionHeadersSchema,
     allowlist: z.array(z.string().trim().min(1).max(255)).max(50).optional().default([]),
@@ -350,6 +364,80 @@ export const mcpManualConnectionSchema = z
     timeouts: mcpConnectionTimeoutSchema,
   })
   .strict()
+
+const mcpManagedKeyNameSchema = z.string().trim().min(1).max(120)
+const mcpManagedKeyValueSchema = z.string().min(1).max(4000)
+const mcpManagedKeyHeaderSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(120)
+  .regex(/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/, 'Header 名称不合法。')
+  .optional()
+const managedEnvKeySchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(120)
+  .regex(/^[A-Z_][A-Z0-9_]*$/, '环境变量名只能包含大写字母、数字和下划线。')
+
+/**
+ * 系统设置中的 MCP 密钥只能保存密文，明文只在创建或替换时提交一次。
+ */
+export const mcpManagedKeyCreateSchema = z
+  .object({
+    name: mcpManagedKeyNameSchema,
+    category: managedSecretCategorySchema.optional().default('mcp'),
+    authType: mcpManagedKeyAuthSchema.optional(),
+    key: mcpManagedKeyValueSchema,
+    headerName: mcpManagedKeyHeaderSchema,
+    envKey: managedEnvKeySchema.optional(),
+    description: z.string().max(1000).optional().default(''),
+  })
+  .strict()
+  .superRefine((value, context) => {
+    if (value.category === 'mcp' && !value.authType) {
+      context.addIssue({
+        code: 'custom',
+        path: ['authType'],
+        message: 'MCP 密钥需要选择认证方式。',
+      })
+    }
+    if (value.category === 'env' && !value.envKey) {
+      context.addIssue({
+        code: 'custom',
+        path: ['envKey'],
+        message: 'ENV 密钥需要填写环境变量名。',
+      })
+    }
+    if (value.authType === 'custom-header' && !value.headerName) {
+      context.addIssue({
+        code: 'custom',
+        path: ['headerName'],
+        message: '自定义 Header 认证需要填写 Header 名称。',
+      })
+    }
+  })
+
+export const mcpManagedKeyUpdateSchema = z
+  .object({
+    name: mcpManagedKeyNameSchema.optional(),
+    authType: mcpManagedKeyAuthSchema.optional(),
+    key: mcpManagedKeyValueSchema.optional(),
+    headerName: mcpManagedKeyHeaderSchema,
+    envKey: managedEnvKeySchema.optional(),
+    description: z.string().max(1000).optional(),
+  })
+  .strict()
+  .superRefine((value, context) => {
+    if (value.authType === 'custom-header' && !value.headerName) {
+      context.addIssue({
+        code: 'custom',
+        path: ['headerName'],
+        message: '自定义 Header 认证需要填写 Header 名称。',
+      })
+    }
+  })
 
 export const mcpConnectFromPlanSchema = z
   .object({
@@ -359,68 +447,6 @@ export const mcpConnectFromPlanSchema = z
 
 export const mcpToolCallSchema = z.object({
   arguments: z.record(z.string(), z.unknown()).optional().default({}),
-})
-
-const mcpInboundAuthSchema = z.enum(['none', 'bearer', 'api-key'])
-const mcpInboundScopeSchema = z.enum([
-  'workflow:run',
-  'run:read',
-  'run:cancel',
-])
-
-export const workflowMcpExposureSchema = z
-  .object({
-    workflowVersionId: z.string().trim().min(1),
-    enabled: z.boolean().optional().default(true),
-    toolName: z
-      .string()
-      .trim()
-      .min(1)
-      .max(80)
-      .regex(
-        /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/,
-        '工具名只能包含字母、数字、下划线和短横线。',
-      ),
-    title: z.string().trim().min(1).max(120),
-    description: z.string().max(2000).optional().default(''),
-    instructions: z.string().max(4000).nullable().optional(),
-    outputMode: z.enum(['text', 'structured']).optional().default('structured'),
-    visibility: z.enum(['private', 'public']).optional().default('private'),
-    authMode: mcpInboundAuthSchema.optional().default('api-key'),
-    accessToken: z.string().min(24).max(4096).optional(),
-    expiresAt: z.string().datetime().nullable().optional(),
-    timeoutMs: z.number().int().min(1000).max(86_400_000).optional().default(60_000),
-    maxConcurrency: z.number().int().min(1).max(100).optional().default(5),
-  })
-  .superRefine((value, context) => {
-    if (value.authMode === 'none' && value.accessToken) {
-      context.addIssue({
-        code: 'custom',
-        path: ['accessToken'],
-        message: '未启用认证时不接受访问令牌。',
-      })
-    }
-  })
-
-export const workflowMcpTokenRotationSchema = z.object({
-  token: z.string().min(24).max(4096),
-  expiresAt: z.string().datetime().nullable().optional(),
-  scopes: z.array(mcpInboundScopeSchema).max(3).optional().default([
-    'workflow:run',
-    'run:read',
-    'run:cancel',
-  ]),
-})
-
-export const mcpAccessTokenCreateSchema = z.object({
-  exposureId: z.string().trim().min(1),
-  token: z.string().min(24).max(4096),
-  expiresAt: z.string().datetime().nullable().optional(),
-  scopes: z.array(mcpInboundScopeSchema).max(3).optional().default([
-    'workflow:run',
-    'run:read',
-    'run:cancel',
-  ]),
 })
 
 export const templateClonePlanSchema = z.object({

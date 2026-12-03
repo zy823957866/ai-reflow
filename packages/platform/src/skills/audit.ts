@@ -2,6 +2,7 @@ import type {
   SkillAuditFinding,
   SkillAuditSummary,
   SkillRiskLevel,
+  SkillRuntimeRequirement,
   SkillScriptDeclaration,
 } from '@ai-reflow/core'
 import { SKILL_ALLOWED_DEPENDENCIES } from '@ai-reflow/core'
@@ -55,6 +56,7 @@ export interface SkillAuditInput {
   }>
   body: string
   scripts: SkillScriptDeclaration[]
+  runtime?: SkillRuntimeRequirement
   license?: string
 }
 
@@ -79,6 +81,13 @@ export function auditSkillPackage(input: SkillAuditInput): SkillAuditSummary {
       code: 'SKILL_LICENSE_MISSING',
       level: 'warn',
       message: '技能包未声明许可证，分发前需要确认授权。',
+    })
+  }
+  if (input.runtime?.bins.length) {
+    findings.push({
+      code: 'SKILL_LOCAL_RUNTIME_REQUIRED',
+      level: 'warn',
+      message: `技能需要在本机执行：${input.runtime.bins.join(', ')}。`,
     })
   }
 

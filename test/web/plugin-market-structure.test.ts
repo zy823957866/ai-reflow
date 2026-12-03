@@ -215,13 +215,22 @@ test('market registry requests do not filter by the non-existent plugin kind', (
   assert.match(marketApi, /listRegistryEntries\(\{\s*limit:\s*100\s*\}\)/)
 })
 
-test('plugin methods are grouped by plugin name in the workflow palette', () => {
-  const palette = readSource('apps/web/src/workflow/palette/NodePalette.vue')
+test('workflow node picker groups plugin methods without implementation metadata', () => {
+  const picker = readSource('apps/web/src/workflow/palette/NodePicker.vue')
+  const designer = readSource('apps/web/src/workflow/WorkflowDesigner.vue')
+  const canvas = readSource('apps/web/src/workflow/canvas/FlowCanvas.vue')
 
-  assert.match(palette, /item\.manifest\.pluginName/)
-  assert.match(palette, /item\.manifest\.pluginEntryId/)
-  assert.match(palette, />\s*添加\s*</)
-  assert.match(palette, /onDragStart\(\$event, item\.manifest\.type\)/)
+  assert.match(picker, /pluginGroups/)
+  assert.match(picker, /activePlugin/)
+  assert.match(picker, /itemLabel/)
+  assert.doesNotMatch(picker, /manifest\.phase/)
+  assert.doesNotMatch(picker, />\s*添加\s*</)
+  assert.match(designer, /NodePicker/)
+  assert.doesNotMatch(designer, /NodePalette/)
+  assert.match(designer, /insertNodeOnEdge/)
+  assert.match(canvas, /only-render-visible-elements/)
+  assert.match(canvas, /InsertableEdge/)
+  assert.doesNotMatch(canvas, /syncFromDefinition/)
 })
 
 test('market add flow reuses install, credential and workflow dialogs', () => {
