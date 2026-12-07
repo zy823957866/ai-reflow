@@ -1,5 +1,11 @@
 <template>
-  <div ref="wrapper" class="flow-canvas" @dragover.prevent @drop="onDrop">
+  <div
+    ref="wrapper"
+    class="flow-canvas"
+    @dragstart.prevent
+    @dragover.prevent
+    @drop="onDrop"
+  >
     <VueFlow
       v-model:nodes="nodes"
       v-model:edges="edges"
@@ -12,6 +18,9 @@
       :default-viewport="{ x: 0, y: 0, zoom: 0.86 }"
       :default-edge-options="defaultEdgeOptions"
       :connection-line-style="{ stroke: '#5B4DF0', strokeWidth: 1.6 }"
+      :connection-drag-threshold="0"
+      :connect-on-click="false"
+      :delete-key-code="null"
       class="vue-flow"
       @connect="onConnect"
       @node-click="onNodeClick"
@@ -75,7 +84,9 @@ import {
   getNodeRegistrations,
   onNodeRegistryChange,
 } from '@/shared/registry'
+import { getNodeOutputHandles } from '@/shared/nodePorts'
 import type {
+  NodeAddOverrides,
   NodeRunStatus,
   WorkflowDefinition,
   WorkflowEdge,
@@ -90,6 +101,8 @@ interface PickerAnchor {
   flowX: number
   flowY: number
   edgeId?: string
+  sourceNodeId?: string
+  sourceHandle?: string
 }
 
 const props = defineProps<{
@@ -106,11 +119,12 @@ const emit = defineEmits<{
   connect: [connection: { source: string; target: string; sourceHandle?: string; targetHandle?: string }]
   'node-select': [node: FlowNode | null]
   'selection-change': [nodes: FlowNode[]]
+  'edge-selection-change': [edgeIds: string[]]
   'pane-click': []
   undo: []
   redo: []
   'open-palette': [anchor: PickerAnchor]
-  'drop-node': [type: string, x: number, y: number]
+  'drop-node': [type: string, x: number, y: number, overrides?: NodeAddOverrides]
 }>()
 
 const wrapper = ref<HTMLElement>()
@@ -120,9 +134,13 @@ const {
   zoomIn: flowZoomIn,
   zoomOut: flowZoomOut,
   setCenter: flowSetCenter,
+  setNodes: flowSetNodes,
+  setEdges: flowSetEdges,
   viewport,
+  getInternalNode: flowGetInternalNode,
   updateNode: flowUpdateNode,
   updateNodeData: flowUpdateNodeData,
+  resetSelectedElements: flowResetSelectedElements,
 } = setupVueFlow()
 const viewportZoom = computed(() => viewport.value.zoom)
 
@@ -188,6 +206,28 @@ function focusNode(nodeId: string) {
 }
 
 /**
+ * 将节点平移进当前可视区域，保持用户当前的缩放比例。
+ * @param nodeId 目标节点 ID
+ */
+function revealNode(nodeId: string) {
+  requestAnimationFrame(() => {
+    const internalNode = flowGetInternalNode(nodeId)
+    const definitionNode = props.definition.nodes.find((node) => node.id === nodeId)
+    const position = internalNode?.position ?? (
+      definitionNode ? { x: definitionNode.x, y: definitionNode.y } : null
+    )
+    if (!position) return
+    const measured = internalNode?.measured
+    const width = measured?.width ?? 194
+    const height = measured?.height ?? 88
+    flowSetCenter(position.x + width / 2, position.y + height / 2, {
+      zoom: viewport.value.zoom,
+      duration: 240,
+    })
+  })
+}
+
+/**
  * 将单个工作流节点转换为 Vue Flow 节点模型。
  * @param node 工作流节点。
  * @returns Vue Flow 节点。
@@ -202,6 +242,23 @@ function createFlowNode(node: WorkflowNode): FlowNode {
       runStatus: props.runStatuses?.[node.id] ?? 'pending',
       hasError: props.validationErrors?.some((error) => error.nodeId === node.id),
       color: getNodeRegistration(node.type)?.manifest.color ?? '#C6CBD4',
+      onAddFromHandle: (payload: {
+        clientX: number
+        clientY: number
+        handleId: string
+      }) => {
+        const rect = wrapper.value?.getBoundingClientRect()
+        if (!rect) return
+        const transform = viewport.value
+        emit('open-palette', {
+          clientX: payload.clientX,
+          clientY: payload.clientY,
+          flowX: (payload.clientX - rect.left - transform.x) / transform.zoom,
+          flowY: (payload.clientY - rect.top - transform.y) / transform.zoom,
+          sourceNodeId: node.id,
+          sourceHandle: payload.handleId,
+        })
+      },
     },
     selected: props.selectedNodeIds.includes(node.id),
   }
@@ -248,7 +305,7 @@ function syncNodeStructure() {
   const changed =
     next.length !== nodes.value.length ||
     next.some((node, index) => node !== nodes.value[index])
-  if (changed) nodes.value = next
+  if (changed) flowSetNodes(next)
 }
 
 /** 撤销、重做或外部定位后，只更新发生位移的节点。 */
@@ -294,8 +351,8 @@ function syncNodeDecorations() {
 watch(
   () => props.definition,
   () => {
-    nodes.value = buildNodes()
-    edges.value = buildEdges()
+    flowSetNodes(buildNodes())
+    flowSetEdges(buildEdges())
   },
 )
 
@@ -318,7 +375,7 @@ watch(
       )
       .join('|'),
   () => {
-    edges.value = buildEdges()
+    flowSetEdges(buildEdges())
   },
 )
 
@@ -348,10 +405,14 @@ function onNodeClick(payload: { node: FlowNode }) {
 
 /**
  * 将画布多选结果同步给设计器。
- * @param payload Vue Flow 选择事件载荷
+ * @param payload Vue Flow 选择事件载荷。
  */
-function onSelectionChange(payload: { nodes: FlowNode[] }) {
+function onSelectionChange(payload: { nodes: FlowNode[]; edges: FlowEdge[] }) {
   emit('selection-change', payload.nodes)
+  emit(
+    'edge-selection-change',
+    payload.edges.map((edge) => String(edge.id)),
+  )
 }
 
 /**
@@ -359,15 +420,16 @@ function onSelectionChange(payload: { nodes: FlowNode[] }) {
  * @param connection Vue Flow 连线结果
  */
 function onConnect(connection: Connection) {
-  const source = getNodeRegistration(
-    props.definition.nodes.find((item) => item.id === connection.source)?.type ?? '',
-  )?.manifest
+  const sourceNode = props.definition.nodes.find((item) => item.id === connection.source)
+  const source = getNodeRegistration(sourceNode?.type ?? '')?.manifest
   const target = getNodeRegistration(
     props.definition.nodes.find((item) => item.id === connection.target)?.type ?? '',
   )?.manifest
-  if (!source || !target) return
+  if (!source || !sourceNode || !target) return
   if (
-    !source.outputs.some((handle) => handle.id === connection.sourceHandle) ||
+    !getNodeOutputHandles(source, sourceNode.config).some(
+      (handle) => handle.id === connection.sourceHandle,
+    ) ||
     !target.inputs.some((handle) => handle.id === connection.targetHandle)
   ) {
     return
@@ -420,11 +482,28 @@ function onDragStop(payload: { node: FlowNode; nodes: FlowNode[] }) {
 function onDrop(event: DragEvent) {
   const type = event.dataTransfer?.getData('application/reflow-node')
   if (!type || !wrapper.value) return
+  const overrides = readDropOverrides(event)
   const rect = wrapper.value.getBoundingClientRect()
   const transform = viewport.value
   const x = (event.clientX - rect.left - transform.x) / transform.zoom
   const y = (event.clientY - rect.top - transform.y) / transform.zoom
-  emit('drop-node', type, x, y)
+  emit('drop-node', type, x, y, overrides)
+}
+
+/**
+ * 读取拖拽条目附带的节点标题与默认配置。
+ * @param event 浏览器拖放事件。
+ * @returns 节点覆盖项；没有或格式错误时返回 undefined。
+ */
+function readDropOverrides(event: DragEvent): NodeAddOverrides | undefined {
+  const raw = event.dataTransfer?.getData('application/reflow-node-options')
+  if (!raw) return
+  try {
+    const parsed = JSON.parse(raw) as NodeAddOverrides
+    return parsed && typeof parsed === 'object' ? parsed : undefined
+  } catch {
+    return
+  }
 }
 
 /**
@@ -465,12 +544,19 @@ function minimapColor(node: FlowNode) {
   return (node.data?.color as string | undefined) ?? '#C6CBD4'
 }
 
+/** 清空画布中的节点与连线选中态。 */
+function clearSelection() {
+  flowResetSelectedElements()
+}
+
 defineExpose({
   fitView,
   zoomIn,
   zoomOut,
   focusNode,
+  revealNode,
   getCenterFlowPosition,
+  clearSelection,
 })
 </script>
 
@@ -556,6 +642,32 @@ defineExpose({
   font-family: var(--font-sans);
 }
 
+:deep(.vue-flow__node-output),
+:deep(.vue-flow__node-input),
+:deep(.vue-flow__node-default),
+:deep(.vue-flow__node-group) {
+  width: auto;
+  height: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font-size: inherit;
+  text-align: left;
+}
+
+:deep(.vue-flow__node-output.selectable:hover),
+:deep(.vue-flow__node-output.selectable.selected),
+:deep(.vue-flow__node-input.selectable:hover),
+:deep(.vue-flow__node-input.selectable.selected),
+:deep(.vue-flow__node-default.selectable:hover),
+:deep(.vue-flow__node-default.selectable.selected),
+:deep(.vue-flow__node-group.selectable:hover),
+:deep(.vue-flow__node-group.selectable.selected) {
+  box-shadow: none;
+}
+
 :deep(.vue-flow__edge-path) {
   stroke: #b8bfcd;
   stroke-width: 1.4;
@@ -564,6 +676,10 @@ defineExpose({
 :deep(.vue-flow__edge.selected .vue-flow__edge-path) {
   stroke: var(--primary);
   stroke-width: 2;
+}
+
+:deep(.vue-flow__edgelabel-renderer) {
+  z-index: 1001;
 }
 
 :deep(.vue-flow__attribution) {

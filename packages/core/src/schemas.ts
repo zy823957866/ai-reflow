@@ -58,6 +58,12 @@ export const previewRunSchema = z.object({
   options: runOptionsSchema.optional(),
 })
 
+export const submitHumanTaskSchema = z.object({
+  action: z.enum(['approved', 'rejected']),
+  values: z.record(z.string(), z.unknown()).default({}),
+  comment: z.string().max(2000).default(''),
+})
+
 export const productionRunSchema = z.object({
   workflowVersionId: z.string().min(1),
   trigger: z.enum(['manual_trial', 'api', 'mcp', 'webhook', 'schedule', 'event']).default('manual_trial'),
@@ -132,6 +138,12 @@ export const discoverModelConnectionSchema = z.object({
   apiKey: z.string().trim().min(1).max(4096).optional(),
 })
 
+export const optimizePromptSchema = z.object({
+  connectionId: z.string().trim().min(1).max(200),
+  prompt: z.string().trim().min(1).max(60_000),
+  target: z.enum(['system', 'user']).optional().default('system'),
+})
+
 export const createKnowledgeBaseSchema = z.object({
   name: z.string().trim().min(1).max(120),
   description: z.string().max(2000).optional().default(''),
@@ -169,6 +181,7 @@ export const updateAgentSchema = z.object({
   name: z.string().trim().min(1).max(120).optional(),
   description: z.string().max(2000).optional(),
   config: agentDefinitionSchema.optional(),
+  status: z.enum(['draft', 'active', 'archived']).optional(),
 })
 
 export const createAgentConversationSchema = z.object({

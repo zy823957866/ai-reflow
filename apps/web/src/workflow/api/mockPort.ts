@@ -4,6 +4,7 @@ import type {
 import {
   cancelMockRun,
   createMockRun,
+  getRun,
   getWorkflowDraft,
   getWorkflowVersion,
   publishWorkflow,
@@ -118,6 +119,17 @@ export const mockPort: WorkflowDesignerPort = {
       trigger: 'manual_preview',
     })
     return { runId: run.id }
+  },
+
+  async getRun(runId) {
+    const run = getRun(runId)
+    if (!run) {
+      throw new DesignerError({
+        code: 'RUN_NOT_FOUND',
+        message: '找不到指定运行。',
+      })
+    }
+    return structuredClone(run)
   },
 
   subscribeRun(input) {

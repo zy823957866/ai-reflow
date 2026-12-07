@@ -51,17 +51,6 @@ export function buildMcpEndpoint(origin: string): string {
 }
 
 /**
- * 生成固定版本工作流的 HTTP 运行地址。
- *
- * @param origin API 来源。
- * @param workflowId 工作流 ID。
- * @returns 工作流运行接口的完整地址。
- */
-export function buildWorkflowRunsEndpoint(origin: string, workflowId: string): string {
-  return `${stripTrailingSlashes(origin)}/api/workflows/${encodeURIComponent(workflowId)}/runs`
-}
-
-/**
  * 提取地址中的主机和端口，用于紧凑展示。
  *
  * @param endpoint 完整地址。

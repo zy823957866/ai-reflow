@@ -10,16 +10,6 @@
         @pointerdown.stop
       >
         <div class="picker-search">
-          <Button
-            v-if="activePlugin && !query"
-            variant="ghost"
-            size="icon-sm"
-            class="picker-back"
-            title="返回节点分类"
-            @click="activePlugin = null"
-          >
-            <ArrowLeft :size="15" />
-          </Button>
           <Search :size="15" class="picker-search-icon" />
           <input
             ref="searchInput"
@@ -36,60 +26,33 @@
         </div>
 
         <div class="picker-scroll">
-          <template v-if="activePlugin && !query">
-            <div class="plugin-title">
-              <strong>{{ activePlugin }}</strong>
-              <span>{{ pluginMethods.length }} 个方法</span>
-            </div>
-          </template>
-
           <section v-for="group in visibleGroups" :key="group.key" class="picker-group">
-            <h3 v-if="!(activePlugin && !query)" class="picker-group-title">
+            <h3 class="picker-group-title">
               {{ group.label }}
-              <span v-if="group.kind === 'plugin'">{{ group.items.length }}</span>
             </h3>
             <div class="picker-grid">
               <button
                 v-for="item in group.items"
-                :key="item.manifest.type"
+                :key="item.key"
                 type="button"
                 class="picker-item"
                 draggable="true"
-                :title="item.manifest.description"
-                @dragstart="onDragStart($event, item.manifest.type)"
-                @dragend="$emit('close')"
-                @click="select(item.manifest.type)"
+                :title="item.description"
+                @dragstart="onDragStart($event, item)"
+                @dragend="onDragEnd(item)"
+                @click="selectItem(item)"
               >
                 <span
                   class="picker-item-icon"
                   :style="{
-                    color: item.manifest.color,
-                    background: `color-mix(in srgb, ${item.manifest.color}, white 91%)`,
+                    color: item.color,
+                    background: `color-mix(in srgb, ${item.color}, white 91%)`,
                   }"
                 >
-                  <NodeGlyph :name="item.manifest.icon" :size="15" />
+                  <NodeGlyph :name="item.icon" :size="15" />
                 </span>
-                <span class="picker-item-label">{{ itemLabel(item) }}</span>
-              </button>
-            </div>
-          </section>
-
-          <section v-if="!query && !activePlugin && pluginGroups.length" class="picker-group">
-            <h3 class="picker-group-title">插件</h3>
-            <div class="picker-grid">
-              <button
-                v-for="group in pluginGroups"
-                :key="group.name"
-                type="button"
-                class="picker-item plugin-item"
-                @click="activePlugin = group.name"
-              >
-                <span class="picker-item-icon plugin-icon">
-                  <Wrench :size="14" />
-                </span>
-                <span class="picker-item-label">{{ group.name }}</span>
-                <span class="picker-item-count">{{ group.items.length }}</span>
-                <ChevronRight :size="13" class="picker-item-arrow" />
+                <span class="picker-item-label">{{ item.label }}</span>
+                <span v-if="item.count !== undefined" class="picker-item-count">{{ item.count }}</span>
               </button>
             </div>
           </section>
@@ -107,17 +70,12 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import {
-  ArrowLeft,
-  ChevronRight,
-  Search,
-  SearchX,
-  Wrench,
-} from 'lucide-vue-next'
+import { Search, SearchX } from 'lucide-vue-next'
 import { Button } from '@ai-reflow/ui'
 import NodeGlyph from '@/components/NodeGlyph.vue'
 import { getNodeRegistrations, onNodeRegistryChange } from '@/shared/registry'
-import type { NodeRegistration } from '@/shared/types'
+import type { NodeAddOverrides, NodeRegistration } from '@/shared/types'
+import { AI_CAPABILITY_ENTRIES } from './aiNodeOrder'
 
 interface PickerAnchor {
   clientX: number
@@ -127,24 +85,46 @@ interface PickerAnchor {
   edgeId?: string
 }
 
+interface PickerItem {
+  key: string
+  type: string
+  label: string
+  description: string
+  icon: string
+  color: string
+  category?: string
+  title?: string
+  config?: Record<string, unknown>
+  count?: number
+}
+
+interface PickerGroup {
+  key: string
+  label: string
+  items: PickerItem[]
+}
+
 const props = defineProps<{
   anchor: PickerAnchor
   initialSearch?: string
 }>()
 
+const emit = defineEmits<{
+  add: [type: string, overrides?: NodeAddOverrides]
+  close: []
+}>()
+
 const panelRef = ref<HTMLElement>()
 const searchInput = ref<HTMLInputElement>()
 const search = ref(props.initialSearch ?? '')
-const activePlugin = ref<string | null>(null)
 const panelStyle = ref<Record<string, string>>({
   left: '-9999px',
   top: '-9999px',
 })
 const registrations = ref<NodeRegistration[]>(getNodeRegistrations())
 
-const categoryOrder = ['AI', '流程', '输入输出', '数据', '知识', '集成']
+const categoryOrder = ['流程', '输入输出', '数据', '知识', '集成']
 const categoryLabels: Record<string, string> = {
-  AI: 'AI 能力',
   流程: '业务逻辑',
   输入输出: '输入 & 输出',
   数据: '数据处理',
@@ -162,80 +142,92 @@ const builtinNodes = computed(() =>
   registrations.value.filter((item) => !item.manifest.pluginEntryId),
 )
 
-const pluginGroups = computed(() => {
-  const groups = new Map<string, NodeRegistration[]>()
-  registrations.value
-    .filter((item) => item.manifest.pluginEntryId)
-    .forEach((item) => {
-      const name = item.manifest.pluginName || '插件方法'
-      const items = groups.get(name) ?? []
-      items.push(item)
-      groups.set(name, items)
-    })
-  return [...groups.entries()].map(([name, items]) => ({ name, items }))
-})
-
-const pluginMethods = computed(
-  () => pluginGroups.value.find((group) => group.name === activePlugin.value)?.items ?? [],
+const builtinByType = computed(
+  () => new Map(builtinNodes.value.map((item) => [item.manifest.type, item])),
 )
 
-const visibleGroups = computed(() => {
-  const groups: Array<{
-    key: string
-    label: string
-    kind: 'builtin' | 'plugin'
-    items: NodeRegistration[]
-  }> = []
-  if (activePlugin.value && !query.value) {
-    return [
-      {
-        key: `plugin:${activePlugin.value}`,
-        label: '方法',
-        kind: 'plugin' as const,
-        items: pluginMethods.value,
-      },
-    ]
+const builtinPickerItems = computed(() => builtinNodes.value.map(toPickerItem))
+
+const aiGroupItems = computed<PickerItem[]>(() => {
+  const items: PickerItem[] = []
+  for (const entry of AI_CAPABILITY_ENTRIES) {
+    const registration = builtinByType.value.get(entry.type)
+    if (!registration) continue
+    items.push({
+      ...toPickerItem(registration),
+      key: entry.key,
+      label: entry.label,
+      title: entry.title,
+      config: entry.config,
+      description: entry.description ?? registration.manifest.description,
+      icon: entry.icon ?? registration.manifest.icon,
+      color: entry.color ?? registration.manifest.color,
+    })
+  }
+  const orderedTypes = new Set(AI_CAPABILITY_ENTRIES.map((entry) => entry.type))
+  for (const item of builtinPickerItems.value) {
+    if (item.category !== 'AI' || orderedTypes.has(item.key)) continue
+    items.push(item)
+  }
+  return items.filter((item) => matchesQuery(item))
+})
+
+const visibleGroups = computed<PickerGroup[]>(() => {
+  const groups: PickerGroup[] = []
+  if (aiGroupItems.value.length) {
+    groups.push({
+      key: 'category:AI',
+      label: 'AI 能力',
+      items: aiGroupItems.value,
+    })
   }
   for (const category of categoryOrder) {
-    const items = builtinNodes.value.filter(
-      (item) => item.manifest.category === category && matchesQuery(item),
+    const items = builtinPickerItems.value.filter(
+      (item) =>
+        item.category === category
+        && item.key !== 'subworkflow'
+        && matchesQuery(item),
     )
     if (!items.length) continue
     groups.push({
       key: `category:${category}`,
       label: categoryLabels[category] ?? category,
-      kind: 'builtin',
       items,
     })
-  }
-  if (query.value) {
-    for (const group of pluginGroups.value) {
-      const items = group.items.filter(matchesQuery)
-      if (!items.length) continue
-      groups.push({
-        key: `plugin:${group.name}`,
-        label: `插件 · ${group.name}`,
-        kind: 'plugin',
-        items,
-      })
-    }
   }
   return groups
 })
 
 /**
- * 判断节点是否命中搜索词。
+ * 把注册项转换成节点选择器条目。
  * @param item 节点注册项。
+ * @returns 选择器条目。
+ */
+function toPickerItem(item: NodeRegistration): PickerItem {
+  return {
+    key: item.manifest.type,
+    type: item.manifest.type,
+    label: itemLabel(item),
+    description: item.manifest.description,
+    icon: item.manifest.icon,
+    color: item.manifest.color,
+    category: item.manifest.category,
+  }
+}
+
+/**
+ * 判断节点是否命中搜索词。
+ * @param item 选择器条目。
  * @returns 是否命中。
  */
-function matchesQuery(item: NodeRegistration) {
+function matchesQuery(item: PickerItem) {
   if (!query.value) return true
-  const manifest = item.manifest
   return [
-    manifest.displayName,
-    manifest.description,
-    manifest.category,
-    manifest.pluginName ?? '',
+    item.label,
+    item.description,
+    item.category ?? '',
+    item.key,
+    item.type,
   ].some((text) => text.toLowerCase().includes(query.value))
 }
 
@@ -253,31 +245,44 @@ function itemLabel(item: NodeRegistration) {
 
 /**
  * 选择节点并关闭浮层。
- * @param type 节点类型。
+ * @param item 选择器条目。
  */
-function select(type: string) {
-  emit('add', type)
+function selectItem(item: PickerItem) {
+  const overrides =
+    item.title || item.config
+      ? { title: item.title, config: item.config }
+      : undefined
+  emit('add', item.type, overrides)
 }
-
-const emit = defineEmits<{
-  add: [type: string]
-  close: []
-}>()
 
 /** 回车选择第一个匹配项。 */
 function selectFirst() {
   const first = visibleGroups.value[0]?.items[0]
-  if (first) select(first.manifest.type)
+  if (first) selectItem(first)
 }
 
 /**
  * 将节点类型写入拖拽数据。
  * @param event 拖拽事件。
- * @param type 节点类型。
+ * @param item 选择器条目。
  */
-function onDragStart(event: DragEvent, type: string) {
-  event.dataTransfer?.setData('application/reflow-node', type)
+function onDragStart(event: DragEvent, item: PickerItem) {
+  event.dataTransfer?.setData('application/reflow-node', item.type)
+  if (item.title || item.config) {
+    event.dataTransfer?.setData(
+      'application/reflow-node-options',
+      JSON.stringify({ title: item.title, config: item.config }),
+    )
+  }
   if (event.dataTransfer) event.dataTransfer.effectAllowed = 'copy'
+}
+
+/**
+ * 拖拽结束后关闭节点选择器。
+ * @param item 选择器条目。
+ */
+function onDragEnd(_item: PickerItem) {
+  emit('close')
 }
 
 /** 根据锚点计算浮层位置，并保证不超出视口。 */
@@ -398,10 +403,6 @@ onUnmounted(() => {
   color: #8b93a3;
 }
 
-.picker-back {
-  margin-left: -7px;
-}
-
 .picker-search-icon {
   flex-shrink: 0;
 }
@@ -496,11 +497,6 @@ onUnmounted(() => {
   border-radius: 6px;
 }
 
-.plugin-icon {
-  background: #eaf7f1;
-  color: #0e9f6e;
-}
-
 .picker-item-label {
   min-width: 0;
   flex: 1;
@@ -513,28 +509,6 @@ onUnmounted(() => {
 
 .picker-item-count {
   flex-shrink: 0;
-  color: #9aa1ae;
-  font-size: 11px;
-}
-
-.picker-item-arrow {
-  flex-shrink: 0;
-  color: #b3b9c4;
-}
-
-.plugin-title {
-  display: flex;
-  align-items: baseline;
-  gap: 7px;
-  padding: 7px 6px 3px;
-}
-
-.plugin-title strong {
-  font-size: 12px;
-  font-weight: 650;
-}
-
-.plugin-title span {
   color: #9aa1ae;
   font-size: 11px;
 }

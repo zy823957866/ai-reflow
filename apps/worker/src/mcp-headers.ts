@@ -74,7 +74,11 @@ export async function resolveMcpRequestHeaders(server: {
     key.toLowerCase() === 'authorization' || key.toLowerCase() === 'x-api-key',
   )
   if (server.auth_type !== 'none' && !hasAuth) {
-    const token = resolveMcpEnvToken(server.slug, server.credential_name, env)
+    const bound = options.readBoundCredential
+      ? await options.readBoundCredential()
+      : null
+    const token = bound
+      ?? resolveMcpEnvToken(server.slug, server.credential_name, env)
     if (!token) {
       throw new NodeExecutionError({
         code: 'MCP_CREDENTIAL_MISSING',

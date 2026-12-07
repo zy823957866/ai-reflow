@@ -58,6 +58,8 @@ export function isPublicApiPath(path: string) {
   if (!normalized.startsWith('/api')) return true
   return normalized === '/api/health'
     || normalized === '/api/auth/login'
+    || normalized === '/api/hooks'
+    || normalized.startsWith('/api/hooks/')
     || normalized === '/api/local-runners/pair'
     || normalized === '/api/local-runner'
     || normalized.startsWith('/api/local-runner/')

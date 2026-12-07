@@ -2,7 +2,6 @@ import { createRouter, createWebHistory } from 'vue-router'
 import HomePage from '@/pages/HomePage.vue'
 import EditorPage from '@/pages/EditorPage.vue'
 import VersionsPage from '@/pages/VersionsPage.vue'
-import TrialPage from '@/pages/TrialPage.vue'
 import RunsPage from '@/pages/RunsPage.vue'
 import RunDetailPage from '@/pages/RunDetailPage.vue'
 import KnowledgePage from '@/pages/knowledge-page/index.vue'
@@ -25,7 +24,6 @@ export const router = createRouter({
     { path: '/', name: 'home', component: HomePage, meta: { title: '工作流', layout: 'standard' } },
     { path: '/workflows/:id', name: 'workflow-editor', component: EditorPage, meta: { title: '工作流编辑器', layout: 'editor' } },
     { path: '/workflows/:id/versions', name: 'workflow-versions', component: VersionsPage, meta: { title: '版本历史', layout: 'standard' } },
-    { path: '/workflows/:id/trial', name: 'workflow-trial', component: TrialPage, meta: { title: '试运行', layout: 'standard' } },
     { path: '/runs', name: 'runs', component: RunsPage, meta: { title: '运行记录', layout: 'standard' } },
     { path: '/runs/:id', name: 'run-detail', component: RunDetailPage, meta: { title: '运行详情', layout: 'standard' } },
     { path: '/knowledge', name: 'knowledge', component: KnowledgePage, meta: { title: '知识库', layout: 'standard' } },

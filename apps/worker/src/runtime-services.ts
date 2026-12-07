@@ -1,4 +1,5 @@
 import {
+  createCapabilityRegistry,
   createKnowledgeRetriever,
 } from '@ai-reflow/capabilities'
 import {
@@ -8,6 +9,7 @@ import {
   type NodeRuntimeServices,
 } from '@ai-reflow/core'
 import {
+  AgentRepository,
   createObjectStorage,
   executePluginMethod,
   KnowledgeRepository,
@@ -15,12 +17,19 @@ import {
   PluginRepository,
   readModelApiKey,
   readMcpSecret,
+  RunRepository,
   resolvePluginCredentialValue,
   resolveSecretRef,
   SkillRepository,
+  WorkflowRepository,
   type DatabaseClient,
 } from '@ai-reflow/platform'
 import { resolveMcpRequestHeaders } from './mcp-headers'
+import { toMcpRequestFailure } from './mcp-request-error'
+import {
+  createSubworkflowService,
+  selectSubworkflowVersion,
+} from './subworkflow-service'
 
 /**
  * 创建 worker 真实运行时服务。
@@ -33,6 +42,7 @@ export function createRuntimeServices(
   userId: string,
   agent?: AgentRuntimePort,
 ): NodeRuntimeServices {
+  const agentRepository = new AgentRepository(sql, userId)
   const knowledgeRepository = new KnowledgeRepository(sql, userId)
   const knowledgeRetriever = createKnowledgeRetriever(knowledgeRepository)
   const skillRepository = new SkillRepository(
@@ -40,6 +50,9 @@ export function createRuntimeServices(
     userId,
     createObjectStorage(),
   )
+  const workflowRepository = new WorkflowRepository(sql, userId)
+  const runRepository = new RunRepository(sql, userId)
+  const executors = createCapabilityRegistry()
   const services: NodeRuntimeServices = {
     secrets: {
       /**
@@ -174,6 +187,7 @@ export function createRuntimeServices(
      */
     async call(input) {
       const [server] = await sql<Array<{
+        name: string
         endpoint: string | null
         transport: string
         enabled: boolean
@@ -187,7 +201,7 @@ export function createRuntimeServices(
         timeouts: { requestMs?: number }
       }>>`
         select
-          m.endpoint, m.transport, m.enabled, m.slug, m.headers, m.auth_type,
+          m.name, m.endpoint, m.transport, m.enabled, m.slug, m.headers, m.auth_type,
           m.credential_id,
           c.name as credential_name, m.allowed_hosts, m.tool_allowlist, m.timeouts
         from mcp_connections m
@@ -242,18 +256,34 @@ export function createRuntimeServices(
           ? () => readMcpSecret(sql, userId, boundCredentialId, 'mcp-auth')
           : undefined,
       })
-      const response = await fetch(url, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          jsonrpc: '2.0',
-          id: crypto.randomUUID(),
-          method: 'tools/call',
-          params: { name: input.toolName, arguments: input.arguments },
-        }),
-        signal,
-      })
-      const text = await response.text()
+      let response: Response
+      let text: string
+      try {
+        response = await fetch(url, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: crypto.randomUUID(),
+            method: 'tools/call',
+            params: { name: input.toolName, arguments: input.arguments },
+          }),
+          signal,
+        })
+        text = await response.text()
+      } catch (error) {
+        const failure = toMcpRequestFailure({
+          error,
+          endpoint: url,
+          serverName: server.name,
+          timeoutMs,
+          signal: input.signal,
+        })
+        throw new NodeExecutionError({
+          ...failure,
+          nodeType: 'tool',
+        })
+      }
       if (!response.ok) {
         throw new NodeExecutionError({
           code: `MCP_HTTP_${response.status}`,
@@ -276,6 +306,7 @@ export function createRuntimeServices(
         ? payload.result as Record<string, unknown>
         : { result: payload.result }
     },
+
     },
 
     knowledge: {
@@ -346,6 +377,17 @@ export function createRuntimeServices(
           timeoutMs + 5_000,
           input.signal,
         )
+      },
+    },
+    agentProfiles: {
+      /**
+       * 读取工作流智能体节点引用的当前 Agent 定义。
+       *
+       * @param agentId 外部 Agent ID。
+       * @returns Agent 状态与定义。
+       */
+      async get(agentId) {
+        return agentRepository.get(agentId)
       },
     },
     plugins: {
@@ -427,6 +469,34 @@ export function createRuntimeServices(
     },
     agent,
   }
+  services.subworkflow = createSubworkflowService({
+    async resolveVersion(input) {
+      const versions = await workflowRepository.versions(input.workflowId)
+      const selected = selectSubworkflowVersion(versions, input)
+      return {
+        versionId: selected.id,
+        version: selected.version,
+        definition: selected.definition,
+      }
+    },
+    beginRun(input) {
+      return runRepository.beginChildRun(input)
+    },
+    startRun(run) {
+      return runRepository.startClaimedRun(run)
+    },
+    completeRun(runId, result) {
+      return runRepository.completeRun(runId, result)
+    },
+    failRun(runId, error) {
+      return runRepository.failClaimedRun(runId, error)
+    },
+    async appendEvent(runId, event) {
+      await runRepository.appendEvent(runId, event)
+    },
+    executors,
+    services,
+  })
   return services
 }
 

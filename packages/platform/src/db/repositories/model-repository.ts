@@ -437,6 +437,74 @@ export class ModelRepository {
   }
 
   /**
+   * 使用已保存的连接调用 OpenAI 兼容 Chat Completions。
+   *
+   * @param connectionId 外部模型连接 ID。
+   * @param body 完整请求正文。
+   * @returns 供应商原始 JSON 响应。
+   */
+  async chatCompletion(
+    connectionId: string,
+    body: Record<string, unknown>,
+  ) {
+    const model = await this.require(connectionId)
+    if (model.provider !== 'openai' && model.provider !== 'custom') {
+      throw new AppError({
+        code: 'MODEL_PROVIDER_NOT_IMPLEMENTED',
+        message: `供应商 ${model.provider} 暂不支持该模型能力。`,
+        status: 501,
+      })
+    }
+    const apiKey =
+      (await this.storedApiKey(model))
+      ?? this.environmentApiKey(model.provider)
+    if (!apiKey) {
+      throw new AppError({
+        code: 'MODEL_CREDENTIAL_UNRESOLVED',
+        message: '服务端缺少可解析的模型密钥，无法调用模型。',
+        status: 503,
+        retryable: true,
+      })
+    }
+    const baseUrl = (model.base_url ?? 'https://api.openai.com/v1')
+      .replace(/\/+$/, '')
+    let response: Response
+    try {
+      response = await fetch(`${baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(60_000),
+      })
+    } catch (error) {
+      const timedOut =
+        error instanceof Error
+        && (error.name === 'AbortError' || error.name === 'TimeoutError')
+      throw new AppError({
+        code: 'MODEL_CONNECT_ERROR',
+        message: timedOut ? '模型请求超时，请稍后重试。' : '无法连接模型供应商。',
+        status: 502,
+        retryable: true,
+      })
+    }
+    if (!response.ok) throw this.providerHttpError(response.status)
+    try {
+      return await response.json() as unknown
+    } catch {
+      throw new AppError({
+        code: 'MODEL_RESPONSE_INVALID',
+        message: '模型供应商返回了无法解析的响应。',
+        status: 502,
+        retryable: true,
+      })
+    }
+  }
+
+  /**
    * 查询模型行并连接凭据掩码。
    *
    * @param connectionId 可选外部连接 ID。

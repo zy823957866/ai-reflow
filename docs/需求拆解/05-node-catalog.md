@@ -1,6 +1,6 @@
 # 05 节点目录与 20 个默认节点
 
-> 优先级：P0 8 个、P0.5 3 个、P1 9 个。
+> 优先级：P0 9 个、P0.5 3 个、P1 8 个。
 > 原则：P0/P1 默认面板保留 20 个节点类型；被合并能力通过 `mode/kind/operation/entryMode` 表达。20 是当前交付基线，不是永久冻结上限。
 > 相关包：`@ai-reflow/core`（Manifest/注册表）、`@ai-reflow/capabilities`（executor/provider）、`@ai-reflow/engine`（调度）；设计器注册表与表单投影见 12。
 
@@ -101,7 +101,7 @@ export class LlmExecutor extends BaseNodeExecutor<LlmConfig> {
 | Webhook / 定时 / 事件触发 | Webhook Trigger / Schedule Trigger / Integration Trigger | `start.entryMode=webhook/schedule/event` |
 | Chat 回复 / API 响应 | Answer / Output / Respond to Webhook | `output.mode=chat_response/api_response/workflow_output` |
 | 文本生成 / 结构化输出 | LLM / Chat / Prompt | `llm.mode=generate/structured` |
-| 意图 / 问题分类 | Question Classifier / Intent Recognition | `llm.mode=classify` |
+| 意图 / 问题分类 | Question Classifier / Intent Recognition | `question-classifier` |
 | 参数抽取 | Parameter Extractor / Extractor | `llm.mode=extract` |
 | HTTP / 工具 / MCP | HTTP Request / Tool / Plugin | `tool.kind=http/mcp/plugin` |
 | 知识检索 / 向量库 | Knowledge Retrieval / Vector Store / Retriever | `knowledge.operation=retrieve` |
@@ -119,7 +119,6 @@ export class LlmExecutor extends BaseNodeExecutor<LlmConfig> {
 | 自定义代码 | Code / Code Runner / Custom Function | `code` |
 | 数据库 / SQL | Database Query / SQL Customization | `database` |
 | 文件 / 对象存储 | Read/Write File / Convert to File | `file` |
-| 评估 / 护栏 | Evaluation / Guardrails / Moderation | `quality-gate.mode=evaluate/guardrail` |
 | Agent / 多步工具循环 | Agent / Tool Agent | `agent` |
 
 Flowise/Langflow 更接近组件图：常见能力是 Chat/Document/Vector Store/Prompt/Tool/Memory/Output Parser/Custom Function。这些能力在 ai-reflow 中由 `llm`、`knowledge`、`template`、`tool`、`code` 等统一 Manifest 承接；不把它们的每一类组件都复制成默认节点。
@@ -129,13 +128,15 @@ Flowise/Langflow 更接近组件图：常见能力是 Chat/Document/Vector Store
 1. `start` 保留唯一入口节点，但触发器配置必须是“一等设置”：P0 只开放 `manual/webhook`；P1 开放 `schedule/event`，四个 mode 各自有独立 fixture、错误码、表单组和校验。P2 的插件触发器不得塞进 `start.entryMode`。
 2. `tool` 是统一外调节点，不因厂商不同继续膨胀。厂商能力走 plugin registry 与权限清单；若某个外部产品成为高频场景，优先评估独立 plugin，而不是新增默认节点。
 3. `parallel` 负责 fan-out/fan-in；`variable.mode=aggregate` 负责分支结果合并；`data-transform` 负责纯结构转换。禁止把网络调用、模型调用、任意代码塞进这三个节点。
-4. `llm.mode=classify/extract` 不再为分类器、参数抽取器增设独立节点；当分类或抽取表单复杂到需要专属 Inspector 时，只增加自定义 Inspector，不新增默认节点。
+4. 问题分类使用独立 `question-classifier` 节点，按类别生成 `class.<id>` 动态分支并提供 `fallback`；参数抽取仍由 `llm.mode=extract` 承接。
 5. P2 候选节点必须先通过准入评审，再进入默认面板：
    - `notification`：站内 / 邮件 / Webhook / 飞书 / 钉钉 / Slack 等通知出口；先做统一 `notify` 抽象，不做每厂商一个节点。
    - `browser`：网页抓取、截图、DOM 提取与受控自动化；必须声明反爬、登录态、文件下载与安全边界。
    - `media-generation`：图像 / 音频 / 视频生成；大输出落 artifact，成本与时长显式上报。
    - `a2a`：Agent-to-Agent 协议入口与调用，不能伪装成普通 `tool`。
    - `plugin-trigger`：插件市场提供的触发器适配器；与 `start` 解耦，但必须绑定触发器运行时和幂等策略（见 09 的 `MKT-F56`）。
+
+> 分组约定：MCP 工具只在 `AI 能力` 分组展示，不在 `集成` 分组重复出现；`集成` 分组按 HTTP 请求、问题分类、人工介入、代码、数据库、文件排列。
 
 准入硬规则：同一能力已有现有节点表达时不准入；节点间共享字段少于 30% 不准入；没有独立错误码、fixture、权限模型、超时/重试策略不准入；没有真实工作流模板和用户证据不准入。
 
@@ -157,11 +158,11 @@ Flowise/Langflow 更接近组件图：常见能力是 Chat/Document/Vector Store
 | `agent`          | 无                                                 | 多步规划/工具循环                                 | 无限预算          |
 | `loop`           | `mode=forEach/while/fixed`                        | iteration、batch                           | 子流程编排         |
 | `subworkflow`    | 无                                                 | 复用/子运行                                    | 隐式 latest     |
+| `question-classifier` | 模型分类 + `class.<id>/fallback` 动态分支       | Question Classifier、Intent Recognition     | 参数抽取、多标签分类 |
 | `human`          | `mode=form/approval`                              | human-input、form、approval                 | 通知渠道          |
 | `wait`           | 无                                                 | 延时/回调等待                                   | 阻塞 worker     |
 | `code`           | 无                                                 | 隔离代码执行                                    | 主进程执行         |
 | `database`       | 无                                                 | 参数化查询/CRUD                                | 任意 ORM 暴露     |
-| `quality-gate`   | `mode=evaluate/guardrail`                         | evaluator、guardrails                      | 模型路由          |
 | `file`           | 无                                                 | artifact 读写/列表/转换                         | 解析正文          |
 
 硬规则：一个节点超过 5 个 mode，或 mode 间共享字段少于 30%，应拆回独立节点；任何新增 mode 等同新增节点，必须评审。
@@ -205,27 +206,27 @@ Flowise/Langflow 更接近组件图：常见能力是 Chat/Document/Vector Store
 |  6 | `condition` | `mode`      | `in`(any, 可选) | binary：`true/false`；switch：`case.<id>/default`；字段 `matched/branch/results`                                                        | mode；combinator；conditions；switchCases；defaultBranch；caseSensitive                                                                      |
 |  7 | `template`  | 无           | `in`(any, 可选) | `out` → `text/value/missing/length`                                                                                               | `template`(Tiptap+chip)；syntax；variables；missingStrategy；outputType；jsonSchema；maxLength                                                |
 |  8 | `variable`  | `mode`      | `in`(any, 可选) | assign：`out` → `assigned/vars`；aggregate：`out` → `value/items/count`                                                              | mode；assign 的 scope/assignments/strictTypes；aggregate 的 sources/strategy/target/dedupe/type                                             |
+|  9 | `skill`     | 无           | `in`(any, 可选) | `out` → `text/structured/skill/usage`                                                                                              | installId；modelConnectionId；input；outputSchema；timeoutMs                                                                                  |
 
 ### 5.2 P0.5
 
 |  # | 节点               | 判据          | 运行输入                          | 输出 handles → 字段                                                     | 关键配置                                                                                                                                                    |
 | -: | ---------------- | ----------- | ----------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-|  9 | `data-transform` | `operation` | `in`(string/object/array, 可选) | `out` → `value/text/valid/errors/items/count/parts/length`          | text：operation/input/separator/pattern/caseMode；json：operation/path/paths/merge/schema；list：operation/itemVariable/predicate/mapTemplate/sortBy/groupBy |
-| 10 | `document`       | 无           | `in`(file/string, 可选)         | `out` → `text/markdown/pages/tables/metadata/chunks/artifacts`      | source；parser；pages；includeTables/Images；ocr；outputMode；chunk；maxFileSize/maxPages/timeout                                                              |
-| 11 | `parallel`       | 无           | `in`(any, 必需)                 | `branch.<id>`；`out` → `results/succeeded/failed/skipped/aggregated` | branches；maxConcurrency；joinStrategy；quorum；errorPolicy；cancelRemainingOnFail；timeouts；aggregate                                                        |
+| 10 | `data-transform` | `operation` | `in`(string/object/array, 可选) | `out` → `value/text/valid/errors/items/count/parts/length`          | text：operation/input/separator/pattern/caseMode；json：operation/path/paths/merge/schema；list：operation/itemVariable/predicate/mapTemplate/sortBy/groupBy |
+| 11 | `document`       | 无           | `in`(file/string, 可选)         | `out` → `text/markdown/pages/tables/metadata/chunks/artifacts`      | source；parser；pages；includeTables/Images；ocr；outputMode；chunk；maxFileSize/maxPages/timeout                                                              |
+| 12 | `parallel`       | 无           | `in`(any, 必需)                 | `branch.<id>`；`out` → `results/succeeded/failed/skipped/aggregated` | branches；maxConcurrency；joinStrategy；quorum；errorPolicy；cancelRemainingOnFail；timeouts；aggregate                                                        |
 
 ### 5.3 P1
 
 |  # | 节点             | 判据     | 运行输入          | 输出 handles → 字段                                                                                                                        | 关键配置                                                                                                                                   |
 | -: | -------------- | ------ | ------------- | -------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| 12 | `agent`        | 无      | `in`(any, 可选) | `out` → `output/messages/steps/toolCalls/usage/finishReason`                                                                           | modelConnectionId；instructions/inputExpression；knowledge；mcpTools；maxSteps/timeoutMs；memory；outputSchema                                  |
-| 13 | `loop`         | `mode` | `in`(any, 必需) | `body`；`done` → `items/iterations/lastOutput/failed/aggregated`                                                                        | forEach：items/concurrency；while：condition；fixed：iterations；item/indexVariable；maxIterations；collectOutput；breakCondition；errorPolicy   |
-| 14 | `subworkflow`  | 无      | `in`(any, 必需) | `out` → `output/childRunId/status/usage`；`error`（collect 时）                                                                            | workflow-picker；versionPolicy/version；input/outputMapping；timeout；maxDepth；errorPropagation；inheritWorkspace                           |
-| 15 | `human`        | `mode` | `in`(any, 必需) | form：`submitted`；approval：`approved/rejected`；字段 `action/values/comment/submittedBy/submittedAt/decision/decidedAt`                    | form：formSchema/submitLabel/allowDraft；approval：payload/title/assignee/actions；description；timeout/action/resumeTtl                    |
-| 16 | `wait`         | 无      | `in`(any, 必需) | `out` → `waitedMs/callbackPayload/timedOut`                                                                                            | durationMs/until/callbackToken；resumePayloadSchema；timeout；onTimeout；idempotencyKey；notifyUrl                                          |
-| 17 | `code`         | 无      | `in`(any, 可选) | `out` → `output/stdout/stderr/exitCode/artifacts`                                                                                      | runtime/language/code/entrypoint；input/outputSchema；timeout/memory/cpu；networkPolicy/allowedHosts；packages；sandboxProfile              |
-| 18 | `database`     | 无      | `in`(any, 可选) | `out` → `rows/rowCount/affected/lastInsertId`                                                                                          | connectionId；operation；table；sql；where/values；conflictTarget；limit；returning；allowWrite；transaction                                    |
-| 19 | `quality-gate` | `mode` | `in`(any, 可选) | evaluate：`pass/fail`；guardrail：`pass/block`；字段 `passed/score/metrics/reasoning/validationType/input/detectedEntities/maskedText/usage` | evaluate：target/reference/rubric、metrics、threshold、passCriteria；guardrail：checks、action、outputField、regex/pii/hallucination/moderation |
+| 13 | `agent`        | 无      | `in`(any, 可选) | `out` → `output/messages/steps/toolCalls/usage/finishReason`                                                                           | modelConnectionId；instructions/inputExpression；knowledge；mcpTools；maxSteps/timeoutMs；memory；outputSchema                                  |
+| 14 | `loop`         | `mode` | `in`(any, 必需) | `body`；`done` → `items/iterations/lastOutput/failed/aggregated`                                                                        | forEach：items/concurrency；while：condition；fixed：iterations；item/indexVariable；maxIterations；collectOutput；breakCondition；errorPolicy   |
+| 15 | `subworkflow`  | 无      | `in`(any, 必需) | `out` → `output/childRunId/status/usage`；`error`（collect 时）                                                                            | workflow-picker；versionPolicy/version；input/outputMapping；timeout；maxDepth；errorPropagation；inheritWorkspace                           |
+| 16 | `human`        | `mode` | `in`(any, 必需) | form：`submitted`；approval：`approved/rejected`；字段 `action/values/comment/submittedBy/submittedAt/decision/decidedAt`                    | form：formSchema/submitLabel/allowDraft；approval：payload/title/assignee/actions；description；timeout/action/resumeTtl                    |
+| 17 | `wait`         | 无      | `in`(any, 必需) | `out` → `waitedMs/callbackPayload/timedOut`                                                                                            | durationMs/until/callbackToken；resumePayloadSchema；timeout；onTimeout；idempotencyKey；notifyUrl                                          |
+| 18 | `code`         | 无      | `in`(any, 可选) | `out` → `output/stdout/stderr/exitCode/artifacts`                                                                                      | runtime/language/code/entrypoint；input/outputSchema；timeout/memory/cpu；networkPolicy/allowedHosts；packages；sandboxProfile              |
+| 19 | `database`     | 无      | `in`(any, 可选) | `out` → `rows/rowCount/affected/lastInsertId`                                                                                          | connectionId；operation；table；sql；where/values；conflictTarget；limit；returning；allowWrite；transaction                                    |
 | 20 | `file`         | 无      | `in`(any, 可选) | `out` → `file/files/text/artifact`                                                                                                     | operation；source；path；mime；content(Tiptap 仅文本)；encoding；overwrite；convertTo；listPrefix/limit；maxSize/artifactTtl                       |
 
 ### 5.4 节点属性明细
@@ -283,24 +284,16 @@ Flowise/Langflow 更接近组件图：常见能力是 Chat/Document/Vector Store
 
 #### 5.4.3 `output`
 
-判据：`mode`；输入 handle：`in`（必需）；输出 handle：`out`（仅 `final=false`）。
+判据：无 discriminator；输入 handle：`in`（必需）；输出 handle：无（终止节点）。
 
-| 字段                 | 类型                                                   | 必填 | 默认                | 说明                     |
-| ------------------ | ---------------------------------------------------- | -- | ----------------- | ---------------------- |
-| `mode`             | `workflow_output` / `chat_response` / `api_response` | 是  | `workflow_output` | 输出模式                   |
-| `content`          | string / RichTextValue / VariableRef                 | 条件 | —                 | text/chat 时必填          |
-| `outputMapping`    | object                                               | 条件 | `{}`              | JSON 输出映射              |
-| `jsonSchema`       | object                                               | 否  | `null`            | JSON 输出校验              |
-| `statusCode`       | number                                               | 否  | `200`             | 100–599                |
-| `headers`          | KeyValue\[]                                          | 否  | `[]`              | 禁止危险响应头                |
-| `contentType`      | string                                               | 否  | 按 mode            | text/json/event-stream |
-| `stream`           | boolean                                              | 否  | `false`           | 是否流式推送                 |
-| `final`            | boolean                                              | 否  | `true`            | 是否终止运行                 |
-| `includeCitations` | boolean                                              | 否  | `true`            | 是否附带知识库引用              |
-| `maxOutputBytes`   | number                                               | 否  | `1048576`         | 输出上限                   |
-| `errorMode`        | `inline` / `http_status`                             | 否  | `inline`          | 错误呈现方式                 |
+| 字段         | 类型     | 必填 | 默认   | 说明                                              |
+| ---------- | ------ | -- | ---- | ----------------------------------------------- |
+| `streaming` | boolean | 否  | `true` | 开关“流式输出”；关闭即 blocking，Webhook 等待终态后直接返回结果       |
+| `outputs`   | object  | 否  | `{}`  | 输出参数：参数名 → 上游节点输出或输入变量引用，运行结束后组装为最终结果对象         |
 
-输出字段：`body`、`statusCode`、`headers`、`streamed`、`usage?`。关键错误：`RESPONSE_SCHEMA_INVALID`、`RESPONSE_TOO_LARGE`、`RESPONSE_STREAM_ABORTED`。
+Webhook 响应：`streaming=true` 时返回 `text/event-stream`，事件复用运行事件流并以 `run.completed` 携带最终结果；`streaming=false` 时最多等待 120s，成功后直接返回结果对象。
+
+输出字段：`result`、`text`。关键错误：`OUTPUT_PARAMS_EMPTY`（校验警告）、`WEBHOOK_TIMEOUT`。
 
 #### 5.4.4 `llm`
 
@@ -401,7 +394,21 @@ Flowise/Langflow 更接近组件图：常见能力是 Chat/Document/Vector Store
 
 输出字段：retrieve 为 `chunks`、`citations`、`context`、`total`；index 为 `documentId`、`chunks`、`indexed`、`failed`、`usage`、`artifacts`。
 
-#### 5.4.7 `condition`
+#### 5.4.7 `skill`
+
+无判据；输入 handle：`in`；输出 handle：`out`。
+
+| 字段                 | 类型                     | 必填 | 默认                | 说明                        |
+| ------------------ | ---------------------- | -- | ----------------- | ------------------------- |
+| `installId`        | string                 | 是  | —                 | 已安装技能 ID                 |
+| `modelConnectionId` | string                 | 是  | —                 | 执行技能使用的模型连接               |
+| `input`            | VariableRef / string   | 否  | `$input.question` | 技能输入                     |
+| `outputSchema`     | object                 | 否  | —                 | 结构化输出约束                   |
+| `timeoutMs`        | number                 | 否  | `60000`           | 执行超时，1000–600000 ms      |
+
+输出字段：`text`、`structured?`、`skill`、`usage?`。
+
+#### 5.4.8 `condition`
 
 判据：`mode`；输入 handle：`in`（可选）；输出 handle：`true/false` 或 `case.<id>/default`。
 
@@ -421,7 +428,7 @@ Flowise/Langflow 更接近组件图：常见能力是 Chat/Document/Vector Store
 
 输出字段：`matched`、`branch`、`results`。正则使用 RE2，不走任意代码。
 
-#### 5.4.8 `template`
+#### 5.4.9 `template`
 
 无判据；输入 handle：`in`（可选）；输出 handle：`out`。
 
@@ -439,7 +446,7 @@ Flowise/Langflow 更接近组件图：常见能力是 Chat/Document/Vector Store
 
 输出字段：`text`、`value?`、`missing?`、`length`。不允许函数、循环或任意代码。
 
-#### 5.4.9 `variable`
+#### 5.4.10 `variable`
 
 判据：`mode`；输入 handle：`in`（可选）；输出 handle：`out`。
 
@@ -462,7 +469,7 @@ Flowise/Langflow 更接近组件图：常见能力是 Chat/Document/Vector Store
 
 `Assignment`：`target`、`value`、`mode`(set/append/merge/increment，默认 set)、`type`。只能写 `$vars`，不能改 `$input` 或上游输出。
 
-#### 5.4.10 `data-transform`
+#### 5.4.11 `data-transform`
 
 判据：`operation`；输入 handle：`in`；输出 handle：`out`。
 
@@ -503,7 +510,7 @@ Flowise/Langflow 更接近组件图：常见能力是 Chat/Document/Vector Store
 
 输出字段：`value`、`text?`、`valid?`、`errors?`、`items?`、`count?`、`parts?`、`length?`，按 `operation` 组合返回。
 
-#### 5.4.11 `document`
+#### 5.4.12 `document`
 
 无判据；输入 handle：`in`；输出 handle：`out`。
 
@@ -526,7 +533,7 @@ Flowise/Langflow 更接近组件图：常见能力是 Chat/Document/Vector Store
 
 输出字段：`text`、`markdown?`、`pages?`、`tables?`、`metadata`、`chunks?`、`artifacts?`。旧 `.doc`/`.xls` 由服务端转换器处理，不依赖浏览器原生预览。
 
-#### 5.4.12 `parallel`
+#### 5.4.13 `parallel`
 
 无判据；输入 handle：`in`；输出 handle：`branch.<id>`、`out`。
 
@@ -546,7 +553,7 @@ Flowise/Langflow 更接近组件图：常见能力是 Chat/Document/Vector Store
 
 输出字段：`results`、`succeeded`、`failed`、`skipped`、`aggregated`。
 
-#### 5.4.13 `agent`
+#### 5.4.14 `agent`
 
 无判据；输入 handle：`in`；输出 handle：`out`。
 
@@ -572,7 +579,7 @@ Flowise/Langflow 更接近组件图：常见能力是 Chat/Document/Vector Store
 - `tools/toolChoice/maxTokens/maxCost/stopConditions/humanApproval/stream` 保留为后续扩展字段，不进入当前 P1 的序列化定义。
 - 运行时产生 `message.delta/message.completed/tool.started/tool.output/invocation.*` 事件，前端通过 SSE 按 `seq` 断点续传。
 
-#### 5.4.14 `loop`
+#### 5.4.15 `loop`
 
 判据：`mode`；输入 handle：`in`；输出 handle：`body`、`done`。
 
@@ -596,7 +603,7 @@ Flowise/Langflow 更接近组件图：常见能力是 Chat/Document/Vector Store
 
 输出字段：`items`、`iterations`、`lastOutput`、`failed`、`aggregated?`。
 
-#### 5.4.15 `subworkflow`
+#### 5.4.16 `subworkflow`
 
 无判据；输入 handle：`in`；输出 handle：`out`、`error`。
 
@@ -617,9 +624,24 @@ Flowise/Langflow 更接近组件图：常见能力是 Chat/Document/Vector Store
 
 输出字段：`output`、`childRunId`、`status`、`usage`。
 
-#### 5.4.16 `human`
+#### 5.4.17 `question-classifier`
 
-判据：`mode`；输入 handle：`in`；输出 handle：`submitted` 或 `approved` / `rejected`。
+判据：无；输入 handle：`in`；输出 handle：每个类别一个 `class.<id>`，另加 `fallback`。
+
+| 字段                  | 类型     | 必填 | 默认                 | 说明                       |
+| ------------------- | ------ | -- | ------------------ | ------------------------ |
+| `modelConnectionId` | string | 是  | —                  | 分类使用的模型连接                |
+| `input`             | string | 是  | `{{ $input.question }}` | 待分类文本，支持变量               |
+| `systemPrompt`      | string | 否  | `""`               | 追加到分类系统提示词               |
+| `temperature`       | number | 否  | `0`                | 采样温度                     |
+| `confidenceThreshold` | number | 否 | `0.7`            | 低于阈值进入 `fallback`         |
+| `classes`           | array  | 是  | 内置示例类别             | `{ id, label, description }` 列表 |
+
+输出字段：`classificationId`、`classLabel`、`reason`、`confidence`、`model`、`usage`。未知类别、低置信度和非法 JSON 都进入 `fallback`；模型调用故障直接失败。
+
+#### 5.4.18 `human`
+
+判据：`mode`；输入 handle：`in`；输出 handle：`approved` / `rejected` / `timeout`。
 
 | 字段                 | 类型                                  | 必填 | 默认                  | 适用 mode  | 说明             |
 | ------------------ | ----------------------------------- | -- | ------------------- | -------- | -------------- |
@@ -628,19 +650,14 @@ Flowise/Langflow 更接近组件图：常见能力是 Chat/Document/Vector Store
 | `payload`          | object                              | 条件 | —                   | approval | 待审批内容          |
 | `title`            | string                              | 是  | —                   | 全部       | 任务标题           |
 | `description`      | RichTextValue / string              | 否  | `""`                | 全部       | 任务描述           |
-| `assignee`         | object                              | 否  | demo user           | 全部       | 处理人/角色         |
-| `actions`          | `approve/reject/edit/submit[]`      | 否  | `[approve, reject]` | 全部       | 可用动作           |
-| `requiredFields`   | string\[]                           | 否  | `[]`                | form     | 必填字段           |
-| `allowComment`     | boolean                             | 否  | `true`              | 全部       | 是否允许备注         |
-| `timeoutMs`        | number                              | 否  | `86400000`          | 全部       | 等待超时（24h）      |
-| `timeoutAction`    | `fail` / `auto_approve` / `default` | 否  | `fail`              | 全部       | 超时处理           |
-| `defaultOutput`    | object                              | 否  | `null`              | 全部       | 超时/默认输出        |
-| `resumeTokenTtlMs` | number                              | 否  | `86400000`          | 全部       | 恢复令牌有效期        |
-| `notification`     | object                              | 否  | `{}`                | 全部       | 通知渠道配置         |
+| `assignee`         | string                              | 否  | —                   | 全部       | 处理人/角色         |
+| `actions`          | `{id,label}[]`，id 仅 `approved/rejected` | 否 | `approved/rejected` | 全部 | 可用审批动作         |
+| `timeoutPolicy`    | `wait` / `timeout` / `fail`         | 否  | `wait`              | 全部       | 等待、超时走 timeout 分支或失败 |
+| `timeoutMs`        | number                              | 条件 | —                   | 全部       | `timeout`/`fail` 的等待时长，最小 60s |
 
-输出字段：`action`、`values?`、`comment?`、`submittedBy`、`submittedAt`、`decision?`、`decidedAt?`。
+输出字段：`submitted`、`decision`、`comment?`、`submittedBy?`、`submittedAt`。运行进入 `waiting` 后释放 worker；提交或超时后从检查点恢复，不重跑等待前节点。
 
-#### 5.4.17 `wait`
+#### 5.4.19 `wait`
 
 无判据；输入 handle：`in`；输出 handle：`out`。
 
@@ -658,7 +675,7 @@ Flowise/Langflow 更接近组件图：常见能力是 Chat/Document/Vector Store
 
 输出字段：`waitedMs`、`callbackPayload?`、`timedOut`。
 
-#### 5.4.18 `code`
+#### 5.4.20 `code`
 
 无判据；输入 handle：`in`；输出 handle：`out`。
 
@@ -682,7 +699,7 @@ Flowise/Langflow 更接近组件图：常见能力是 Chat/Document/Vector Store
 
 输出字段：`output`、`stdout`、`stderr`、`exitCode`、`artifacts?`。必须在 `plugin-runner` 隔离执行，禁止主进程执行。
 
-#### 5.4.19 `database`
+#### 5.4.21 `database`
 
 无判据；输入 handle：`in`；输出 handle：`out`。
 
@@ -703,40 +720,7 @@ Flowise/Langflow 更接近组件图：常见能力是 Chat/Document/Vector Store
 
 输出字段：`rows`、`rowCount`、`affected`、`lastInsertId?`。
 
-#### 5.4.20 `quality-gate`
-
-判据：`mode`；输入 handle：`in`；输出 handle：`pass` / `fail` 或 `pass` / `block`。
-
-| 字段                       | 类型                        | 必填 | 默认          | 适用 mode   | 说明           |
-| ------------------------ | ------------------------- | -- | ----------- | --------- | ------------ |
-| `mode`                   | `evaluate` / `guardrail`  | 是  | —           | 全部        | 质量评估或输入护栏    |
-| `target`                 | VariableRef / string      | 条件 | —           | evaluate  | 被评估内容        |
-| `reference`              | VariableRef / string      | 否  | `null`      | evaluate  | 参考答案         |
-| `metrics`                | Metric\[]                 | 条件 | —           | evaluate  | 评估指标         |
-| `judgeModelConnectionId` | string                    | 条件 | —           | evaluate  | LLM judge 连接 |
-| `rubric`                 | RichTextValue / string    | 否  | `""`        | evaluate  | 评分标准         |
-| `threshold`              | number                    | 否  | `0.7`       | evaluate  | 通过阈值         |
-| `samples`                | number                    | 否  | `1`         | evaluate  | 采样次数         |
-| `passCriteria`           | `all` / `any` / `score`   | 否  | `all`       | evaluate  | 通过条件         |
-| `includeReasoning`       | boolean                   | 否  | `true`      | evaluate  | 返回评分理由       |
-| `timeoutMs`              | number                    | 否  | `60000`     | 全部        | 评估超时         |
-| `checks`                 | Check\[]                  | 条件 | —           | guardrail | 护栏检查项        |
-| `order`                  | `fail_fast` / `collect`   | 否  | `fail_fast` | guardrail | 检查顺序         |
-| `action`                 | `block` / `mask` / `warn` | 否  | `block`     | guardrail | 命中后动作        |
-| `outputField`            | string                    | 否  | `input`     | guardrail | 被检查字段        |
-
-`Metric` 类型：`exact_match / contains / regex / semantic / llm_judge / faithfulness`。
-
-`Check` 子配置：
-
-- `regex`：`pattern`、`flags`
-- `pii`：`provider`、`entities`、`language`、`scoreThreshold`
-- `hallucination`：`knowledgeBaseId`、`modelConnectionId`、`confidenceThreshold`、`topK`
-- `moderation`：`categories`、`threshold`
-
-输出字段：`passed`、`score?`、`metrics?`、`reasoning?`、`validationType`、`input?`、`detectedEntities?`、`maskedText?`、`usage?`。
-
-#### 5.4.21 `file`
+#### 5.4.22 `file`
 
 无判据；输入 handle：`in`；输出 handle：`out`。
 
@@ -772,7 +756,7 @@ Flowise/Langflow 更接近组件图：常见能力是 Chat/Document/Vector Store
 | `B-NODE-09` | fixture 与契约测试       | 每 mode 至少 1 个；输入/输出/错误三类                                           |
 | `B-NODE-10` | P0 执行器              | start/output/llm/tool/knowledge/condition/template/variable        |
 | `B-NODE-11` | P0.5 执行器            | data-transform/document/parallel                                   |
-| `B-NODE-12` | P1 执行器              | agent/loop/subworkflow/human/wait/code/database/quality-gate/file  |
+| `B-NODE-12` | P1 执行器              | agent/loop/subworkflow/human/wait/code/database/file  |
 | `B-NODE-13` | 沙箱与限额               | code 走 plugin-runner；网络/CPU/内存/超时                                  |
 | `B-NODE-14` | 子流程/循环保护            | maxDepth/maxIterations/allowCycle                                  |
 | `B-NODE-15` | 节点 SDK              | 第三方/自定义节点类型与测试 harness（P1）                                         |
@@ -861,33 +845,13 @@ Flowise/Langflow 更接近组件图：常见能力是 Chat/Document/Vector Store
 
 输出 handle：`case.high` / `case.normal` / `default`。
 
-### 7.4 `quality-gate.mode=guardrail`
-
-```json
-{
-  "type": "quality-gate",
-  "config": {
-    "mode": "guardrail",
-    "checks": [
-      { "type": "pii", "provider": "presidio", "entities": ["PHONE", "EMAIL"], "action": "mask" },
-      { "type": "regex", "pattern": "(?i)api[_-]?key\\s*[:=]", "action": "block" }
-    ],
-    "order": "fail_fast",
-    "action": "block",
-    "outputField": "input"
-  }
-}
-```
-
-命中 `block` 时走 `block` handle，命中 `mask` 时输出 `maskedText` 并继续。
-
 ## 8. TODOLIST
 
-### 8.1 P0 节点（8 个）
+### 8.1 P0 节点（9 个）
 
 - [ ] 落地 `NodeRegistration`/`registerNode`/`BaseNodeExecutor`；type+version 解析与进程投影。
-- [ ] 完成 `start/output/llm/tool/knowledge/condition/template/variable` 的 configSchema、inputSchema、outputSchema。
-- [ ] 完成 8 个 `doExecute()`、统一错误码与 sideEffect/retry 声明；公共逻辑不重复实现。
+- [ ] 完成 `start/output/llm/tool/knowledge/skill/condition/template/variable` 的 configSchema、inputSchema、outputSchema。
+- [ ] 完成 9 个 `doExecute()`、统一错误码与 sideEffect/retry 声明；公共逻辑不重复实现。
 - [ ] 完成表单自动注册；`llm`、`tool`、`knowledge`、`condition` 提供专属表单或复杂控件。
 - [ ] 画布 Handle 标签覆盖 `out/true/false/case.<id>/default`。
 - [ ] 每节点至少 1 组 fixture（输入、输出、错误）。
@@ -901,7 +865,7 @@ Flowise/Langflow 更接近组件图：常见能力是 Chat/Document/Vector Store
 - [ ] 三个节点的 Inspector：列表/分支编辑、文档字段、结果聚合预览。
 - [ ] 性能用例：1MB 文本、200 页文档、20 分支并发。
 
-### 8.3 P1 节点（9 个）
+### 8.3 P1 节点（8 个）
 
 - [ ] `agent` 多步工具调用、成本/步数上限、人工审批挂起。
 - [ ] `loop` 三种 mode、并发、检查点、最大次数保护。
@@ -910,7 +874,6 @@ Flowise/Langflow 更接近组件图：常见能力是 Chat/Document/Vector Store
 - [ ] `wait` duration/until/callback 与幂等回调。
 - [ ] `code` 仅进 `plugin-runner`，落实 CPU/内存/网络/输出限额。
 - [ ] `database` 连接白名单、参数化 SQL、写操作显式开关。
-- [ ] `quality-gate` 指标评估与 guardrail 检查。
 - [ ] `file` 上传/读写/转换与 artifact TTL。
 
 ### 8.4 横切事项
@@ -949,7 +912,6 @@ Flowise/Langflow 更接近组件图：常见能力是 Chat/Document/Vector Store
 | `wait`           | duration/until/callback；超时；重复回调幂等                                                          |
 | `code`           | 隔离执行；无网络；资源限额；超时终止；输出截断                                                                    |
 | `database`       | 只读默认；表白名单；参数化；写开关；事务                                                                       |
-| `quality-gate`   | 指标阈值；judge 失败降级；guardrail block/mask/warn                                                  |
 | `file`           | 上传大小；路径穿越；覆盖策略；转换失败；artifact TTL                                                           |
 
 ## 10. 待决策
@@ -957,8 +919,7 @@ Flowise/Langflow 更接近组件图：常见能力是 Chat/Document/Vector Store
 1. `llm.mode=classify` 是否允许超过 32 类；超过后是否强制拆成多次调用。
 2. `agent` 的 memory 是否跨 run 持久化；P1 默认建议仅在单次 run 内保存。
 3. `code` 是否允许 `python` 与 `node` 同时开放，还是 P1 仅开放 node。
-4. `quality-gate` 的 `semantic/faithfulness` 指标默认使用哪个 embedding 与 judge 模型。
-5. `parallel` 的 `none` join 是否允许在 P1 开放；P0 建议只开放 `all/any/quorum`。
-6. `human` 通知渠道 P1 范围：仅站内，还是同时支持 webhook/邮件。
-7. 是否允许第三方自定义节点类型进入生产；若允许，签名与权限审核由谁负责。
+4. `parallel` 的 `none` join 是否允许在 P1 开放；P0 建议只开放 `all/any/quorum`。
+5. `human` 通知渠道 P1 范围：仅站内，还是同时支持 webhook/邮件。
+6. 是否允许第三方自定义节点类型进入生产；若允许，签名与权限审核由谁负责。
 

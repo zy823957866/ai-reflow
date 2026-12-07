@@ -5,6 +5,7 @@ import {
   SystemMessage,
   ToolMessage,
   type BaseMessage,
+  type ContentBlock,
 } from '@langchain/core/messages'
 import {
   Annotation,
@@ -56,6 +57,13 @@ type LoadedAgentSkill = Awaited<ReturnType<AgentSkillPort['load']>> & {
 
 const MAX_SKILL_CONTEXT_CHARS = 80_000
 
+type UserContentPart =
+  | ContentBlock.Text
+  | (ContentBlock & {
+      type: 'image_url'
+      image_url: { url: string }
+    })
+
 export interface AgentRuntimeDependencies {
   chat: AgentChatProvider
   knowledge?: AgentKnowledgePort
@@ -72,6 +80,7 @@ export interface AgentRuntimeDependencies {
 interface AgentGraphStateValue {
   messages: BaseMessage[]
   input: Record<string, unknown>
+  reasoningContent: string
   citations: AgentCitation[]
   steps: AgentStep[]
   toolCalls: AgentToolCall[]
@@ -88,6 +97,10 @@ const AgentGraphState = Annotation.Root({
     default: () => [],
   }),
   input: Annotation<Record<string, unknown>>(),
+  reasoningContent: Annotation<string>({
+    reducer: (left, right) => left + right,
+    default: () => '',
+  }),
   citations: Annotation<AgentCitation[]>(),
   steps: Annotation<AgentStep[]>(),
   toolCalls: Annotation<AgentToolCall[]>(),
@@ -223,6 +236,7 @@ export function createAgentRuntime(
         const graphInput: AgentGraphStateValue = {
           messages: initialMessages,
           input: input.input,
+          reasoningContent: '',
           citations: [],
           steps: [],
           toolCalls: [],
@@ -404,11 +418,23 @@ function createAgentGraphBuilder(context: {
             : currentToolSchemas(),
         temperature: definition.temperature,
         maxTokens: definition.maxTokens,
+        thinkingEnabled: definition.thinkingEnabled,
         signal,
       })
       let aggregate: AIMessageChunk | undefined
+      let reasoningContent = ''
       for await (const chunk of stream) {
         ensureNotAborted(signal)
+        const reasoning = reasoningText(chunk)
+        if (reasoning) {
+          reasoningContent += reasoning
+          if (input.emit) {
+            await input.emit({
+              type: 'reasoning.delta',
+              payload: { text: reasoning },
+            })
+          }
+        }
         const text = messageText(chunk)
         if (text) {
           progress.partialText += text
@@ -459,6 +485,7 @@ function createAgentGraphBuilder(context: {
       }
       return {
         messages: [aiMessage],
+        reasoningContent,
         steps: [...state.steps, step],
         usage,
         stepCount: nextStepCount,
@@ -738,7 +765,14 @@ function createAgentGraphBuilder(context: {
       let messages = state.messages
       let text = lastAssistantText(state.messages)
       if (finishReason === 'max_steps' && !text) {
-        text = `已达到最大执行步数（${definition.maxSteps}），已停止继续调用工具。`
+        const lastFailure = [...state.toolCalls]
+          .reverse()
+          .find((call) => call.status === 'failed')
+        text = lastFailure
+          ? `已达到最大执行步数（${definition.maxSteps}），已停止继续调用工具。`
+            + `最后一次工具调用 ${lastFailure.name} 失败：`
+            + `${lastFailure.error?.message ?? '未知原因'}。`
+          : `已达到最大执行步数（${definition.maxSteps}），已停止继续调用工具。`
         messages = messages.concat(new AIMessage(text))
         if (input.emit) {
           await input.emit({
@@ -813,9 +847,10 @@ function messagesForInvocation(
     }
   }
   const currentUserMessage = input.input.userMessageId
+  const messageContent = userMessageContent(input.input)
   messages.push(
     new HumanMessage({
-      content: inputText(input.input),
+      content: messageContent,
       additional_kwargs: {
         invocationId: input.invocationId,
         ...(typeof currentUserMessage === 'string'
@@ -1044,6 +1079,141 @@ function inputText(input: Record<string, unknown>) {
   return JSON.stringify(input)
 }
 
+/**
+ * 构建用户消息内容，支持文本、视觉输入和附件引用。
+ *
+ * 附件可以是上游变量解析出的对象或字符串；图片附件使用 image_url，
+ * 文本类附件以内联文本传给模型，其余附件保留名称和来源地址。
+ *
+ * @param input Agent 运行输入。
+ * @returns 纯文本或多模态内容块。
+ */
+function userMessageContent(input: Record<string, unknown>) {
+  const parts: UserContentPart[] = []
+  const text = explicitInputText(input)
+  if (text) parts.push({ type: 'text', text })
+
+  const visionImage = input.visionImage
+  if (typeof visionImage === 'string' && visionImage.trim()) {
+    parts.push({
+      type: 'image_url',
+      image_url: { url: visionImage.trim() },
+    })
+  }
+
+  for (const attachment of attachmentItems(input.attachments)) {
+    const part = attachmentContentPart(attachment)
+    if (part) parts.push(part)
+  }
+
+  if (!parts.length) return inputText(input)
+  if (parts.length === 1 && parts[0].type === 'text') {
+    return parts[0].text
+  }
+  return parts
+}
+
+/**
+ * 只读取显式文本字段，避免把附件元数据重复序列化进模型输入。
+ *
+ * @param input Agent 运行输入。
+ * @returns 文本内容或空字符串。
+ */
+function explicitInputText(input: Record<string, unknown>) {
+  for (const key of ['text', 'question', 'content']) {
+    const value = input[key]
+    if (typeof value === 'string' && value.trim()) return value
+  }
+  return ''
+}
+
+/**
+ * 将附件字段归一化为字符串或对象数组。
+ *
+ * @param value 上游变量解析后的附件值。
+ * @returns 最多 10 个附件项。
+ */
+function attachmentItems(value: unknown) {
+  const source = Array.isArray(value) ? value : [value]
+  return source
+    .filter((item) => item !== undefined && item !== null && item !== '')
+    .slice(0, 10)
+}
+
+/**
+ * 将单个附件转换为模型可消费的内容块。
+ *
+ * @param attachment 附件对象或地址。
+ * @returns 文本块、图片块或 undefined。
+ */
+function attachmentContentPart(
+  attachment: unknown,
+): UserContentPart | undefined {
+  if (typeof attachment === 'string') {
+    return { type: 'text', text: `附件：${attachment}` }
+  }
+  if (
+    !attachment ||
+    typeof attachment !== 'object' ||
+    Array.isArray(attachment)
+  ) {
+    return undefined
+  }
+  const record = attachment as Record<string, unknown>
+  const name = firstString(record, ['name', 'filename', 'title'])
+  const mime = firstString(record, ['mime', 'mimeType', 'contentType', 'type'])
+  const url = firstString(record, [
+    'url',
+    'dataUrl',
+    'imageUrl',
+    'downloadUrl',
+    'source',
+  ])
+  const text = firstString(record, ['text', 'content', 'extractedText'])
+  const image =
+    Boolean(url)
+    && (
+      mime?.toLowerCase().startsWith('image/')
+      || (
+        typeof record.type === 'string'
+        && record.type.toLowerCase() === 'image'
+      )
+    )
+  if (image && url) {
+    return {
+      type: 'image_url',
+      image_url: { url },
+    }
+  }
+  if (text) {
+    return {
+      type: 'text',
+      text: `附件${name ? `「${name}」` : ''}：\n${text}`,
+    }
+  }
+  if (name || url) {
+    return {
+      type: 'text',
+      text: `附件${name ? `「${name}」` : ''}${url ? `：${url}` : ''}`,
+    }
+  }
+  return {
+    type: 'text',
+    text: `附件：${JSON.stringify(record)}`,
+  }
+}
+
+function firstString(
+  record: Record<string, unknown>,
+  keys: string[],
+) {
+  for (const key of keys) {
+    const value = record[key]
+    if (typeof value === 'string' && value.trim()) return value
+  }
+  return undefined
+}
+
 function readMessages(values: unknown) {
   if (!values || typeof values !== 'object') return [] as BaseMessage[]
   const messages = (values as Record<string, unknown>).messages
@@ -1095,6 +1265,28 @@ function messageText(message: BaseMessage) {
         typeof item === 'object' &&
         'text' in item &&
         typeof item.text === 'string'
+      ) {
+        return item.text
+      }
+      return ''
+    })
+    .join('')
+}
+
+function reasoningText(chunk: AIMessageChunk) {
+  const value =
+    chunk.additional_kwargs.reasoning_content
+    ?? chunk.additional_kwargs.reasoning
+  if (typeof value === 'string') return value
+  if (!Array.isArray(value)) return ''
+  return value
+    .map((item) => {
+      if (typeof item === 'string') return item
+      if (
+        item
+        && typeof item === 'object'
+        && 'text' in item
+        && typeof item.text === 'string'
       ) {
         return item.text
       }
@@ -1233,6 +1425,7 @@ async function cancelledResult(context: {
     {
       messages,
       input: context.input.input,
+      reasoningContent: values.reasoningContent ?? '',
       citations: values.citations ?? [],
       steps,
       toolCalls: values.toolCalls ?? [],
@@ -1268,6 +1461,7 @@ function toInvokeResult(
       : undefined
   return {
     text,
+    reasoningContent: state.reasoningContent,
     messages,
     steps: state.steps,
     toolCalls: state.toolCalls,

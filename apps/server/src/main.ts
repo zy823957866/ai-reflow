@@ -1,4 +1,5 @@
 import {
+  All,
   ArgumentsHost,
   Body,
   CanActivate,
@@ -44,6 +45,7 @@ import {
   mcpManualConnectionSchema,
   mcpToolCallSchema,
   modelSettingSelectorSchema,
+  optimizePromptSchema,
   previewRunSchema,
   pluginInstallPlanSchema,
   pluginInstallSchema,
@@ -58,6 +60,7 @@ import {
   skillRuntimeGrantSchema,
   skillSourceInputSchema,
   skillUpgradePlanInputSchema,
+  submitHumanTaskSchema,
   templateClonePlanSchema,
   templateCloneSchema,
   updateKnowledgeBaseSchema,
@@ -134,6 +137,10 @@ import {
   unzipDifyPackage,
 } from './dify-plugin'
 import {
+  buildPromptOptimizationBody,
+  readPromptOptimizationText,
+} from './prompt-optimizer'
+import {
   activateImportedDifyPlugin,
   validateDifyActivationCredentials,
 } from './dify-import'
@@ -163,6 +170,7 @@ import {
   signSessionToken,
   verifySessionToken,
 } from './auth'
+import { WebhookApiOperations } from './webhook-api'
 
 interface ApiResponse {
   writableEnded: boolean
@@ -197,6 +205,12 @@ interface AuthenticatedRequest {
 
 interface CookieResponse {
   setHeader(name: string, value: string): void
+}
+
+interface WebhookResponse {
+  status(code: number): WebhookResponse
+  setHeader(name: string, value: string): void
+  json(body: unknown): void
 }
 
 /**
@@ -750,6 +764,61 @@ class ApiController {
   }
 
   /**
+   * 创建 Webhook 业务编排层。
+   *
+   * @returns 使用已发布工作流版本创建生产运行的服务。
+   */
+  private webhookApi() {
+    return new WebhookApiOperations({
+      resolvePublishedWebhook: (workflowId) =>
+        WorkflowRepository.resolvePublishedWebhook(this.database.sql, workflowId),
+      createRun: (input) =>
+        new WorkflowRepository(this.database.sql, input.target.userId)
+          .createProductionRun(input.target.workflowId, {
+            workflowVersionId: input.target.versionId,
+            trigger: input.trigger,
+            input: input.input,
+            metadata: input.metadata,
+            idempotencyKey: input.idempotencyKey,
+          }),
+      waitForRun: (input) => this.waitForWebhookRun(input),
+    })
+  }
+
+  /**
+   * 轮询运行直到终态，供阻塞模式直接返回结果。
+   * @param input 运行归属、运行 ID 与超时。
+   * @returns 终态与输出；超时返回 timeout。
+   */
+  private async waitForWebhookRun(input: {
+    userId: string
+    runId: string
+    timeoutMs: number
+  }) {
+    const runs = new RunRepository(this.database.sql, input.userId)
+    const deadline = Date.now() + input.timeoutMs
+    while (Date.now() < deadline) {
+      const run = await runs.get(input.runId)
+      if (run.status === 'succeeded') {
+        return { status: 'succeeded' as const, output: run.output }
+      }
+      if (run.status === 'failed') {
+        return {
+          status: 'failed' as const,
+          error: run.error
+            ? { code: run.error.code, message: run.error.message }
+            : undefined,
+        }
+      }
+      if (run.status === 'cancelled') {
+        return { status: 'cancelled' as const }
+      }
+      await new Promise((resolve) => setTimeout(resolve, 300))
+    }
+    return { status: 'timeout' as const }
+  }
+
+  /**
    * 创建当前用户的运行仓库。
    * @returns 运行仓库。
    */
@@ -1197,6 +1266,96 @@ class ApiController {
   }
 
   /**
+   * 接收外部 Webhook，并创建已发布工作流的生产运行。
+   *
+   * @param workflowId 外部工作流 ID。
+   * @param path 工作流配置的 Webhook 路径。
+   * @param request 原始请求方法与请求头。
+   * @param response 用于输出开始节点配置的动态响应。
+   * @param query URL Query 参数。
+   * @param body JSON 或表单请求体。
+   * @param idempotencyKey 可选的调用方幂等键。
+   */
+  @All('hooks/:workflowId/*path')
+  async webhook(
+    @Param('workflowId') workflowId: string,
+    @Param('path') path: string | string[],
+    @Req() request: AuthenticatedRequest,
+    @Res() response: WebhookResponse,
+    @Query() query: Record<string, unknown>,
+    @Body() body: unknown,
+    @Headers('idempotency-key') idempotencyKey?: string,
+  ) {
+    const result = await this.webhookApi().handle({
+      workflowId,
+      path: Array.isArray(path) ? path.join('/') : String(path ?? ''),
+      method: request.method,
+      query,
+      body,
+      idempotencyKey,
+    })
+    response.status(result.statusCode)
+    response.setHeader('X-Run-ID', result.runId)
+    if (result.responseMode === 'streaming') {
+      await this.streamWebhookRun(
+        request as unknown as ApiRequest,
+        response as unknown as ApiResponse,
+        result.runId,
+        result.userId,
+      )
+      return
+    }
+    response.json(result.body)
+  }
+
+  /**
+   * 以 SSE 推送 Webhook 运行的实时事件与最终结果。
+   * @param request 原始请求。
+   * @param response SSE 响应。
+   * @param runId 运行 ID。
+   * @param userId 运行归属用户。
+   */
+  private async streamWebhookRun(
+    request: ApiRequest,
+    response: ApiResponse,
+    runId: string,
+    userId: string,
+  ) {
+    const runs = new RunRepository(this.database.sql, userId)
+    response.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
+    response.setHeader('Cache-Control', 'no-cache, no-transform')
+    response.setHeader('Connection', 'keep-alive')
+    response.setHeader('X-Accel-Buffering', 'no')
+    response.flushHeaders()
+    let lastSeq = 0
+    let closed = false
+    request.on?.('close', () => {
+      closed = true
+    })
+    response.on('close', () => {
+      closed = true
+    })
+    const deadline = Date.now() + 600_000
+    try {
+      while (!closed && !response.writableEnded && Date.now() < deadline) {
+        const events = await runs.eventsPage(runId, lastSeq, 100)
+        for (const event of events) {
+          response.write(
+            `id: ${event.seq}\nevent: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`,
+          )
+          lastSeq = event.seq
+        }
+        const run = await runs.get(runId)
+        if (['succeeded', 'failed', 'cancelled'].includes(run.status)) break
+        await new Promise((resolve) => setTimeout(resolve, 400))
+      }
+    } catch {
+      // 连接中断时直接结束，已写出的事件仍保留在运行记录中。
+    }
+    if (!response.writableEnded) response.end()
+  }
+
+  /**
    * 查询工作流卡片列表。
    * @param query 搜索、状态、标签和排序条件。
    * @returns 卡片列表。
@@ -1425,6 +1584,36 @@ class ApiController {
   @Get('runs/:id/node-runs')
   nodeRuns(@Param('id') id: string) {
     return this.runs().nodeRuns(id)
+  }
+
+  /**
+   * 查询运行的人工任务与提交结果。
+   * @param id 外部运行 ID。
+   * @returns 人工待办列表。
+   */
+  @Get('runs/:id/human-tasks')
+  humanTasks(@Param('id') id: string) {
+    return this.runs().humanTasks(id)
+  }
+
+  /**
+   * 提交人工待办并把原运行重新入队。
+   * @param id 外部运行 ID。
+   * @param taskId 外部人工任务 ID。
+   * @param body 审批动作、表单值与意见。
+   * @returns 提交结果。
+   */
+  @Post('runs/:id/human-tasks/:taskId/submit')
+  submitHumanTask(
+    @Param('id') id: string,
+    @Param('taskId') taskId: string,
+    @Body() body: unknown,
+  ) {
+    const input = parseBody(submitHumanTaskSchema, body)
+    return this.runs().submitHumanTask(id, taskId, {
+      ...input,
+      submittedBy: this.request.authUser?.username,
+    })
   }
 
   /**
@@ -1904,6 +2093,30 @@ class ApiController {
     return this.modelsRepository().discover(
       parseBody(discoverModelConnectionSchema, body),
     )
+  }
+
+  /**
+   * 使用当前模型连接优化系统提示词或用户提示词。
+   *
+   * @param body 模型连接、原始提示词与提示词类型。
+   * @returns 优化后的提示词与模型标识。
+   */
+  @Post('prompts/optimize')
+  async optimizePrompt(@Body() body: unknown) {
+    const input = parseBody(optimizePromptSchema, body)
+    const connection = await this.modelsRepository().get(input.connectionId)
+    const response = await this.modelsRepository().chatCompletion(
+      input.connectionId,
+      buildPromptOptimizationBody({
+        model: connection.model,
+        prompt: input.prompt,
+        target: input.target,
+      }),
+    )
+    return {
+      prompt: readPromptOptimizationText(response),
+      model: connection.model,
+    }
   }
 
   /**
@@ -3146,7 +3359,7 @@ async function bootstrap() {
       'X-Local-Runner-Token',
     ],
     exposedHeaders: ['Mcp-Session-Id', 'Mcp-Protocol-Version'],
-    methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   })
   app.useGlobalFilters(new ApiExceptionFilter())
   await app.listen(config.API_PORT, config.API_HOST)

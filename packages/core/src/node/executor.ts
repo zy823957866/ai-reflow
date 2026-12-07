@@ -42,6 +42,20 @@ export abstract class BaseNodeExecutor<TConfig extends Record<string, unknown>> 
         () => this.doExecute({ ...context, currentNodeId: nodeId }, config),
       )
       const durationMs = Date.now() - startedAt
+      if (output.suspend) {
+        await context.emit({
+          type: 'node.waiting',
+          nodeId,
+          attempt,
+          status: 'waiting',
+          payload: {
+            type: this.type,
+            durationMs,
+            suspension: output.suspend,
+          },
+        })
+        return output
+      }
       await context.emit({
         type: 'node.succeeded',
         nodeId,

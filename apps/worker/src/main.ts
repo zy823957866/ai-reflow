@@ -3,11 +3,7 @@ import {
   createCapabilityRegistry,
   createEmbeddingProvider,
 } from '@ai-reflow/capabilities'
-import { compileWorkflow, executeWorkflow } from '@ai-reflow/engine'
-import type {
-  NodeExecutionContext,
-  NodeRuntimeServices,
-} from '@ai-reflow/core'
+import type { NodeRuntimeServices } from '@ai-reflow/core'
 import {
   AgentConversationRepository,
   AgentInvocationRepository,
@@ -18,7 +14,6 @@ import {
   createDatabase,
   createObjectStorage,
   loadEnvironment,
-  type ClaimedRun,
 } from '@ai-reflow/platform'
 import type { PostgresSaver } from '@langchain/langgraph-checkpoint-postgres'
 import {
@@ -28,6 +23,7 @@ import {
 import { createRuntimeServices } from './runtime-services'
 import { BoundedCache } from './execution-cache'
 import { executionForTask } from './execution-scope'
+import { executeClaimedRun } from './run-execution'
 import { runAgentRole } from './roles/agent-role'
 import {
   createKnowledgeIngestProcessor,
@@ -57,111 +53,6 @@ interface UserExecution {
 }
 
 /**
- * 执行一个已领取的运行，并把所有生命周期事件写入 PostgreSQL。
- * @param run 已领取运行。
- * @param services 运行所属用户的运行时服务。
- * @param runs 运行所属用户的仓库。
- * @param heartbeatIntervalMs 运行心跳间隔。
- */
-async function executeClaimedRun(
-  run: ClaimedRun,
-  services: NodeRuntimeServices,
-  runs: RunRepository,
-  heartbeatIntervalMs = 1_000,
-) {
-  const planResult = compileWorkflow(run.definition)
-  if (!planResult.plan) {
-    await runs.failClaimedRun(run.id, {
-      code: 'WORKFLOW_COMPILE_FAILED',
-      message: '工作流无法生成执行计划。',
-      details: { issues: planResult.validation.errors },
-    })
-    await runs.appendEvent(run.publicId, {
-      type: 'run.failed',
-      status: 'failed',
-      payload: { error: planResult.validation.errors },
-    })
-    return
-  }
-
-  const abortController = new AbortController()
-  const timeoutMs = Math.max(1000, Number(run.metadata.timeoutMs ?? 120_000))
-  const runTimeout = setTimeout(() => {
-    void runs.appendEvent(run.publicId, {
-      type: 'run.timeout',
-      status: 'running',
-      payload: { timeoutMs },
-    })
-    abortController.abort(new Error(`运行超过 ${timeoutMs}ms`))
-  }, timeoutMs)
-  const heartbeat = setInterval(() => {
-    void runs.heartbeat(run.id, workerId).then((cancelled) => {
-      if (cancelled) abortController.abort(new Error('运行已取消'))
-    })
-  }, heartbeatIntervalMs)
-
-  await runs.startClaimedRun(run)
-  const context: NodeExecutionContext = {
-    runId: run.publicId,
-    userId: run.userId,
-    workflowId: run.workflowPublicId,
-    workflowVersionId: run.workflowVersionId ?? undefined,
-    runKind: run.runKind,
-    trigger: run.trigger,
-    input: run.input,
-    variables: {},
-    outputs: {},
-    services,
-    signal: abortController.signal,
-    /**
-     * 将节点事件统一追加到运行事件表。
-     * @param event 节点事件。
-     */
-    async emit(event) {
-      await runs.appendEvent(run.publicId, event)
-    },
-  }
-  try {
-    const result = await executeWorkflow({
-      plan: planResult.plan,
-      context,
-      executors,
-    })
-    await runs.completeRun(run.id, result)
-    const terminalType =
-      result.status === 'succeeded'
-        ? 'run.completed'
-        : result.status === 'failed'
-          ? 'run.failed'
-          : 'run.cancelled'
-    await runs.appendEvent(run.publicId, {
-      type: terminalType,
-      status: result.status,
-      payload: {
-        output: result.output,
-        error: result.error,
-        usage: result.usage,
-      },
-    })
-  } catch (error) {
-    await runs.failClaimedRun(run.id, error)
-    await runs.appendEvent(run.publicId, {
-      type: 'run.failed',
-      status: 'failed',
-      payload: {
-        error:
-          error instanceof Error
-            ? { code: 'WORKER_EXECUTION_FAILED', message: error.message }
-            : { code: 'WORKER_EXECUTION_FAILED', message: String(error) },
-      },
-    })
-  } finally {
-    clearTimeout(runTimeout)
-    clearInterval(heartbeat)
-  }
-}
-
-/**
  * 启动 workflow 队列消费角色。
  * @param executionFor 按任务用户选择运行时服务和仓库。
  */
@@ -178,6 +69,7 @@ async function runWorkflowRole(
     jitterRatio: config.WORKER_POLL_JITTER_RATIO,
     signal: stopping.signal,
     async claim() {
+      await runQueue.expireHumanTasks()
       return runQueue.claimNext(workerId)
     },
     async execute(run) {
@@ -186,6 +78,8 @@ async function runWorkflowRole(
         run,
         execution.services,
         execution.runs,
+        executors,
+        workerId,
         config.WORKER_HEARTBEAT_INTERVAL_MS,
       )
     },

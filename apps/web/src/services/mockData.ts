@@ -163,8 +163,8 @@ const supportDefinition: WorkflowDefinition = {
       description: '回答置信度不足，转人工继续处理。',
     }),
     makeNode('output', 'n_output', '回复用户', 1080, 210, {
-      mode: 'chat_response',
-      content: '{{ $node.n_llm.output.text }}',
+      streaming: true,
+      outputs: { text: '{{ $node.n_llm.output.text }}' },
     }),
     makeNode('variable', 'n_var', '更新客户上下文', 80, 490, {
       mode: 'assign',
@@ -210,7 +210,8 @@ const leadDefinition: WorkflowDefinition = {
       assignments: { score: '{{ $node.lead_llm.output.structured.score }}' },
     }),
     makeNode('output', 'lead_out', '返回 CRM', 1060, 150, {
-      mode: 'api_response',
+      streaming: false,
+      outputs: { score: '{{ $vars.score }}' },
     }),
   ],
   edges: [
@@ -248,7 +249,8 @@ const reportDefinition: WorkflowDefinition = {
     }),
     makeNode('template', 'report_template', '排版', 960, 180),
     makeNode('output', 'report_out', '发送飞书', 1160, 180, {
-      mode: 'workflow_output',
+      streaming: true,
+      outputs: { report: '{{ $node.report_template.output.text }}' },
     }),
   ],
   edges: [
@@ -831,7 +833,7 @@ export function createWorkflow(name: string, description = ''): WorkflowDraft {
     schemaVersion: '1.0',
     name,
     nodes: [makeNode('start', 'n_start', '开始', 180, 260), makeNode('output', 'n_output', '输出', 560, 260)],
-    edges: [makeEdge('e_start_output', 'n_start', 'n_output')],
+    edges: [],
   }
   const draft = makeDraft(workflowId, name, description, 'draft', ['P0'], 1, 0, definition)
   state.drafts.unshift(draft)

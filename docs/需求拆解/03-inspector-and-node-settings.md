@@ -75,7 +75,7 @@
 | `conditions` | 条件编辑器 | condition.conditions、loop.breakCondition |
 | `list` | 列表编辑器 | inputSchema、classes、assignments、branches、formSchema |
 | `schema` | JSON Schema 编辑器 | jsonSchema、extractionSchema、outputSchema |
-| `model-picker` | 模型连接选择 | llm/agent/quality-gate |
+| `model-picker` | 模型连接选择 | llm/agent |
 | `mcp-server` | MCP Server 选择 | tool.serverId |
 | `workflow-picker` | 工作流选择 | subworkflow.workflowId |
 | `node-picker` | 上游节点/工具 | llm.tools、agent.tools、变量引用 |
@@ -92,7 +92,6 @@
 | `knowledge` | `query` | 否 |
 | `agent` | `instructions`、`input` | 仅视觉输入已声明 |
 | `human` | `description` | 可选；附件用 FileRef |
-| `quality-gate` | `target`、`reference`、`rubric` | 否 |
 | `file` | `content`（仅文本） | 二进制用上传控件 |
 | `data-transform` | `text.input`、`list.mapTemplate` | 否 |
 

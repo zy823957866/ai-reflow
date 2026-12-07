@@ -189,7 +189,7 @@
 
       <template v-else>
         <section class="config-section px-3.5 py-3">
-          <OutputSchemaEditor
+          <SchemaFieldsEditor
             v-model="outputSchema"
             :disabled="saving"
           />
@@ -236,7 +236,7 @@ import AgentKnowledgePicker from './AgentKnowledgePicker.vue'
 import AgentMcpToolPicker from './AgentMcpToolPicker.vue'
 import AgentPluginMethodPicker from './AgentPluginMethodPicker.vue'
 import AgentSkillPicker from './AgentSkillPicker.vue'
-import OutputSchemaEditor from './OutputSchemaEditor.vue'
+import SchemaFieldsEditor from '@/components/SchemaFieldsEditor.vue'
 
 type SettingsTab =
   | 'model'

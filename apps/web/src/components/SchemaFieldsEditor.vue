@@ -3,7 +3,7 @@
     <div class="flex items-center justify-between gap-2">
       <div class="flex min-w-0 items-center gap-1.5">
         <Braces :size="13" class="shrink-0 text-subtle" />
-        <strong class="text-[12px] font-600 text-ink">输出结构</strong>
+        <strong class="text-[12px] font-600 text-ink">{{ title }}</strong>
         <span
           v-if="fieldCount"
           class="inline-flex h-5 shrink-0 items-center rounded-[4px] bg-[var(--surface-3)] px-1.5 text-[12px] text-subtle"
@@ -12,6 +12,18 @@
         </span>
       </div>
       <Button
+        v-if="trigger === 'icon'"
+        variant="outline"
+        size="icon-sm"
+        class="h-7 w-7 shrink-0"
+        title="配置"
+        :disabled="disabled || !supported"
+        @click="openEditor"
+      >
+        <Plus :size="13" />
+      </Button>
+      <Button
+        v-else
         variant="outline"
         size="sm"
         class="h-8 shrink-0 gap-1.5 px-2.5 text-[12px]"
@@ -23,9 +35,9 @@
       </Button>
     </div>
 
-    <div class="overflow-hidden rounded-[7px] border border-line">
+    <div v-if="showPreview" class="overflow-hidden rounded-[7px] border border-line">
       <div class="flex items-center justify-between gap-2 border-b border-line bg-[var(--surface-2)] px-2.5 py-1.5">
-        <span class="text-[12px] text-subtle">Zod Schema</span>
+        <span class="text-[12px] text-subtle">{{ previewLabel }}</span>
         <span class="shrink-0 text-[12px] text-subtle">
           {{ supported ? '只读预览' : '高级结构' }}
         </span>
@@ -39,12 +51,12 @@
         class="flex min-h-[92px] flex-col items-center justify-center gap-2 px-3 text-center text-[12px] text-subtle"
       >
         <Braces :size="18" />
-        <span>尚未配置输出结构</span>
+        <span>{{ emptyText }}</span>
       </div>
     </div>
 
     <p
-      v-if="!supported"
+      v-if="showPreview && !supported"
       class="m-0 flex items-start gap-1.5 text-[12px] leading-[1.5] text-warning"
     >
       <CircleAlert :size="13" class="mt-0.5 shrink-0" />
@@ -53,32 +65,33 @@
       </span>
     </p>
     <p
-      v-else
+      v-else-if="showPreview"
       class="m-0 text-[12px] leading-[1.5] text-subtle"
     >
-      输出结构仅可在这里打开配置弹框修改，保存时校验字段定义。
+      {{ helpText }}
     </p>
   </div>
 
   <Dialog v-model:open="editorOpen">
     <DialogContent
-      class="!flex !max-h-[calc(100vh-40px)] !w-[min(960px,calc(100vw-28px))] !flex-col !gap-0 !overflow-hidden !p-0"
+      class="!flex !max-h-[calc(100vh-40px)] !w-[min(1120px,calc(100vw-28px))] !flex-col !gap-0 !overflow-hidden !p-0"
     >
       <DialogHeader class="shrink-0 border-b border-line px-4 py-3">
         <DialogTitle class="m-0 text-[15px] font-650 text-ink">
-          配置输出结构
+          {{ dialogTitle }}
         </DialogTitle>
         <DialogDescription class="mb-0 mt-1 text-[12px] leading-[1.6] text-subtle">
-          定义字段名、类型、描述与必填规则，保存后更新 Agent 的 Schema。
+          {{ dialogDescription }}
         </DialogDescription>
       </DialogHeader>
 
       <div class="min-h-0 flex-1 overflow-auto p-4">
-        <div class="schema-table min-w-[720px] overflow-hidden rounded-[6px] border border-border-strong bg-surface">
+        <div class="schema-table min-w-[860px] overflow-hidden rounded-[6px] border border-border-strong bg-surface">
           <div class="schema-grid border-b border-border-strong bg-[var(--surface-2)] text-[12px] text-subtle">
             <span class="schema-head-cell">字段</span>
             <span class="schema-head-cell">类型</span>
             <span class="schema-head-cell">描述</span>
+            <span class="schema-head-cell">默认值</span>
             <span class="schema-head-cell schema-head-cell--center">必填</span>
             <span class="schema-head-cell schema-head-cell--end">操作</span>
           </div>
@@ -150,6 +163,15 @@
                     placeholder="描述"
                     :disabled="disabled"
                     @input="markDirty"
+                  />
+                </div>
+                <div class="schema-cell">
+                  <Input
+                    :model-value="defaultText(row.field)"
+                    class="schema-control h-7 min-w-0 px-2 text-[12px]"
+                    :placeholder="defaultPlaceholder(row.field)"
+                    :disabled="disabled"
+                    @update:model-value="updateDefaultValue(row.field, String($event))"
                   />
                 </div>
                 <div class="schema-cell justify-center">
@@ -242,7 +264,7 @@
             class="flex min-h-[110px] flex-col items-center justify-center gap-2 text-center text-[12px] text-subtle"
           >
             <Braces :size="18" />
-            <span>还没有输出字段</span>
+            <span>{{ emptyEditorText }}</span>
           </div>
         </div>
 
@@ -328,7 +350,7 @@ import {
   renderZodSchema,
   type OutputFieldDraft,
   type OutputFieldType,
-} from '../utils'
+} from '@/pages/agents-page/utils'
 
 type ParentKey = 'root' | string
 
@@ -354,8 +376,26 @@ interface AddRow {
 const props = withDefaults(defineProps<{
   modelValue?: Record<string, unknown>
   disabled?: boolean
+  title?: string
+  previewLabel?: string
+  emptyText?: string
+  helpText?: string
+  dialogTitle?: string
+  dialogDescription?: string
+  emptyEditorText?: string
+  showPreview?: boolean
+  trigger?: 'button' | 'icon'
 }>(), {
   disabled: false,
+  title: '输出结构',
+  previewLabel: 'Zod Schema',
+  emptyText: '尚未配置输出结构',
+  helpText: '输出结构仅可在这里打开配置弹框修改，保存时校验字段定义。',
+  dialogTitle: '配置输出结构',
+  dialogDescription: '定义字段名、类型、描述、默认值与必填规则，保存后更新 Schema。',
+  emptyEditorText: '还没有输出字段',
+  showPreview: true,
+  trigger: 'button',
 })
 
 const emit = defineEmits<{
@@ -528,6 +568,69 @@ function changeItemType(field: OutputFieldDraft, value: unknown) {
  */
 function toggleRequired(field: OutputFieldDraft, required: boolean) {
   field.required = required
+  markDirty()
+}
+
+/**
+ * 把默认值转换为单元格文本。
+ *
+ * @param field 字段草稿。
+ * @returns 可编辑文本。
+ */
+function defaultText(field: OutputFieldDraft) {
+  const value = field.defaultValue
+  if (value === undefined) return ''
+  if (typeof value === 'string') return value
+  try {
+    return JSON.stringify(value)
+  } catch {
+    return String(value)
+  }
+}
+
+/**
+ * 根据字段类型返回默认值占位提示。
+ *
+ * @param field 字段草稿。
+ * @returns 占位文案。
+ */
+function defaultPlaceholder(field: OutputFieldDraft) {
+  return field.type === 'object' || field.type === 'array'
+    ? 'JSON 默认值'
+    : '无默认值'
+}
+
+/**
+ * 将默认值文本按字段类型解析并写回草稿。
+ *
+ * @param field 字段草稿。
+ * @param text 用户输入。
+ */
+function updateDefaultValue(field: OutputFieldDraft, text: string) {
+  const trimmed = text.trim()
+  if (!trimmed) {
+    field.defaultValue = undefined
+    markDirty()
+    return
+  }
+  if (field.type === 'string') {
+    field.defaultValue = text
+  } else if (field.type === 'number' || field.type === 'integer') {
+    const parsed = Number(trimmed)
+    field.defaultValue = Number.isFinite(parsed) ? parsed : text
+  } else if (field.type === 'boolean') {
+    field.defaultValue = trimmed === 'true'
+      ? true
+      : trimmed === 'false'
+        ? false
+        : text
+  } else {
+    try {
+      field.defaultValue = JSON.parse(trimmed)
+    } catch {
+      field.defaultValue = text
+    }
+  }
   markDirty()
 }
 
@@ -718,7 +821,7 @@ function isExpandable(field: OutputFieldDraft) {
 <style scoped>
 .schema-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 92px minmax(0, 1.1fr) 44px 118px;
+  grid-template-columns: minmax(0, 1fr) 92px minmax(0, 1.1fr) minmax(120px, 0.85fr) 44px 118px;
 }
 
 .schema-grid > * {

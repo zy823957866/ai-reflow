@@ -35,25 +35,43 @@ export class AgentExecutor extends BaseNodeExecutor<NodeConfig> {
       })
     }
     const nodeId = context.currentNodeId ?? 'agent'
-    const definition = this.parseDefinition(context, config)
-    const rawInput = resolveVariables(
-      config.inputExpression ?? config.input,
-      {
-        input: context.input,
-        node: context.outputs,
-        vars: context.variables,
-        run: {
-          id: context.runId,
-          kind: context.runKind,
-          trigger: context.trigger,
-        },
-        workflow: {
-          id: context.workflowId,
-          version: context.workflowVersionId,
-        },
+    const definition = await this.parseDefinition(context, config)
+    const scope = {
+      input: context.input,
+      node: context.outputs,
+      vars: context.variables,
+      run: {
+        id: context.runId,
+        kind: context.runKind,
+        trigger: context.trigger,
       },
-      { missingStrategy: 'keep' },
-    )
+      workflow: {
+        id: context.workflowId,
+        version: context.workflowVersionId,
+      },
+    }
+    const hasExplicitInput =
+      (typeof config.inputText === 'string' && config.inputText.trim() !== '')
+      || (
+        Array.isArray(config.inputAttachments)
+          ? config.inputAttachments.length > 0
+          : typeof config.inputAttachments === 'string'
+            && config.inputAttachments.trim() !== ''
+      )
+    const rawInput = hasExplicitInput
+      ? resolveVariables(
+          {
+            text: config.inputText ?? '',
+            attachments: config.inputAttachments ?? [],
+          },
+          scope,
+          { missingStrategy: 'keep' },
+        )
+      : resolveVariables(
+          config.inputExpression ?? config.input,
+          scope,
+          { missingStrategy: 'keep' },
+        )
     const input = normalizeInput(rawInput, context.input)
     const threadId = this.threadId(definition, context, nodeId, input)
     try {
@@ -79,6 +97,7 @@ export class AgentExecutor extends BaseNodeExecutor<NodeConfig> {
       return {
         output: {
           text: result.text,
+          reasoningContent: result.reasoningContent,
           messages: result.messages,
           steps: result.steps,
           toolCalls: result.toolCalls,
@@ -106,10 +125,49 @@ export class AgentExecutor extends BaseNodeExecutor<NodeConfig> {
    * @param config 节点配置。
    * @returns 可序列化 Agent 定义。
    */
-  private parseDefinition(
+  private async parseDefinition(
     context: NodeExecutionContext,
     config: NodeConfig,
-  ): AgentDefinition {
+  ): Promise<AgentDefinition> {
+    const agentId =
+      typeof config.agentId === 'string' ? config.agentId.trim() : ''
+    if (agentId) {
+      if (!context.services?.agentProfiles) {
+        throw new NodeExecutionError({
+          code: 'AGENT_PROFILE_SERVICE_NOT_CONFIGURED',
+          message: '智能体节点需要 Agent Profile 读取服务。',
+          nodeType: this.type,
+          retryable: false,
+        })
+      }
+      let profile: {
+        status: string
+        name: string
+        config: AgentDefinition
+      }
+      try {
+        profile = await context.services.agentProfiles.get(agentId)
+      } catch (error) {
+        throw new NodeExecutionError({
+          code: 'AGENT_PROFILE_NOT_FOUND',
+          message:
+            error instanceof Error
+              ? `智能体 ${agentId} 读取失败：${error.message}`
+              : `智能体 ${agentId} 不存在。`,
+          nodeType: this.type,
+          retryable: false,
+        })
+      }
+      if (profile.status !== 'active') {
+        throw new NodeExecutionError({
+          code: 'AGENT_NOT_ACTIVE',
+          message: `智能体「${profile.name}」已停用，请先启用或重新选择。`,
+          nodeType: this.type,
+          retryable: false,
+        })
+      }
+      return this.parseAgentDefinition(profile.config)
+    }
     const resolved = resolveVariables(config, {
       input: context.input,
       node: context.outputs,
@@ -124,8 +182,17 @@ export class AgentExecutor extends BaseNodeExecutor<NodeConfig> {
         version: context.workflowVersionId,
       },
     }, { missingStrategy: 'keep' })
+    return this.parseAgentDefinition(resolved)
+  }
+
+  /**
+   * 将任意配置快照校验为 AgentDefinition。
+   * @param value Agent 节点配置或 Profile 快照。
+   * @returns 可执行的 Agent 定义。
+   */
+  private parseAgentDefinition(value: unknown): AgentDefinition {
     try {
-      return agentDefinitionSchema.parse(resolved) as AgentDefinition
+      return agentDefinitionSchema.parse(value) as AgentDefinition
     } catch (error) {
       const detail =
         error instanceof ZodError

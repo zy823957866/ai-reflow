@@ -20,9 +20,9 @@
 
 | 阶段 | 范围 |
 | --- | --- |
-| P0 | 工作流 CRUD、画布、8 个节点（`start/output/llm/tool/knowledge/condition/template/variable`）、草稿预览、发布版本试运行、SSE、日志、发布、知识库、MCP 客户端、Workflow as MCP Tool、模型连接 |
+| P0 | 工作流 CRUD、画布、9 个节点（`start/output/llm/tool/knowledge/skill/condition/template/variable`）、草稿预览、发布版本试运行、SSE、日志、发布、知识库、MCP 客户端、Workflow as MCP Tool、模型连接 |
 | P0.5 | `data-transform`、`document`、`parallel`，以及 `llm.mode=classify/extract`、`output.mode=chat_response/api_response` |
-| P1 | `agent`、`loop`、`subworkflow`、`human`、`wait`、`code`、`database`、`quality-gate`、`file`；插件市场、模板市场、隔离 runner、Skills |
+| P1 | `agent`、`loop`、`subworkflow`、`human`、`wait`、`code`、`database`、`file`；插件市场、模板市场、隔离 runner、Skills |
 
 ### 1.3 明确不做
 

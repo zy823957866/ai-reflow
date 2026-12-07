@@ -84,21 +84,14 @@ export function blankDefinition(name: string): WorkflowDefinition {
         y: 220,
         manifestVersion: '1.0.0',
         config: {
-          mode: 'workflow_output',
-          content: '{{ $node.n_start.output.input }}',
+          streaming: true,
+          outputs: {
+            input: '{{ $node.n_start.output }}',
+          },
         },
       },
     ],
-    edges: [
-      {
-        id: 'e_start_output',
-        source: 'n_start',
-        target: 'n_output',
-        sourceHandle: 'out',
-        targetHandle: 'in',
-        type: 'default',
-      },
-    ],
+    edges: [],
   }
 }
 

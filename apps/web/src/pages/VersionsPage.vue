@@ -58,9 +58,9 @@
               </Button>
               <Button
                 class="!h-[34px] text-[12px]"
-                @click="router.push({ path: `/workflows/${workflowId}/trial`, query: { versionId: version.id } })"
+                @click="router.push({ path: `/workflows/${workflowId}`, query: { mode: 'test' } })"
               >
-                <Play :size="14" /> 固定版本试运行
+                <Play :size="14" /> 开始测试
               </Button>
             </div>
           </article>

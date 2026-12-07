@@ -28,7 +28,7 @@ const toastOptions = {
   closeButton: true,
   closeButtonAriaLabel: '关闭通知',
   classes: {
-    toast: 'pointer-events-auto grid w-full grid-cols-[32px_minmax(0,1fr)] items-start gap-x-2.5 gap-y-2 rounded-8px border border-line bg-surface p-3 text-ink shadow-lg',
+    toast: 'pointer-events-auto grid w-full grid-cols-[32px_minmax(0,1fr)] items-center gap-x-2.5 gap-y-2 rounded-8px border border-line bg-surface p-3 text-ink shadow-lg',
     success: '[&_[data-icon]]:bg-success-soft [&_[data-icon]]:text-success',
     error: '[&_[data-icon]]:bg-danger-soft [&_[data-icon]]:text-danger',
     warning: '[&_[data-icon]]:bg-warning-soft [&_[data-icon]]:text-warning',

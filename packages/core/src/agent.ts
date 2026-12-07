@@ -37,6 +37,7 @@ export interface AgentDefinition {
   model?: string
   temperature?: number
   maxTokens?: number
+  thinkingEnabled?: boolean
   knowledge?: AgentKnowledgeConfig
   mcpTools: AgentMcpToolConfig[]
   pluginMethods?: AgentPluginMethodConfig[]
@@ -104,6 +105,7 @@ export interface AgentStep {
 export interface AgentRuntimeEvent {
   type:
     | 'message.delta'
+    | 'reasoning.delta'
     | 'message.completed'
     | 'tool.started'
     | 'tool.output'
@@ -137,6 +139,7 @@ export interface AgentInvokeInput {
 
 export interface AgentInvokeResult {
   text: string
+  reasoningContent: string
   messages: AgentConversationMessage[]
   steps: AgentStep[]
   toolCalls: AgentToolCall[]
@@ -191,6 +194,7 @@ export const agentDefinitionSchema = z.object({
   model: z.string().trim().min(1).max(200).optional(),
   temperature: z.number().min(0).max(2).optional(),
   maxTokens: z.number().int().min(1).max(1_000_000).optional(),
+  thinkingEnabled: z.boolean().optional(),
   knowledge: agentKnowledgeSchema.optional(),
   mcpTools: z.array(agentMcpToolSchema).max(20).optional().default([]),
   pluginMethods: z

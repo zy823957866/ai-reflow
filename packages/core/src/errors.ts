@@ -74,6 +74,17 @@ export class NodeExecutionError extends AppError {
  * @returns 可写入 runs.error 或 node_runs.error 的结构。
  */
 export function toRunError(error: unknown, nodeId?: string): RunError {
+  if (isRunError(error)) {
+    return {
+      code: error.code,
+      message: error.message,
+      ...(error.nodeId !== undefined || nodeId !== undefined
+        ? { nodeId: error.nodeId ?? nodeId }
+        : {}),
+      ...(error.retryable !== undefined ? { retryable: error.retryable } : {}),
+      ...(error.details !== undefined ? { details: error.details } : {}),
+    }
+  }
   if (error instanceof NodeExecutionError || error instanceof AppError) {
     return {
       code: error.code,
@@ -89,6 +100,23 @@ export function toRunError(error: unknown, nodeId?: string): RunError {
     nodeId,
     retryable: false,
   }
+}
+
+/**
+ * 判断值是否已经是可复用的运行错误 DTO。
+ *
+ * @param value 待判断值。
+ * @returns 是否包含非空错误码和消息。
+ */
+function isRunError(value: unknown): value is RunError {
+  if (!value || typeof value !== 'object') return false
+  const record = value as Record<string, unknown>
+  return (
+    typeof record.code === 'string'
+    && record.code.length > 0
+    && typeof record.message === 'string'
+    && record.message.length > 0
+  )
 }
 
 /**

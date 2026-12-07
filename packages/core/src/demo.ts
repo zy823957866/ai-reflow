@@ -132,8 +132,10 @@ export function createDemoWorkflowDefinitions(): Record<string, WorkflowDefiniti
           y: 210,
           manifestVersion: '1.0.0',
           config: {
-            mode: 'chat_response',
-            content: '{{ $node.n_llm.output.text }}',
+            streaming: true,
+            outputs: {
+              text: '{{ $node.n_llm.output.text }}',
+            },
           },
         },
         {
@@ -265,8 +267,10 @@ export function createDemoWorkflowDefinitions(): Record<string, WorkflowDefiniti
           y: 150,
           manifestVersion: '1.0.0',
           config: {
-            mode: 'api_response',
-            outputMapping: { score: '{{ $vars.score }}' },
+            streaming: false,
+            outputs: {
+              score: '{{ $vars.score }}',
+            },
           },
         },
       ],
@@ -362,7 +366,12 @@ export function createDemoWorkflowDefinitions(): Record<string, WorkflowDefiniti
           x: 1160,
           y: 180,
           manifestVersion: '1.0.0',
-          config: { mode: 'workflow_output' },
+          config: {
+            streaming: true,
+            outputs: {
+              report: '{{ $node.report_template.output.text }}',
+            },
+          },
         },
       ],
       edges: [

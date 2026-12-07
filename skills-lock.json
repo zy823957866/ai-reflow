@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "skills": {
+    "browser-use": {
+      "source": "browser-use/browser-use",
+      "sourceType": "github",
+      "skillPath": "skills/browser-use/SKILL.md",
+      "computedHash": "86afe9a8034e35b2d27a464ae0a0043c123c54c44ebab68fce4aded8c4b9237c"
+    }
+  }
+}

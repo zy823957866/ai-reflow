@@ -41,6 +41,7 @@
           <AgentChatPanel
             :messages="messages"
             :tool-groups="toolGroups"
+            :browser-control="activeBrowserControl"
             :active-invocation="activeInvocation"
             :agent-name="selectedAgent?.name"
             :conversation-title="activeConversation?.title"
@@ -116,6 +117,7 @@
             v-else-if="mobilePane === 'chat'"
             :messages="messages"
             :tool-groups="toolGroups"
+            :browser-control="activeBrowserControl"
             :active-invocation="activeInvocation"
             :agent-name="selectedAgent?.name"
             :conversation-title="activeConversation?.title"
@@ -215,6 +217,7 @@ const {
   snapshotStale,
   messages,
   activeInvocation,
+  activeBrowserControl,
   toolGroups,
   models,
   knowledgeBases,

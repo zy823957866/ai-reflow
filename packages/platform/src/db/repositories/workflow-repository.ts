@@ -35,12 +35,14 @@ const BUILTIN_P0 = new Set([
   'start',
   'output',
   'llm',
+  'http',
   'tool',
   'knowledge',
   'skill',
   'condition',
   'template',
   'variable',
+  'subworkflow',
 ])
 
 export interface WorkflowListQuery {
@@ -68,6 +70,47 @@ export interface ReadinessResult {
  * 工作流、发布版本与运行创建的数据访问层。
  */
 export class WorkflowRepository {
+  /**
+   * 按公开 ID 解析已发布 Webhook 目标，不依赖当前登录用户。
+   *
+   * @param sql 数据库连接。
+   * @param workflowId 外部工作流 ID。
+   * @returns 工作流所有者、发布版本和固定定义。
+   */
+  static async resolvePublishedWebhook(
+    sql: DatabaseClient,
+    workflowId: string,
+  ): Promise<{
+    userId: string
+    workflowId: string
+    versionId: string
+    definition: WorkflowDefinition
+  } | undefined> {
+    const [row] = await sql<Array<{
+      user_id: string
+      public_id: string
+      version_public_id: string
+      definition: WorkflowDefinition
+    }>>`
+      select
+        w.user_id, w.public_id, v.public_id as version_public_id, v.definition
+      from workflows w
+      join workflow_versions v
+        on v.id = w.published_version_id
+        and v.user_id = w.user_id
+      where w.public_id = ${workflowId}
+        and w.archived_at is null
+      limit 1
+    `
+    if (!row) return undefined
+    return {
+      userId: row.user_id,
+      workflowId: row.public_id,
+      versionId: row.version_public_id,
+      definition: row.definition,
+    }
+  }
+
   /**
    * 创建使用当前 workspace 的工作流仓库。
    * @param sql PostgreSQL 连接。
@@ -225,7 +268,7 @@ export class WorkflowRepository {
   }
 
   /**
-   * 更新元数据或草稿定义，并用 revision 做乐观锁。
+   * 更新元数据或草稿定义；仅草稿定义变化时递增 revision 并使用乐观锁。
    * @param workflowId 外部工作流 ID。
    * @param input 修改字段与客户端 revision。
    * @returns 更新后的草稿 DTO。
@@ -263,11 +306,13 @@ export class WorkflowRepository {
         draft_definition = case when ${input.definition ? 1 : 0} = 1
           then ${input.definition ? jsonb(this.sql, input.definition) : this.sql`draft_definition`}
           else draft_definition end,
-        revision = revision + 1,
+        revision = case when ${input.definition ? 1 : 0} = 1
+          then revision + 1
+          else revision end,
         updated_at = now()
       where user_id = ${this.userId}
         and public_id = ${workflowId}
-        and revision = ${input.revision}
+        and (${input.definition ? 1 : 0} = 0 or revision = ${input.revision})
         and archived_at is null
       returning
         id, public_id, user_id, name, slug, description, status, tags,
@@ -275,11 +320,16 @@ export class WorkflowRepository {
         published_version, created_at, updated_at
     `
     if (!row) {
-      await this.requireWorkflow(workflowId)
+      const current = await this.requireWorkflow(workflowId)
       throw new AppError({
         code: 'REVISION_CONFLICT',
         message: '工作流已在其他会话中更新，请刷新后重试。',
         status: 409,
+        details: {
+          currentRevision: current.revision,
+          currentDefinition: current.draft_definition,
+          currentSavedAt: iso(current.updated_at),
+        },
       })
     }
     return this.get(workflowId)
@@ -731,7 +781,6 @@ export class WorkflowRepository {
         ${jsonb(this.sql, input.input)},
         ${jsonb(this.sql, {
           timeoutMs: input.timeoutMs,
-          actor: 'Demo',
           frozenAt: new Date().toISOString(),
           ...input.metadata,
         })},

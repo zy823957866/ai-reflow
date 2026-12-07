@@ -1,5 +1,9 @@
 import type { ModelConnectionDto } from './api'
-import type { ToolTimelineDetail } from './types'
+import type {
+  BrowserControlState,
+  ToolTimelineDetail,
+  ToolTimelineItem,
+} from './types'
 
 export type AgentKnowledgeStatus = 'ready' | 'indexing' | 'failed'
 
@@ -45,6 +49,7 @@ export interface OutputFieldDraft {
   type: OutputFieldType
   required: boolean
   description: string
+  defaultValue?: unknown
   children?: OutputFieldDraft[]
   item?: {
     type: OutputFieldType
@@ -83,6 +88,7 @@ const advancedSchemaKeys = new Set([
 const knownFieldKeys = new Set([
   'type',
   'description',
+  'default',
   'properties',
   'required',
   'items',
@@ -95,6 +101,34 @@ const rootKnownKeys = new Set([
 ])
 
 const zodFieldNamePattern = /^[A-Za-z_$][A-Za-z0-9_$]*$/
+
+const browserControlToolPattern = /^local__browser[-_]use$/
+
+const browserControlActionPatterns: Array<{
+  label: string
+  pattern: RegExp
+}> = [
+  { label: '打开网页', pattern: /\b(?:new_tab|goto_url|goto)\s*\(/g },
+  {
+    label: '点击页面',
+    pattern: /(?:click_at_xy|\bclick)\s*\(|\.click\s*\(/g,
+  },
+  {
+    label: '输入文本',
+    pattern: /(?:type_text|insert_text|Input\.insertText)/g,
+  },
+  {
+    label: '截取页面',
+    pattern: /(?:capture_screenshot|\bscreenshot)\s*\(/g,
+  },
+  { label: '上传文件', pattern: /upload_file\s*\(/g },
+  { label: '切换页面', pattern: /activate_tab\s*\(/g },
+  { label: '等待页面加载', pattern: /wait_for_load\s*\(/g },
+  {
+    label: '读取页面',
+    pattern: /(?:page_info\s*\(|Accessibility\.getFullAXTree|\bjs\s*\()/g,
+  },
+]
 
 /**
  * 把 JSON Schema 转成可递归编辑的字段草稿。
@@ -299,6 +333,9 @@ function parseField(
       typeof schema.description === 'string'
         ? schema.description
         : '',
+    ...(schema.default !== undefined
+      ? { defaultValue: schema.default }
+      : {}),
     ...(type === 'object'
       ? { children: parseObjectFields(schema, path) }
       : {}),
@@ -360,11 +397,15 @@ function buildProperties(
       throw new Error(`字段名重复：${path}.${name}`)
     }
     names.add(name)
+    assertDefaultValue(field, `${path}.${name}`)
     const schema: Record<string, unknown> = {
       ...(field.jsonSchemaExtras ?? {}),
       type: field.type,
       ...(field.description.trim()
         ? { description: field.description.trim() }
+        : {}),
+      ...(field.defaultValue !== undefined
+        ? { default: field.defaultValue }
         : {}),
     }
     if (field.type === 'object') {
@@ -400,6 +441,37 @@ function buildProperties(
     properties[name] = schema
   }
   return properties
+}
+
+/**
+ * 校验字段默认值与声明类型一致。
+ *
+ * @param field 字段草稿。
+ * @param path 字段路径。
+ */
+function assertDefaultValue(
+  field: OutputFieldDraft,
+  path: string,
+) {
+  const value = field.defaultValue
+  if (value === undefined) return
+  const matches =
+    field.type === 'string'
+      ? typeof value === 'string'
+      : field.type === 'number'
+        ? typeof value === 'number' && Number.isFinite(value)
+        : field.type === 'integer'
+          ? typeof value === 'number' && Number.isInteger(value)
+          : field.type === 'boolean'
+            ? typeof value === 'boolean'
+            : field.type === 'array'
+              ? Array.isArray(value)
+              : isSchemaRecord(value)
+  if (!matches) {
+    throw new Error(
+      `字段「${path}」的默认值与类型 ${field.type} 不匹配。`,
+    )
+  }
 }
 
 /**
@@ -623,6 +695,79 @@ export function requestError(error: unknown, fallback: string) {
   return error instanceof Error && error.message
     ? error.message
     : fallback
+}
+
+/**
+ * 判断工具是否为本机浏览器控制工具。
+ *
+ * @param name 模型工具名。
+ * @returns 是否为浏览器工具。
+ */
+export function isBrowserControlTool(name: string) {
+  return browserControlToolPattern.test(name.trim())
+}
+
+/**
+ * 从浏览器工具参数中提取可读动作。
+ *
+ * 同一段脚本可能包含多个动作，按最后一次出现的动作命名，更接近当前状态。
+ *
+ * @param input 命令行参数与标准输入。
+ * @returns 中文动作文案。
+ */
+export function browserControlAction(input: {
+  args?: string[]
+  stdin?: string
+}) {
+  const source = [
+    input.args?.join(' ') ?? '',
+    input.stdin ?? '',
+  ].filter(Boolean).join('\n')
+  if (!source.trim()) return '操作浏览器'
+  let latest: { label: string; index: number } | undefined
+  for (const action of browserControlActionPatterns) {
+    let index = -1
+    for (const match of source.matchAll(action.pattern)) {
+      index = match.index ?? -1
+    }
+    if (index < 0) continue
+    if (!latest || index >= latest.index) {
+      latest = { label: action.label, index }
+    }
+  }
+  return latest?.label ?? '操作浏览器'
+}
+
+/**
+ * 从工具时间线中选出当前运行的浏览器控制。
+ *
+ * @param items 当前 invocation 的工具步骤。
+ * @returns 状态条所需的控制状态。
+ */
+export function findRunningBrowserControl(
+  items: ToolTimelineItem[],
+): BrowserControlState | undefined {
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    const item = items[index]
+    if (
+      item?.status !== 'running'
+      || !isBrowserControlTool(item.name)
+    ) {
+      continue
+    }
+    return {
+      toolCallId: item.id,
+      name: item.name,
+      action: browserControlAction({
+        args: item.detail?.args,
+        stdin: item.detail?.stdin,
+      }),
+      ...(item.detail?.startedAt
+        ? { startedAt: item.detail.startedAt }
+        : {}),
+    }
+  }
+  return undefined
 }
 
 /**

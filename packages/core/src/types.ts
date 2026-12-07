@@ -1,4 +1,4 @@
-import type { AgentRuntimePort } from './agent'
+import type { AgentDefinition, AgentRuntimePort } from './agent'
 import type { LocalRunnerJobResult } from './local-runner'
 import type {
   SkillInstallSummary,
@@ -179,7 +179,39 @@ export interface RunRecord {
   error?: RunError
   definitionSnapshot?: WorkflowDefinition
   nodeRuns: NodeRun[]
+  humanTasks?: HumanTask[]
   metadata: Record<string, unknown>
+}
+
+export type HumanTaskStatus = 'waiting' | 'completed' | 'cancelled' | 'timed_out'
+
+export interface HumanTaskSubmission {
+  action?: 'approved' | 'rejected' | 'timeout'
+  values?: Record<string, unknown>
+  comment?: string
+}
+
+export interface HumanTask {
+  id: string
+  runId: string
+  nodeId: string
+  attempt: number
+  status: HumanTaskStatus
+  mode: 'form' | 'approval'
+  title: string
+  description?: string
+  formSchema?: Record<string, unknown>
+  decisionOptions: Array<'approved' | 'rejected'>
+  assignee?: string
+  timeoutPolicy: 'wait' | 'timeout' | 'fail'
+  timeoutMs?: number
+  expiresAt?: string
+  payload?: Record<string, unknown>
+  submission?: HumanTaskSubmission
+  submittedBy?: string
+  submittedAt?: string
+  createdAt: string
+  updatedAt: string
 }
 
 export interface ValidationIssue {
@@ -223,6 +255,8 @@ export interface NodeExecutionContext {
   userId: string
   workflowId: string
   workflowVersionId?: string
+  workflowDepth?: number
+  workflowPath?: string[]
   runKind: RunKind
   trigger: RunTrigger
   input: Record<string, unknown>
@@ -372,18 +406,109 @@ export interface NodeRuntimeServices {
       signal?: AbortSignal
     }): Promise<LocalRunnerJobResult>
   }
+  agentProfiles?: {
+    /**
+     * 按外部 Agent ID 读取已保存的 Profile。
+     *
+     * 工作流智能体节点只保存引用，运行时读取当前 revision 的定义。
+     *
+     * @param agentId 外部 Agent ID。
+     * @returns Agent 状态与可序列化定义。
+     */
+    get(agentId: string): Promise<{
+      id: string
+      name: string
+      status: string
+      config: AgentDefinition
+    }>
+  }
   agent?: AgentRuntimePort
+  subworkflow?: {
+    /**
+     * 执行固定版本或最新发布版本的子工作流。
+     *
+     * @param input 子工作流、版本、输入与父运行定位信息。
+     * @returns 子运行 ID、状态、输出和 usage。
+     */
+    invoke(input: {
+      workflowId: string
+      versionPolicy: 'pinned' | 'latest'
+      version?: number
+      versionId?: string
+      input: Record<string, unknown>
+      variables?: Record<string, unknown>
+      timeoutMs?: number
+      maxDepth?: number
+      allowCycle?: boolean
+      depth: number
+      workflowPath: string[]
+      parentRunId: string
+      parentNodeId: string
+      runKind: RunKind
+      trigger: RunTrigger
+      signal?: AbortSignal
+    }): Promise<{
+      runId: string
+      status: 'succeeded' | 'failed' | 'cancelled'
+      output?: Record<string, unknown>
+      usage?: Record<string, unknown>
+      error?: RunError
+      versionId?: string
+      version?: number
+    }>
+  }
 }
 
 export interface NodeExecutionResult {
   output: Record<string, unknown>
   handle?: string
+  suspend?: {
+    kind: 'human'
+    task: HumanTaskDraft
+  }
+}
+
+export interface HumanTaskDraft {
+  mode: 'form' | 'approval'
+  title: string
+  description?: string
+  formSchema?: Record<string, unknown>
+  decisionOptions: Array<'approved' | 'rejected'>
+  assignee?: string
+  timeoutPolicy: 'wait' | 'timeout' | 'fail'
+  timeoutMs?: number
+  payload?: Record<string, unknown>
+}
+
+export interface WorkflowSuspension {
+  kind: 'human'
+  nodeId: string
+  attempt: number
+  task: HumanTaskDraft
+}
+
+export interface WorkflowCheckpoint {
+  version: 1
+  nodeStatuses: Record<string, NodeRunStatus>
+  edgeActive: Record<string, boolean>
+  nodeOutputs: Record<string, unknown>
+  usage: Record<string, unknown>
+  finalOutput?: Record<string, unknown>
+}
+
+export interface WorkflowResume {
+  nodeId: string
+  attempt?: number
+  output: Record<string, unknown>
+  handle?: string
 }
 
 export interface WorkflowRunResult {
-  status: 'succeeded' | 'failed' | 'cancelled'
+  status: 'succeeded' | 'failed' | 'cancelled' | 'waiting'
   output?: Record<string, unknown>
   error?: RunError
   nodeOutputs: Record<string, unknown>
   usage?: Record<string, unknown>
+  checkpoint?: WorkflowCheckpoint
+  suspension?: WorkflowSuspension
 }

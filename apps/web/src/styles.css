@@ -50,6 +50,11 @@
   box-sizing: border-box;
 }
 
+.param-card--modified {
+  border-color: color-mix(in srgb, var(--success), transparent 58%);
+  box-shadow: inset 2px 0 0 var(--success);
+}
+
 html,
 body,
 #app {

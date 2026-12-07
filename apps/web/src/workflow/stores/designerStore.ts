@@ -18,6 +18,7 @@ type CommandKind =
   | 'pasteSubgraph'
   | 'setNodeMode'
   | 'insertNodeOnEdge'
+  | 'addConnectedNode'
 
 interface BaseCommand {
   kind: CommandKind
@@ -62,6 +63,10 @@ type DesignerCommand =
       kind: 'insertNodeOnEdge'
       before: { edge: WorkflowEdge }
       after: { node: WorkflowNode; edges: WorkflowEdge[] }
+    })
+  | (BaseCommand & {
+      kind: 'addConnectedNode'
+      after: { node: WorkflowNode; edge: WorkflowEdge }
     })
 
 export type DesignerSaveState =
@@ -158,6 +163,10 @@ export function createDesignerStore(initialDefinition: WorkflowDefinition) {
         definition.value.nodes.push(clone(command.after.node))
         definition.value.edges.push(...clone(command.after.edges))
         break
+      case 'addConnectedNode':
+        definition.value.nodes.push(clone(command.after.node))
+        definition.value.edges.push(clone(command.after.edge))
+        break
       case 'updateNodeTitle': {
         const node = definition.value.nodes.find((item) => item.id === command.after.nodeId)
         if (node) node.title = command.after.title
@@ -215,6 +224,9 @@ export function createDesignerStore(initialDefinition: WorkflowDefinition) {
         ) {
           definition.value.edges.push(clone(command.before.edge))
         }
+        break
+      case 'addConnectedNode':
+        removeNodeAndEdges([command.after.node.id])
         break
       case 'updateNodeTitle': {
         const node = definition.value.nodes.find((item) => item.id === command.before.nodeId)
@@ -438,6 +450,20 @@ export function createDesignerStore(initialDefinition: WorkflowDefinition) {
   }
 
   /**
+   * 从既有端口发起，新增节点并创建一条入边。
+   * @param node 新节点。
+   * @param edge 连接到新节点的连线。
+   */
+  function addConnectedNode(node: WorkflowNode, edge: WorkflowEdge) {
+    execute({
+      kind: 'addConnectedNode',
+      label: `新增 ${node.title}`,
+      timestamp: Date.now(),
+      after: { node: clone(node), edge: clone(edge) },
+    })
+  }
+
+  /**
    * 删除连线命令。
    * @param edgeId 连线 ID。
    */
@@ -510,6 +536,7 @@ export function createDesignerStore(initialDefinition: WorkflowDefinition) {
     setNodeMode,
     addEdge,
     insertNodeOnEdge,
+    addConnectedNode,
     removeEdge,
     pasteSubgraph,
     undo,

@@ -6,6 +6,30 @@ export interface ErrorToastOptions {
   retry?: () => void
 }
 
+export type AppToastLevel = 'info' | 'warn' | 'error'
+
+/**
+ * 按级别展示统一的全局提示，适用于只有单行文案的场景。
+ *
+ * @param level 提示级别。
+ * @param message 提示文案。
+ */
+export function notifyByLevel(level: AppToastLevel, message: string) {
+  const options = {
+    duration: level === 'error' ? 6000 : 4000,
+    testId: 'app-toast',
+  }
+  if (level === 'error') {
+    toast.error(message, options)
+    return
+  }
+  if (level === 'warn') {
+    toast.warning(message, options)
+    return
+  }
+  toast.info(message, options)
+}
+
 /**
  * 展示知识库录入等流程的持续提示。
  *

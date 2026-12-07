@@ -71,7 +71,7 @@
                 as-child
                 variant="outline"
               >
-                <RouterLink :to="{ path: `/workflows/${run.workflowId}/trial`, query: { versionId: run.versionId } }">
+                <RouterLink :to="{ path: `/workflows/${run.workflowId}/versions` }">
                   <GitCommitHorizontal :size="14" /> 查看固定版本
                 </RouterLink>
               </Button>
@@ -106,6 +106,14 @@
             <Button variant="link" size="xs" class="text-danger" @click="openNode(run.error.nodeId)">定位失败节点</Button>
           </div>
 
+          <HumanTaskCard
+            v-if="waitingHumanTask"
+            class="mb-3"
+            :task="waitingHumanTask"
+            :pending="humanTaskPending"
+            @submit="submitHumanTaskAction"
+          />
+
           <div class="grid grid-cols-[minmax(0,1fr)_300px] items-start gap-3 max-[1120px]:grid-cols-1">
             <section class="surface min-w-0 overflow-hidden">
               <div class="flex min-h-[45px] items-center gap-1 overflow-x-auto border-b border-line px-3">
@@ -139,6 +147,7 @@
                       <SelectItem value="queued">排队中</SelectItem>
                       <SelectItem value="running">运行中</SelectItem>
                       <SelectItem value="pending">等待</SelectItem>
+                      <SelectItem value="waiting">等待人工</SelectItem>
                       <SelectItem value="skipped">跳过</SelectItem>
                     </SelectContent>
                   </Select>
@@ -261,6 +270,26 @@
                   <pre class="m-0 max-h-[260px] overflow-auto p-2.5 font-mono text-[12px] leading-[1.6] text-[#d8dbe5]">{{ JSON.stringify(run.output, null, 2) }}</pre>
                 </div>
                 <div v-else class="flex min-h-[88px] items-center justify-center px-4 text-center text-[12px] text-subtle">运行尚未产生最终输出。</div>
+              </section>
+
+              <section v-if="run.humanTasks?.length" class="surface overflow-hidden">
+                <div class="flex min-h-14 items-center justify-between gap-3.5 border-b border-line px-3.5 py-2.5">
+                  <div><h2 class="m-0 text-[14px]">人工介入</h2><p class="mb-0 mt-1 text-[12px] text-subtle">{{ run.humanTasks.length }} 条待办记录</p></div>
+                </div>
+                <div class="flex flex-col">
+                  <div v-for="task in run.humanTasks" :key="task.id" class="flex min-h-[44px] items-center justify-between gap-2 border-b border-dashed border-line px-3 text-[12px] last:border-b-0">
+                    <div class="min-w-0">
+                      <strong class="block truncate text-muted">{{ task.title }}</strong>
+                      <span class="text-[11px] text-subtle">{{ task.submittedBy ?? task.nodeId }}</span>
+                    </div>
+                    <span
+                      class="shrink-0 rounded-[4px] px-1.5 py-0.5 text-[11px]"
+                      :class="task.status === 'waiting' ? 'bg-[#f6e6b8] text-[#725613]' : task.status === 'completed' ? 'bg-success-soft text-success' : 'bg-[var(--surface-3)] text-subtle'"
+                    >
+                      {{ humanTaskStatusLabel(task.status) }}
+                    </span>
+                  </div>
+                </div>
               </section>
 
               <section class="surface overflow-hidden">
@@ -408,12 +437,14 @@ import {
 } from '@ai-reflow/ui'
 import PageHeaderActions from '@/components/PageHeaderActions.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
+import HumanTaskCard from '@/pages/run-detail/HumanTaskCard.vue'
 import { subscribeRunEvents } from '@/api/client'
 import {
   cancelRun as cancelRunRequest,
   getRun,
   listRunEvents,
   replayRun as replayRunRequest,
+  submitHumanTask as submitHumanTaskRequest,
 } from '@/services/reflowApi'
 import { formatDateTime, formatDuration } from '@/shared/format'
 import type { NodeRun, RunEvent, RunRecord, WorkflowEdge } from '@/shared/types'
@@ -427,6 +458,7 @@ const loading = ref(true)
 const loadError = ref('')
 const actionError = ref('')
 const actionPending = ref(false)
+const humanTaskPending = ref(false)
 const activeTab = ref<'nodes' | 'events' | 'raw'>('nodes')
 const nodeStatusFilter = ref('all')
 const eventTypeFilter = ref('all')
@@ -492,6 +524,9 @@ const canCancel = computed(() =>
   run.value
     ? ['queued', 'pending', 'running', 'waiting'].includes(run.value.status)
     : false,
+)
+const waitingHumanTask = computed(() =>
+  run.value?.humanTasks?.find((task) => task.status === 'waiting'),
 )
 const definition = computed(() => run.value?.definitionSnapshot)
 const branchEdges = computed<WorkflowEdge[]>(() => {
@@ -567,6 +602,20 @@ function triggerLabel(value: RunRecord['trigger']) {
     event: '事件',
     replay: '重放',
   }[value]
+}
+
+/**
+ * 返回人工待办状态的中文标签。
+ * @param status 待办状态。
+ * @returns 中文状态。
+ */
+function humanTaskStatusLabel(status: string) {
+  return {
+    waiting: '等待处理',
+    completed: '已提交',
+    cancelled: '已取消',
+    timed_out: '已超时',
+  }[status] ?? status
 }
 
 /**
@@ -714,6 +763,34 @@ async function replay() {
       error instanceof Error ? error.message : '重放运行失败。'
   } finally {
     actionPending.value = false
+  }
+}
+
+/**
+ * 提交当前运行的人工待办并恢复原运行。
+ * @param payload 审批动作、表单值与意见。
+ */
+async function submitHumanTaskAction(payload: {
+  action: 'approved' | 'rejected'
+  values: Record<string, unknown>
+  comment: string
+}) {
+  if (!run.value || !waitingHumanTask.value || humanTaskPending.value) return
+  humanTaskPending.value = true
+  actionError.value = ''
+  try {
+    await submitHumanTaskRequest(
+      run.value.id,
+      waitingHumanTask.value.id,
+      payload,
+    )
+    await refreshRun(true)
+    connectStream()
+  } catch (error) {
+    actionError.value =
+      error instanceof Error ? error.message : '提交人工任务失败。'
+  } finally {
+    humanTaskPending.value = false
   }
 }
 

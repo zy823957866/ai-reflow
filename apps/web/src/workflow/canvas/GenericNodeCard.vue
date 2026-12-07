@@ -48,10 +48,19 @@
       :key="`output-${output.id}`"
       type="source"
       :position="Position.Right"
+      title="点击添加下游节点"
       :style="{ top: `${36 + Math.max(0, outputs.indexOf(output)) * 20}px` }"
-      class="!h-[9px] !w-[9px] !border-2 !border-surface !bg-[#b4bac6] shadow-[0_0_0_1px_#b4bac6]"
-      :class="selected ? '!bg-primary !shadow-[0_0_0_1px_var(--primary)]' : ''"
-    />
+      class="node-port"
+      :class="{ 'node-port-selected': selected }"
+      @mousedown.stop
+      @touchstart.stop
+      @click.stop="onOutputHandleClick($event, output.id)"
+    >
+      <span class="port-dot" />
+      <span class="port-add-indicator" aria-hidden="true">
+        <Plus :size="10" :stroke-width="2.5" />
+      </span>
+    </Handle>
 
     <div v-if="data.runStatus === 'running'" class="absolute inset-x-2 bottom-[5px] h-0.5 overflow-hidden rounded-full bg-primary-soft">
       <span class="block h-full w-[40%] animate-pulse rounded-full bg-primary" />
@@ -60,17 +69,20 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onUnmounted, ref } from 'vue'
 import { Handle, Position } from '@xyflow/vue'
 import {
   CheckCircle2,
   CircleAlert,
   LoaderCircle,
   MoreHorizontal,
+  Plus,
   XCircle,
 } from 'lucide-vue-next'
 import NodeGlyph from '@/components/NodeGlyph.vue'
-import { getNodeRegistration } from '@/shared/registry'
+import { getNodeRegistration, onNodeRegistryChange } from '@/shared/registry'
+import { normalizeHttpOutputParams } from '@/shared/httpOutputs'
+import { getNodeOutputHandles } from '@/shared/nodePorts'
 import type { HandleDef, NodeRunStatus, WorkflowNode } from '@/shared/types'
 
 const props = defineProps<{
@@ -80,41 +92,40 @@ const props = defineProps<{
     node: WorkflowNode
     runStatus?: NodeRunStatus
     hasError?: boolean
+    onAddFromHandle?: (payload: {
+      clientX: number
+      clientY: number
+      handleId: string
+    }) => void
   }
 }>()
 
-const manifest = computed(() => getNodeRegistration(props.data.node.type)?.manifest)
-const inputs = computed(() => manifest.value?.inputs ?? [])
-const outputs = computed<HandleDef[]>(() => {
-  const all = manifest.value?.outputs ?? []
-  const config = props.data.node.config
-  if (props.data.node.type === 'condition') {
-    if (config.mode === 'switch') {
-      const cases = Array.isArray(config.switchCases) ? config.switchCases : []
-      return [
-        ...cases.map((item) => {
-          const record = item as Record<string, unknown>
-          return {
-            id: `case.${record.id ?? record.label ?? 'branch'}`,
-            label: String(record.label ?? record.id ?? '分支'),
-            kind: 'source' as const,
-          }
-        }),
-        { id: 'default', label: 'Default', kind: 'source' as const },
-      ]
-    }
-    return all.filter(
-      (handle) => handle.id === 'true' || handle.id === 'false' || handle.id === 'default',
-    )
-  }
-  if (props.data.node.type === 'quality-gate') {
-    if (config.mode === 'guardrail') {
-      return all.filter((handle) => handle.id === 'pass' || handle.id === 'block')
-    }
-    return all.filter((handle) => handle.id !== 'block')
-  }
-  return all
+const registryRevision = ref(0)
+const cleanupRegistry = onNodeRegistryChange(() => {
+  registryRevision.value += 1
 })
+onUnmounted(cleanupRegistry)
+
+const baseManifest = computed(() => {
+  void registryRevision.value
+  return getNodeRegistration(props.data.node.type)?.manifest
+})
+const isPluginNode = computed(() => props.data.node.type === 'plugin')
+const pluginMethodManifest = computed(() => {
+  void registryRevision.value
+  if (!isPluginNode.value) return undefined
+  const entryId = String(props.data.node.config.entryId ?? '')
+  const methodId = String(props.data.node.config.methodId ?? '')
+  if (!entryId || !methodId) return undefined
+  return getNodeRegistration(`plugin:${entryId}:${methodId}`)?.manifest
+})
+const manifest = computed(() => pluginMethodManifest.value ?? baseManifest.value)
+const inputs = computed(() => manifest.value?.inputs ?? [])
+const outputs = computed<HandleDef[]>(() =>
+  manifest.value
+    ? getNodeOutputHandles(manifest.value, props.data.node.config)
+    : [],
+)
 
 const modeSummary = computed(() => {
   const discriminator = manifest.value?.discriminator
@@ -124,6 +135,9 @@ const modeSummary = computed(() => {
 })
 
 const metaSummary = computed(() => {
+  if (isPluginNode.value) {
+    return pluginMethodManifest.value?.pluginName || '插件'
+  }
   if (manifest.value?.pluginEntryId) return '插件方法'
   return modeSummary.value || manifest.value?.category || ''
 })
@@ -131,20 +145,76 @@ const metaSummary = computed(() => {
 const summary = computed(() => {
   const node = props.data.node
   const config = node.config
+  if (isPluginNode.value) {
+    if (!pluginMethodManifest.value) return '在右侧选择插件方法'
+    const [pluginName, methodName] = pluginMethodManifest.value.displayName.split(' · ')
+    return methodName || pluginName || pluginMethodManifest.value.displayName
+  }
   if (node.type === 'llm') {
     return String(config.modelConnectionId ?? '选择模型')
   }
+  if (node.type === 'http') {
+    const method = String(config.method ?? 'GET').toUpperCase()
+    const target = httpRequestTarget(config.url)
+    const outputCount = normalizeHttpOutputParams(config.outputs).length
+    return [
+      method,
+      target || '未填写 URL',
+      outputCount ? `${outputCount} 个输出` : '',
+    ].filter(Boolean).join(' · ')
+  }
   if (node.type === 'knowledge') return `TopK ${config.topK ?? 5} · 阈值 ${config.scoreThreshold ?? 0.62}`
   if (node.type === 'tool') {
-    return config.kind === 'mcp'
-      ? `${config.serverId ?? 'MCP'} · ${config.toolName ?? '工具'}`
-      : String(config.method ?? config.kind ?? 'HTTP')
+    if (config.kind === 'mcp') {
+      const legacyToolNames = Array.isArray(config.toolNames)
+        ? config.toolNames.find((item): item is string => typeof item === 'string')
+        : undefined
+      const toolName =
+        typeof config.toolName === 'string' && config.toolName
+          ? config.toolName
+          : legacyToolNames
+      return `${config.serverId ?? 'MCP'} · ${toolName || '未选择工具'}`
+    }
+    return String(config.method ?? config.kind ?? 'HTTP')
   }
   if (node.type === 'condition') return '按条件路由分支'
+  if (node.type === 'question-classifier') {
+    const count = Array.isArray(config.classes) ? config.classes.length : 0
+    return `${count} 个类别 · 兜底分支`
+  }
+  if (node.type === 'human') {
+    return config.mode === 'form' ? '表单提交后恢复执行' : '审批通过或驳回后恢复执行'
+  }
   if (node.type === 'start') return config.entryMode === 'webhook' ? 'Webhook 入口' : '手动入口'
-  if (node.type === 'output') return modeSummary.value
+  if (node.type === 'output') {
+    const streaming = config.streaming !== false
+    const outputs = config.outputs
+    const count =
+      outputs && typeof outputs === 'object' && !Array.isArray(outputs)
+        ? Object.keys(outputs as Record<string, unknown>).length
+        : 0
+    return `${streaming ? '流式' : '阻塞'} · ${count} 个参数`
+  }
   return manifest.value?.description.slice(0, 24) ?? '未注册节点'
 })
+
+/**
+ * 提取请求 URL 的主机与路径，无法解析时保留原文本。
+ *
+ * @param value 节点 URL 配置。
+ * @returns 卡片摘要文本。
+ */
+function httpRequestTarget(value: unknown) {
+  const raw = typeof value === 'string' ? value.trim() : ''
+  if (!raw) return ''
+  if (raw.includes('{{')) return raw
+  try {
+    const url = new URL(raw)
+    return `${url.host}${url.pathname === '/' ? '' : url.pathname}`
+  } catch {
+    return raw.replace(/^https?:\/\//, '').split('?')[0] ?? raw
+  }
+}
 
 /**
  * 返回节点卡片的边框、阴影和透明度状态。
@@ -162,4 +232,73 @@ function nodeCardStateClass(status: NodeRunStatus | undefined, selected = false,
   if (status === 'skipped') return 'border-line opacity-66'
   return 'border-line'
 }
+
+/**
+ * 点击输出端口时打开节点选择浮层，并携带端口上下文。
+ * @param event 点击事件。
+ * @param handleId 输出端口 ID。
+ */
+function onOutputHandleClick(event: MouseEvent, handleId: string) {
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  props.data.onAddFromHandle?.({
+    clientX: rect.left + rect.width / 2,
+    clientY: rect.bottom,
+    handleId,
+  })
+}
 </script>
+
+<style scoped>
+.node-port {
+  display: flex;
+  width: 22px;
+  height: 22px;
+  align-items: center;
+  justify-content: center;
+  overflow: visible;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.port-dot {
+  box-sizing: border-box;
+  width: 9px;
+  height: 9px;
+  border: 2px solid var(--surface);
+  border-radius: 999px;
+  background: #b4bac6;
+  box-shadow: 0 0 0 1px #b4bac6;
+  pointer-events: none;
+}
+
+.node-port-selected .port-dot {
+  background: var(--primary);
+  box-shadow: 0 0 0 1px var(--primary);
+}
+
+.port-add-indicator {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 20;
+  display: flex;
+  width: 17px;
+  height: 17px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: var(--primary);
+  color: #fff;
+  box-shadow: 0 2px 7px rgba(91, 77, 240, 0.32);
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, -50%) scale(0.72);
+  transition: opacity 0.12s ease, transform 0.12s ease;
+}
+
+.node-port:hover .port-add-indicator {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+}
+</style>

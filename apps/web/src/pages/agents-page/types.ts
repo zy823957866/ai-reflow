@@ -40,6 +40,13 @@ export interface ToolTimelineItem {
   detail?: ToolTimelineDetail
 }
 
+export interface BrowserControlState {
+  toolCallId: string
+  name: string
+  action: string
+  startedAt?: string
+}
+
 export interface ToolTimelineDetail {
   command?: string
   args?: string[]

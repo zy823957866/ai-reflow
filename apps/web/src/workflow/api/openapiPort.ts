@@ -1,4 +1,5 @@
 import { apiGet, apiPatch, apiPost, ApiError, subscribeRunEvents } from '@/api/client'
+import { getRun } from '@/services/reflowApi'
 import type {
   PublishResult,
   SaveResult,
@@ -113,6 +114,8 @@ export const openapiPort: WorkflowDesignerPort = {
       })
       return { runId: created.runId }
     }),
+
+  getRun: (runId) => request(() => getRun(runId)),
 
   subscribeRun: (input) => subscribeRunEvents(input),
 

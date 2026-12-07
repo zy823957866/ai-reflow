@@ -615,6 +615,18 @@ export class McpRepository {
         where user_id = ${this.userId}
           and public_id = ${serverId}
       `
+      // 白名单变更后立即回写工具启用状态，避免前端开关读到的仍是旧缓存。
+      if (input.toolAllowlist !== undefined) {
+        const allowlist = input.toolAllowlist
+        await transaction`
+          update mcp_tools
+          set
+            enabled = name = any(${allowlist.length ? allowlist : ['__none__']}),
+            updated_at = now()
+          where user_id = ${this.userId}
+            and server_id = ${existing.id}
+        `
+      }
       return serverId
     }).then((updatedId) => this.get(updatedId))
   }

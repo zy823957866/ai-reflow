@@ -12,7 +12,7 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "lucide-vue-next": "0.545.0",
-    "reka-ui": "^2.11.0",
+    "reka-ui": "^2.12.0",
     "tailwind-merge": "^3.7.1",
     "vaul-vue": "0.4.1",
     "vue-sonner": "2.0.9"

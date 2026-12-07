@@ -6,7 +6,11 @@ import {
   type NodeExecutionContext,
   type RunError,
   type ValidationResult,
+  type WorkflowCheckpoint,
   type WorkflowDefinition,
+  type WorkflowResume,
+  type WorkflowRunResult,
+  type WorkflowSuspension,
 } from '@ai-reflow/core'
 
 export interface CompiledWorkflow {
@@ -99,22 +103,106 @@ export async function executeWorkflow(input: {
   plan: CompiledWorkflow
   context: NodeExecutionContext
   executors: Map<string, BaseNodeExecutor<Record<string, unknown>>>
-}): Promise<{
-  status: 'succeeded' | 'failed' | 'cancelled'
-  output?: Record<string, unknown>
-  error?: RunError
-  nodeOutputs: Record<string, unknown>
-  usage: Record<string, unknown>
-}> {
-  const { plan, context, executors } = input
+  checkpoint?: WorkflowCheckpoint
+  resume?: WorkflowResume
+}): Promise<WorkflowRunResult> {
+  const { plan, context, executors, checkpoint, resume } = input
   const { definition } = plan
   const nodeMap = new Map(definition.nodes.map((node) => [node.id, node]))
   const status = new Map<string, 'pending' | 'running' | 'succeeded' | 'failed' | 'skipped'>()
-  for (const node of definition.nodes) status.set(node.id, 'pending')
-  const edgeActive = new Map<string, boolean>()
-  const nodeOutputs: Record<string, unknown> = {}
-  const usage: Record<string, unknown> = {}
-  let finalOutput: Record<string, unknown> | undefined
+  for (const node of definition.nodes) {
+    const saved = checkpoint?.nodeStatuses[node.id]
+    status.set(
+      node.id,
+      saved === 'succeeded' || saved === 'failed' || saved === 'skipped'
+        ? saved
+        : 'pending',
+    )
+  }
+  const waitingStatuses = new Map<string, 'waiting'>()
+  for (const node of definition.nodes) {
+    if (checkpoint?.nodeStatuses[node.id] === 'waiting') {
+      waitingStatuses.set(node.id, 'waiting')
+    }
+  }
+  const edgeActive = new Map<string, boolean>(
+    Object.entries(checkpoint?.edgeActive ?? {}),
+  )
+  const nodeOutputs: Record<string, unknown> = structuredClone(
+    checkpoint?.nodeOutputs ?? {},
+  )
+  const usage: Record<string, unknown> = structuredClone(checkpoint?.usage ?? {})
+  let finalOutput: Record<string, unknown> | undefined = checkpoint?.finalOutput
+    ? structuredClone(checkpoint.finalOutput)
+    : undefined
+  for (const [nodeId, output] of Object.entries(nodeOutputs)) {
+    context.outputs[nodeId] = { output, meta: { attempt: 1 } }
+  }
+  if (resume) {
+    const node = nodeMap.get(resume.nodeId)
+    if (!node) {
+      return {
+        status: 'failed',
+        error: {
+          code: 'WORKFLOW_RESUME_NODE_MISSING',
+          message: `无法恢复不存在的人工节点 ${resume.nodeId}。`,
+          nodeId: resume.nodeId,
+          retryable: false,
+        },
+        nodeOutputs,
+        usage,
+      }
+    }
+    const attempt = resume.attempt ?? 1
+    status.set(node.id, 'succeeded')
+    waitingStatuses.delete(node.id)
+    nodeOutputs[node.id] = resume.output
+    context.outputs[node.id] = { output: resume.output, meta: { attempt, resumed: true } }
+    if (resume.output.usage && typeof resume.output.usage === 'object') {
+      usage[node.id] = resume.output.usage
+    }
+    if (node.type === 'output') {
+      finalOutput =
+        resume.output.result && typeof resume.output.result === 'object'
+          ? resume.output.result as Record<string, unknown>
+          : resume.output
+    }
+    await context.emit({
+      type: 'node.succeeded',
+      nodeId: node.id,
+      attempt,
+      status: 'succeeded',
+      payload: {
+        type: node.type,
+        durationMs: 0,
+        output: {
+          output: resume.output,
+          handle: resume.handle,
+        },
+        trace: [{ phase: 'resume', durationMs: 0 }],
+        resumed: true,
+      },
+    })
+    for (const edge of plan.outgoing.get(node.id) ?? []) {
+      edgeActive.set(
+        edge.id,
+        resume.handle
+          ? Boolean(edge.sourceHandle && edge.sourceHandle === resume.handle)
+          : true,
+      )
+    }
+  }
+  const checkpointSnapshot = (): WorkflowCheckpoint => ({
+    version: 1,
+    nodeStatuses: Object.fromEntries([
+      ...status.entries(),
+      ...waitingStatuses.entries(),
+    ]),
+    edgeActive: Object.fromEntries(edgeActive),
+    nodeOutputs: structuredClone(nodeOutputs),
+    usage: structuredClone(usage),
+    finalOutput: finalOutput ? structuredClone(finalOutput) : undefined,
+  })
 
   while (true) {
     if (context.signal.aborted) {
@@ -171,7 +259,11 @@ export async function executeWorkflow(input: {
       candidates.map(async (node) => {
         status.set(node.id, 'running')
         const executor = executors.get(node.type)
-          ?? (node.type.startsWith('plugin:') ? executors.get('tool') : undefined)
+          ?? (
+            node.type === 'plugin' || node.type.startsWith('plugin:')
+              ? executors.get('tool')
+              : undefined
+          )
         if (!executor) {
           const error = new NodeExecutionError({
             code: 'NODE_EXECUTOR_MISSING',
@@ -201,6 +293,17 @@ export async function executeWorkflow(input: {
               node.id,
               node.config,
             )
+            if (result.suspend) {
+              status.set(node.id, 'pending')
+              waitingStatuses.set(node.id, 'waiting')
+              const suspension: WorkflowSuspension = {
+                kind: result.suspend.kind,
+                nodeId: node.id,
+                attempt,
+                task: result.suspend.task,
+              }
+              return { node, suspend: suspension }
+            }
             status.set(node.id, 'succeeded')
             nodeOutputs[node.id] = result.output
             context.outputs[node.id] = {
@@ -248,7 +351,7 @@ export async function executeWorkflow(input: {
     }
 
     for (const result of results) {
-      if (result.error) continue
+      if (result.error || result.suspend) continue
       const selectedHandle = result.handle
       for (const edge of plan.outgoing.get(result.node.id) ?? []) {
         const sourceHandle = edge.sourceHandle
@@ -256,6 +359,19 @@ export async function executeWorkflow(input: {
           edge.id,
           selectedHandle ? Boolean(sourceHandle && sourceHandle === selectedHandle) : true,
         )
+      }
+    }
+    const suspended = results.find(
+      (result): result is { node: typeof result.node; suspend: WorkflowSuspension } =>
+        Boolean(result.suspend),
+    )
+    if (suspended) {
+      return {
+        status: 'waiting',
+        nodeOutputs,
+        usage,
+        suspension: suspended.suspend,
+        checkpoint: checkpointSnapshot(),
       }
     }
   }

@@ -69,23 +69,24 @@
         <table class="agent-table data-table min-w-[920px]">
           <thead class="sticky top-0 z-10">
             <tr>
-              <th class="w-[32%]">Agent</th>
-              <th class="w-[19%]">模型</th>
-              <th class="w-[13%]">知识库</th>
-              <th class="w-[17%]">工具与技能</th>
-              <th class="w-[11%]">更新时间</th>
-              <th class="w-[80px] text-right">操作</th>
+              <th class="w-[28%]">Agent</th>
+              <th class="w-[17%]">模型</th>
+              <th class="w-[12%]">知识库</th>
+              <th class="w-[15%]">工具与技能</th>
+              <th class="w-[12%]">更新时间</th>
+              <th class="w-[72px]">启用</th>
+              <th class="w-[92px] text-right">操作</th>
             </tr>
           </thead>
           <tbody>
             <tr v-if="loadingAgents && !agents.length">
-              <td colspan="6" class="h-[180px] text-center text-subtle">
+              <td colspan="7" class="h-[180px] text-center text-subtle">
                 <RefreshCw :size="15" class="mr-1.5 inline animate-spin" />
                 正在同步 Agent
               </td>
             </tr>
             <tr v-else-if="!filteredAgents.length">
-              <td colspan="6" class="h-[220px]">
+              <td colspan="7" class="h-[220px]">
                 <div class="flex flex-col items-center justify-center gap-2 text-center">
                   <span class="flex h-10 w-10 items-center justify-center rounded-[8px] bg-primary-soft text-primary">
                     <SearchX v-if="searchQuery" :size="19" />
@@ -135,6 +136,12 @@
                       <span class="shrink-0 rounded-[4px] bg-[var(--surface-3)] px-1.5 py-0.5 font-mono text-[12px] text-subtle">
                         r{{ agent.revision }}
                       </span>
+                      <span
+                        v-if="agent.status !== 'active'"
+                        class="shrink-0 rounded-[4px] bg-warning-soft px-1.5 py-0.5 text-[12px] text-warning"
+                      >
+                        已停用
+                      </span>
                     </div>
                     <p class="mb-0 mt-0.5 truncate text-[12px] text-subtle">
                       {{ agent.description || '未填写说明' }}
@@ -173,16 +180,42 @@
                 </span>
               </td>
               <td>
-                <div class="flex justify-end">
+                <div class="flex items-center gap-2" @click.stop>
+                  <Switch
+                    :model-value="agent.status === 'active'"
+                    :disabled="statusPending.has(agent.id)"
+                    :title="agent.status === 'active' ? '停用 Agent' : '启用 Agent'"
+                    :aria-label="agent.status === 'active' ? `停用 ${agent.name}` : `启用 ${agent.name}`"
+                    @update:model-value="toggleStatus(agent, Boolean($event))"
+                  />
+                  <LoaderCircle
+                    v-if="statusPending.has(agent.id)"
+                    :size="12"
+                    class="animate-spin text-subtle"
+                  />
+                </div>
+              </td>
+              <td>
+                <div class="flex justify-end gap-0.5">
                   <Button
                     variant="ghost"
                     size="icon-sm"
                     class="!h-7 !w-7 text-subtle hover:text-ink"
-                    :title="`打开 ${agent.name}`"
-                    :aria-label="`打开 ${agent.name}`"
-                    @click.stop="openAgent(agent.id)"
+                    :title="`编辑 ${agent.name}`"
+                    :aria-label="`编辑 ${agent.name}`"
+                    @click.stop="openEdit(agent)"
                   >
-                    <ArrowUpRight :size="14" />
+                    <Pencil :size="13" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    class="!h-7 !w-7 text-subtle hover:text-danger"
+                    :title="`删除 ${agent.name}`"
+                    :aria-label="`删除 ${agent.name}`"
+                    @click.stop="requestDelete(agent)"
+                  >
+                    <Trash2 :size="13" />
                   </Button>
                 </div>
               </td>
@@ -206,31 +239,65 @@
     :models="models"
     @created="handleCreated"
   />
+  <AgentEditDialog
+    v-model:open="editOpen"
+    :agent="editTarget"
+    :models="models"
+    @updated="handleUpdated"
+  />
+  <ConfirmDeleteDialog
+    :open="Boolean(deleteTarget)"
+    title="删除 Agent"
+    :description="deleteDescription"
+    :pending="deleting"
+    :error="deleteError"
+    confirm-text="删除 Agent"
+    pending-text="删除中"
+    @update:open="(open) => { if (!open) closeDeleteDialog() }"
+    @confirm="confirmDelete"
+  >
+    <p class="m-0">
+      {{ deleteDescription }}
+    </p>
+  </ConfirmDeleteDialog>
 </template>
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { Button, Input } from '@ai-reflow/ui'
+import { Button, Input, Switch } from '@ai-reflow/ui'
 import {
-  ArrowUpRight,
   BookOpen,
   Bot,
   CircleAlert,
   Cpu,
+  LoaderCircle,
+  Pencil,
   Plus,
   RefreshCw,
   Search,
   SearchX,
   Sparkles,
+  Trash2,
   Wrench,
   X,
 } from 'lucide-vue-next'
 import PageHeaderActions from '@/components/PageHeaderActions.vue'
-import type { AgentDto } from '../api'
+import ConfirmDeleteDialog from '@/components/ConfirmDeleteDialog.vue'
+import { notifySuccess } from '@/shared/toast'
+import {
+  archiveAgent,
+  updateAgent,
+  type AgentDto,
+} from '../api'
 import { useAgentWorkspace } from '../composables/useAgentWorkspace'
-import { formatAgentDate, modelLabel } from '../utils'
+import {
+  formatAgentDate,
+  modelLabel,
+  requestError,
+} from '../utils'
 import AgentCreateDialog from './AgentCreateDialog.vue'
+import AgentEditDialog from './AgentEditDialog.vue'
 
 const router = useRouter()
 const {
@@ -244,6 +311,18 @@ const {
 
 const searchQuery = ref('')
 const createOpen = ref(false)
+const editOpen = ref(false)
+const editTarget = ref<AgentDto>()
+const statusPending = ref<Set<string>>(new Set())
+const deleteTarget = ref<AgentDto>()
+const deleting = ref(false)
+const deleteError = ref('')
+
+const deleteDescription = computed(() => {
+  const target = deleteTarget.value
+  if (!target) return ''
+  return `删除「${target.name}」后，Agent 将从列表移除；历史会话与运行记录会保留。`
+})
 
 const filteredAgents = computed(() => {
   const keyword = searchQuery.value.trim().toLowerCase()
@@ -271,6 +350,115 @@ function pluginMethodCount(agent: AgentDto) {
     (agent.config.pluginMethods?.length ?? 0) +
     (agent.config.mcpTools?.length ?? 0)
   )
+}
+
+/**
+ * 打开基础配置编辑弹窗。
+ * @param agent 待编辑 Agent。
+ */
+function openEdit(agent: AgentDto) {
+  editTarget.value = agent
+  editOpen.value = true
+}
+
+/**
+ * 把更新后的 Agent 写回列表。
+ * @param updated 服务端返回的 Agent。
+ */
+function handleUpdated(updated: AgentDto) {
+  replaceAgent(updated)
+  if (editTarget.value?.id === updated.id) {
+    editTarget.value = updated
+  }
+}
+
+/**
+ * 请求删除 Agent 并打开确认弹窗。
+ * @param agent 待删除 Agent。
+ */
+function requestDelete(agent: AgentDto) {
+  deleteTarget.value = agent
+  deleteError.value = ''
+}
+
+/**
+ * 关闭删除确认并清理错误。
+ */
+function closeDeleteDialog() {
+  if (deleting.value) return
+  deleteTarget.value = undefined
+  deleteError.value = ''
+}
+
+/**
+ * 归档 Agent；列表移除但保留历史会话。
+ */
+async function confirmDelete() {
+  const target = deleteTarget.value
+  if (!target || deleting.value) return
+  deleting.value = true
+  deleteError.value = ''
+  try {
+    await archiveAgent(target.id)
+    agents.value = agents.value.filter((agent) => agent.id !== target.id)
+    deleteTarget.value = undefined
+    notifySuccess('Agent 已删除', target.name)
+  } catch (error) {
+    deleteError.value = requestError(error, 'Agent 删除失败。')
+  } finally {
+    deleting.value = false
+  }
+}
+
+/**
+ * 快捷切换 Agent 启用状态。
+ * @param agent 当前 Agent。
+ * @param enabled 开关目标状态。
+ */
+async function toggleStatus(agent: AgentDto, enabled: boolean) {
+  if (statusPending.value.has(agent.id)) return
+  const previousStatus = agent.status
+  const nextStatus = enabled ? 'active' : 'draft'
+  if (previousStatus === nextStatus) return
+
+  setStatusPending(agent.id, true)
+  pageError.value = ''
+  replaceAgent({ ...agent, status: nextStatus })
+  try {
+    const updated = await updateAgent(agent.id, { status: nextStatus })
+    replaceAgent(updated)
+    notifySuccess(
+      enabled ? 'Agent 已启用' : 'Agent 已停用',
+      agent.name,
+    )
+  } catch (error) {
+    replaceAgent({ ...agent, status: previousStatus })
+    pageError.value = requestError(error, 'Agent 状态更新失败。')
+  } finally {
+    setStatusPending(agent.id, false)
+  }
+}
+
+/**
+ * 替换列表中的单个 Agent。
+ * @param updated 更新后的 Agent。
+ */
+function replaceAgent(updated: AgentDto) {
+  agents.value = agents.value.map((agent) =>
+    agent.id === updated.id ? updated : agent,
+  )
+}
+
+/**
+ * 更新状态切换的 loading 集合。
+ * @param agentId Agent ID。
+ * @param pending 是否请求中。
+ */
+function setStatusPending(agentId: string, pending: boolean) {
+  const next = new Set(statusPending.value)
+  if (pending) next.add(agentId)
+  else next.delete(agentId)
+  statusPending.value = next
 }
 
 /**

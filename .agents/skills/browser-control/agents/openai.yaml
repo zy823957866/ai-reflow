@@ -1,0 +1,6 @@
+interface:
+  display_name: "浏览器控制"
+  short_description: "通过本机 browser-use 操作真实浏览器、填写表单并截图验证结果"
+  default_prompt: "使用 $browser-control 打开目标网页，读取页面状态后完成操作并截图验证。"
+policy:
+  allow_implicit_invocation: true

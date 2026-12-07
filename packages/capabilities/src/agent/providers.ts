@@ -21,6 +21,7 @@ export interface AgentChatModelOptions {
   apiKey?: string
   temperature?: number
   maxTokens?: number
+  modelKwargs?: Record<string, unknown>
 }
 
 export interface AgentChatModelLike {
@@ -38,6 +39,7 @@ export interface AgentChatProviderInput {
   tools: AgentToolSchema[]
   temperature?: number
   maxTokens?: number
+  thinkingEnabled?: boolean
   signal: AbortSignal
 }
 
@@ -95,6 +97,10 @@ export function createAgentChatProvider(
         baseUrl: options.baseUrl,
         temperature: options.temperature,
         numPredict: options.maxTokens,
+        think:
+          typeof options.modelKwargs?.enable_thinking === 'boolean'
+            ? options.modelKwargs.enable_thinking
+            : undefined,
       }) as unknown as AgentChatModelLike,
     createOpenAI: (options) =>
       new ChatOpenAI({
@@ -102,6 +108,7 @@ export function createAgentChatProvider(
         apiKey: options.apiKey,
         temperature: options.temperature,
         maxTokens: options.maxTokens,
+        modelKwargs: options.modelKwargs,
         configuration: options.baseUrl
           ? { baseURL: options.baseUrl }
           : undefined,
@@ -143,6 +150,10 @@ export function createAgentChatProvider(
             apiKey: resolveApiKey(provider, connection, env),
             temperature: input.temperature,
             maxTokens: input.maxTokens,
+            modelKwargs:
+              input.thinkingEnabled === undefined
+                ? undefined
+                : { enable_thinking: input.thinkingEnabled },
           }
           let runnable =
             provider === 'ollama'

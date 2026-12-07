@@ -1157,10 +1157,24 @@ export class PluginRepository {
           )
           or exists (
             select 1
+            from jsonb_array_elements(w.draft_definition->'nodes') node
+            where node->>'type' = 'plugin'
+              and node #>> '{config,entryId}' = ${entryId}
+          )
+          or exists (
+            select 1
             from workflow_versions v
             cross join lateral jsonb_array_elements(v.definition->'nodes') node
             where v.workflow_id = w.id
               and node->>'type' like ${`plugin:${entryId}:%`}
+          )
+          or exists (
+            select 1
+            from workflow_versions v
+            cross join lateral jsonb_array_elements(v.definition->'nodes') node
+            where v.workflow_id = w.id
+              and node->>'type' = 'plugin'
+              and node #>> '{config,entryId}' = ${entryId}
           )
         )
       order by w.public_id

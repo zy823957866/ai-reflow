@@ -18,6 +18,7 @@ export type FormWidget =
   | 'schema'
   | 'model-picker'
   | 'mcp-server'
+  | 'mcp-tool'
   | 'workflow-picker'
   | 'node-picker'
 
@@ -35,10 +36,25 @@ export interface SchemaField {
   description?: string
 }
 
+export interface WorkflowCallParameter extends SchemaField {
+  required: boolean
+  defaultValue?: unknown
+  enum?: string[]
+}
+
 export interface SelectOption {
   value: string
   label: string
   description?: string
+}
+
+export interface WorkflowVersionOption extends SelectOption {
+  version: number
+  versionId: string
+}
+
+export interface McpToolOption extends SelectOption {
+  schema?: Record<string, unknown>
 }
 
 export interface ManifestField {
@@ -117,6 +133,11 @@ export interface WorkflowNode {
   y: number
   config: Record<string, unknown>
   manifestVersion?: string
+}
+
+export interface NodeAddOverrides {
+  title?: string
+  config?: Record<string, unknown>
 }
 
 export interface WorkflowEdge {
@@ -288,6 +309,7 @@ export interface RunRecord {
   }
   definitionSnapshot?: WorkflowDefinition
   nodeRuns: NodeRun[]
+  humanTasks?: HumanTask[]
   metadata: {
     tokens?: number
     cost?: number
@@ -295,6 +317,37 @@ export interface RunRecord {
     actor?: string
     [key: string]: unknown
   }
+}
+
+export type HumanTaskStatus = 'waiting' | 'completed' | 'cancelled' | 'timed_out'
+
+export interface HumanTaskSubmission {
+  action?: 'approved' | 'rejected' | 'timeout'
+  values?: Record<string, unknown>
+  comment?: string
+}
+
+export interface HumanTask {
+  id: string
+  runId: string
+  nodeId: string
+  attempt: number
+  status: HumanTaskStatus
+  mode: 'form' | 'approval'
+  title: string
+  description?: string
+  formSchema?: Record<string, unknown>
+  decisionOptions: Array<'approved' | 'rejected'>
+  assignee?: string
+  timeoutPolicy: 'wait' | 'timeout' | 'fail'
+  timeoutMs?: number
+  expiresAt?: string
+  payload?: Record<string, unknown>
+  submission?: HumanTaskSubmission
+  submittedBy?: string
+  submittedAt?: string
+  createdAt: string
+  updatedAt: string
 }
 
 export interface RunEvent {
@@ -325,10 +378,16 @@ export interface ValidationResult {
 
 export interface DesignerServices {
   loadModelOptions?: () => Promise<SelectOption[]>
+  loadAgentOptions?: () => Promise<SelectOption[]>
   loadKnowledgeOptions?: () => Promise<SelectOption[]>
   loadMcpServers?: () => Promise<SelectOption[]>
-  loadMcpTools?: (serverId: string) => Promise<SelectOption[]>
+  loadMcpTools?: (serverId: string) => Promise<McpToolOption[]>
   loadWorkflowOptions?: () => Promise<SelectOption[]>
+  loadWorkflowVersions?: (workflowId: string) => Promise<WorkflowVersionOption[]>
+  loadWorkflowParameters?: (
+    workflowId: string,
+    version?: number,
+  ) => Promise<WorkflowCallParameter[]>
   loadSkillOptions?: () => Promise<SelectOption[]>
   uploadFile?: (file: File) => Promise<{
     id: string
@@ -374,6 +433,7 @@ export interface WorkflowDesignerPort {
     definition: WorkflowDefinition
     input: Record<string, unknown>
   }): Promise<{ runId: string }>
+  getRun?: (runId: string) => Promise<RunRecord>
   subscribeRun(input: {
     runId: string
     afterSeq?: number
@@ -390,9 +450,9 @@ export interface WorkflowDesignerProps {
   port: WorkflowDesignerPort
   services?: DesignerServices
   initialVersionId?: string
+  initialWorkspace?: 'arrange' | 'test' | 'logs'
   onDirtyChange?: (dirty: boolean) => void
   onSaved?: (result: SaveResult) => void
-  onPublishRequested?: (result: PublishResult) => void
   onRunCreated?: (runId: string) => void
   onValidationChange?: (result: ValidationResult) => void
   onNodeSelected?: (nodeId: string | null) => void

@@ -8,6 +8,7 @@ import {
   apiUpload,
 } from '@/api/client'
 import type {
+  HumanTask,
   RunEvent,
   RunRecord,
   WorkflowCard,
@@ -64,26 +65,6 @@ export interface ApiIssue {
   nodeId?: string
   /** 关联的表单字段名（仅字段相关问题时存在） */
   field?: string
-}
-
-export interface ReadinessResponse {
-  /** 是否就绪（无阻断项时为 true） */
-  ready: boolean
-  /** 阻断项列表，需全部解决后版本才可运行 */
-  blockers: ApiIssue[]
-  /** 非阻断的警告列表 */
-  warnings: ApiIssue[]
-  /** 本次就绪检查覆盖的各类依赖数量统计 */
-  checked: {
-    /** 检查的模型连接数量 */
-    models: number
-    /** 检查的知识库数量 */
-    knowledgeBases: number
-    /** 检查的 MCP 服务数量 */
-    mcpServers: number
-    /** 检查的工作流节点数量 */
-    nodes: number
-  }
 }
 
 export interface RunCreatedResponse {
@@ -458,7 +439,7 @@ export interface AgentDto {
   /** 配置修订版本号（配置变更时递增） */
   revision: number
   /** Agent 状态 */
-  status: string
+  status: 'draft' | 'active' | 'archived'
   /** 创建时间 */
   createdAt: string
   /** 最后更新时间 */
@@ -1762,56 +1743,6 @@ export function listWorkflowVersions(workflowId: string) {
 }
 
 /**
- * 查询指定发布版本。
- *
- * @param workflowId 外部工作流 ID。
- * @param versionId 外部版本 ID。
- * @returns 固定版本快照。
- */
-export function getWorkflowVersion(workflowId: string, versionId: string) {
-  return apiGet<WorkflowVersion>(
-    `/api/workflows/${workflowId}/versions/${versionId}`,
-  )
-}
-
-/**
- * 查询固定版本的依赖就绪状态。
- *
- * @param workflowId 外部工作流 ID。
- * @param versionId 外部版本 ID。
- * @returns 阻断项、警告和检查计数。
- */
-export function getWorkflowReadiness(workflowId: string, versionId: string) {
-  return apiGet<ReadinessResponse>(
-    `/api/workflows/${workflowId}/versions/${versionId}/readiness`,
-  )
-}
-
-/**
- * 创建固定发布版本的真实试运行。
- *
- * @param workflowId 外部工作流 ID。
- * @param input 版本、触发与输入。
- * @returns 入队运行摘要。
- */
-export function createProductionRun(
-  workflowId: string,
-  input: {
-    workflowVersionId: string
-    trigger: 'manual_trial' | 'api' | 'mcp' | 'webhook' | 'schedule' | 'event'
-    input: Record<string, unknown>
-    options?: { timeoutMs?: number }
-  },
-  idempotencyKey?: string,
-) {
-  return apiPost<RunCreatedResponse>(
-    `/api/workflows/${workflowId}/runs`,
-    input,
-    idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
-  )
-}
-
-/**
  * 查询运行列表。
  *
  * @param query 工作流、版本、状态、类型、触发和关键词。
@@ -1837,6 +1768,41 @@ export function listRuns(query?: {
  */
 export function getRun(runId: string) {
   return apiGet<RunRecord>(`/api/runs/${runId}`)
+}
+
+/**
+ * 查询运行的人工待办。
+ *
+ * @param runId 外部运行 ID。
+ * @returns 人工待办列表。
+ */
+export function listRunHumanTasks(runId: string) {
+  return apiGet<HumanTask[]>(`/api/runs/${runId}/human-tasks`)
+}
+
+/**
+ * 提交人工待办并恢复原运行。
+ *
+ * @param runId 外部运行 ID。
+ * @param taskId 人工任务 ID。
+ * @param input 审批动作、表单值与意见。
+ * @returns 提交结果。
+ */
+export function submitHumanTask(
+  runId: string,
+  taskId: string,
+  input: {
+    action: 'approved' | 'rejected'
+    values?: Record<string, unknown>
+    comment?: string
+  },
+) {
+  return apiPost<{
+    runId: string
+    taskId: string
+    status: 'completed'
+    replayed: boolean
+  }>(`/api/runs/${runId}/human-tasks/${taskId}/submit`, input)
 }
 
 /**
@@ -1989,6 +1955,23 @@ export function discoverModelConnection(input: {
 }) {
   return apiPost<{ models: string[] }>(
     '/api/model-connections/model_setting/discover-models',
+    input,
+  )
+}
+
+/**
+ * 使用已有模型连接优化提示词。
+ *
+ * @param input 模型连接、提示词正文与类型。
+ * @returns 优化后的提示词与模型标识。
+ */
+export function optimizePrompt(input: {
+  connectionId: string
+  prompt: string
+  target?: 'system' | 'user'
+}) {
+  return apiPost<{ prompt: string; model: string }>(
+    '/api/prompts/optimize',
     input,
   )
 }
@@ -3433,6 +3416,7 @@ export function updateAgent(
     name?: string
     description?: string
     config?: AgentDefinitionDto
+    status?: AgentDto['status']
   },
 ) {
   return apiPatch<AgentDto>(`/api/agents/${agentId}`, input)

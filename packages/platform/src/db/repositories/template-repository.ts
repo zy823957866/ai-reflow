@@ -696,7 +696,9 @@ function uniqueNodeDependencies(definition: WorkflowDefinition) {
     const key = `${node.type}:${version}`
     const pluginId = node.type.startsWith('plugin:')
       ? node.type.split(':')[1]
-      : undefined
+      : node.type === 'plugin' && typeof node.config.entryId === 'string'
+        ? node.config.entryId
+        : undefined
     map.set(key, {
       type: node.type,
       version,

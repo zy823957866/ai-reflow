@@ -51,7 +51,7 @@
         </div>
       </div>
 
-      <div class="header-right flex items-center gap-5px">
+      <div v-if="workspaceMode === 'arrange'" class="header-right flex items-center gap-5px">
         <div class="collaborators mr-4px flex items-center" aria-label="协作者">
           <span class="inline-flex h-22px w-22px items-center justify-center -ml-5px border-2 border-surface rounded-full text-[12px] font-600 text-white" style="background: #b74890">林</span>
           <span class="inline-flex h-22px w-22px items-center justify-center -ml-5px border-2 border-surface rounded-full text-[12px] font-600 text-white" style="background: #2d6cdf">周</span>
@@ -64,16 +64,78 @@
           <Redo2 :size="16" />
         </Button>
         <span class="header-divider mx-4px h-22px w-1px bg-line" />
-        <Button
-          variant="ghost"
-          class="validation-chip h-32px rounded-6px px-9px text-[12px]"
-          :class="validation.valid ? 'bg-success-soft text-success' : 'bg-danger-soft text-danger'"
-          @click="validateNow"
-        >
-          <CheckCircle2 v-if="validation.valid" :size="14" />
-          <TriangleAlert v-else :size="14" />
-          {{ validation.valid ? `校验通过 · ${definition.nodes.length} 节点` : `${validation.errors.length} 项校验错误` }}
-        </Button>
+        <Popover v-model:open="validationPopoverOpen">
+          <PopoverTrigger as-child>
+            <Button
+              variant="ghost"
+              class="validation-chip h-32px rounded-6px px-9px text-[12px]"
+              :class="validation.valid ? 'bg-success-soft text-success' : 'bg-danger-soft text-danger'"
+              @click="validateNow"
+            >
+              <CheckCircle2 v-if="validation.valid" :size="14" />
+              <TriangleAlert v-else :size="14" />
+              {{ validation.valid ? `校验通过 · ${definition.nodes.length} 节点` : `${validation.errors.length} 项校验错误` }}
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent
+            align="end"
+            :side-offset="8"
+            class="validation-popover z-50 w-[380px] max-w-[calc(100vw-24px)] overflow-hidden border border-line rounded-8px bg-surface p-0 shadow-[var(--shadow-lg)]"
+          >
+            <div class="validation-popover-head flex items-center justify-between gap-12px border-b border-line px-13px py-11px">
+              <div class="flex min-w-0 items-center gap-8px">
+                <span
+                  class="flex h-28px w-28px shrink-0 items-center justify-center rounded-6px"
+                  :class="validation.valid ? 'bg-success-soft text-success' : 'bg-danger-soft text-danger'"
+                >
+                  <CheckCircle2 v-if="validation.valid" :size="15" />
+                  <TriangleAlert v-else :size="15" />
+                </span>
+                <div class="min-w-0">
+                  <strong class="block text-[12px] text-ink">
+                    {{ validation.valid ? '校验已通过' : `${validation.errors.length} 项校验错误` }}
+                  </strong>
+                  <span class="mt-1 block text-[11px] leading-1.4 text-subtle">
+                    {{ validation.valid ? '当前草稿可以发布。' : '选择一条错误即可定位到对应节点。' }}
+                  </span>
+                </div>
+              </div>
+              <Button variant="ghost" size="icon-sm" title="重新校验" @click.stop="validateNow">
+                <RefreshCw :size="14" />
+              </Button>
+            </div>
+
+            <div v-if="validation.errors.length" class="validation-issue-list max-h-[min(460px,65vh)] overflow-y-auto">
+              <button
+                v-for="(issue, index) in validation.errors"
+                :key="`${issue.code}-${issue.nodeId ?? issue.edgeId ?? index}`"
+                type="button"
+                class="validation-issue flex w-full items-start gap-9px border-0 border-b border-line bg-transparent px-12px py-10px text-left transition-colors last:border-b-0 hover:bg-danger-soft"
+                data-testid="validation-issue"
+                @click="locateValidationIssue(issue)"
+              >
+                <span class="flex h-23px min-w-23px items-center justify-center rounded-5px bg-danger-soft font-mono text-[11px] font-600 text-danger">
+                  {{ index + 1 }}
+                </span>
+                <span class="min-w-0 flex-1">
+                  <span class="flex min-w-0 items-center gap-6px">
+                    <strong class="min-w-0 truncate text-[12px] font-600 text-ink">{{ validationIssueTitle(issue) }}</strong>
+                    <span v-if="validationIssueLocation(issue)" class="shrink-0 rounded-3px bg-surface-3 px-4px py-1px font-mono text-[10px] text-subtle">
+                      {{ validationIssueLocation(issue) }}
+                    </span>
+                  </span>
+                  <span class="mt-3px block text-[12px] leading-1.5 text-muted">{{ issue.message }}</span>
+                  <span class="mt-3px block font-mono text-[10px] text-subtle">{{ issue.code }}</span>
+                </span>
+                <ChevronRight :size="14" class="mt-4px shrink-0 text-subtle" />
+              </button>
+            </div>
+            <div v-else class="flex items-center gap-8px px-13px py-14px text-[12px] text-muted">
+              <CheckCircle2 :size="16" class="text-success" />
+              没有发现校验错误。
+            </div>
+          </PopoverContent>
+        </Popover>
         <Button variant="outline" class="draft-preview-button h-32px px-11px text-[12px]" :disabled="readonlyMode || activeRun?.status === 'running'" @click="openPreviewDialog">
           <Play :size="14" />
           草稿预览
@@ -83,6 +145,15 @@
           发布
         </Button>
       </div>
+      <div v-else-if="workspaceMode === 'test'" class="header-right flex items-center gap-2 text-[12px]">
+        <span class="inline-flex h-7 items-center gap-1.5 rounded-[5px] bg-primary-soft px-2 font-600 text-primary">
+          <FlaskConical :size="13" />
+          草稿测试
+        </span>
+        <span class="inline-flex h-7 items-center rounded-[5px] border border-line px-2 text-subtle">
+          r{{ draft?.revision }} · {{ definition.nodes.length }} 个节点
+        </span>
+      </div>
     </header>
 
     <div class="designer-body relative flex min-h-0 flex-1">
@@ -91,30 +162,38 @@
           <BrandMark />
         </div>
         <div class="rail-items flex w-full flex-col items-center gap-4px px-7px pt-5px">
-          <Button variant="unstyled" type="button"
-            class="rail-item flex h-46px w-46px flex-col items-center justify-center gap-3px border-0 rounded-7px bg-transparent text-subtle transition-colors hover:(bg-surface-3 text-muted)"
-            :class="picker || rightPanelOpen && rightMode === 'inspector' ? 'bg-primary-soft text-primary' : ''"
-            title="节点与 Inspector"
-            @click="openPickerFromRail($event)"
+          <Button
+            variant="unstyled"
+            type="button"
+            class="rail-item flex h-50px w-46px flex-col items-center justify-center gap-3px border-0 rounded-7px bg-transparent text-subtle transition-colors hover:(bg-surface-3 text-muted)"
+            :class="workspaceMode === 'arrange' ? 'bg-primary-soft text-primary' : ''"
+            title="编排工作流"
+            @click="switchWorkspace('arrange')"
           >
             <LayoutGrid :size="18" />
-            <span class="text-[12px]">节点</span>
+            <span class="text-[12px]">编排</span>
           </Button>
-          <Button variant="unstyled" type="button" class="rail-item flex h-46px w-46px flex-col items-center justify-center gap-3px border-0 rounded-7px bg-transparent text-subtle transition-colors hover:(bg-surface-3 text-muted)" title="变量" @click="openPickerFromRail($event, '变量')">
-            <Variable :size="18" />
-            <span class="text-[12px]">变量</span>
+          <Button
+            variant="unstyled"
+            type="button"
+            class="rail-item flex h-50px w-46px flex-col items-center justify-center gap-3px border-0 rounded-7px bg-transparent text-subtle transition-colors hover:(bg-surface-3 text-muted)"
+            :class="workspaceMode === 'test' ? 'bg-primary-soft text-primary' : ''"
+            title="测试工作流"
+            @click="switchWorkspace('test')"
+          >
+            <FlaskConical :size="18" />
+            <span class="text-[12px]">测试</span>
           </Button>
-          <Button variant="unstyled" type="button" class="rail-item flex h-46px w-46px flex-col items-center justify-center gap-3px border-0 rounded-7px bg-transparent text-subtle transition-colors hover:(bg-surface-3 text-muted)" title="知识库" @click="openPickerFromRail($event, '知识库')">
-            <BookOpen :size="18" />
-            <span class="text-[12px]">知识</span>
-          </Button>
-          <Button variant="unstyled" type="button" class="rail-item flex h-46px w-46px flex-col items-center justify-center gap-3px border-0 rounded-7px bg-transparent text-subtle transition-colors hover:(bg-surface-3 text-muted)" title="工具" @click="openPickerFromRail($event, '工具')">
-            <Wrench :size="18" />
-            <span class="text-[12px]">工具</span>
-          </Button>
-          <Button variant="unstyled" type="button" class="rail-item flex h-46px w-46px flex-col items-center justify-center gap-3px border-0 rounded-7px bg-transparent text-subtle transition-colors hover:(bg-surface-3 text-muted)" title="运行历史" @click="rightMode = 'run'; rightPanelOpen = true">
-            <History :size="18" />
-            <span class="text-[12px]">历史</span>
+          <Button
+            variant="unstyled"
+            type="button"
+            class="rail-item flex h-50px w-46px flex-col items-center justify-center gap-3px border-0 rounded-7px bg-transparent text-subtle transition-colors hover:(bg-surface-3 text-muted)"
+            :class="workspaceMode === 'logs' ? 'bg-primary-soft text-primary' : ''"
+            title="当前工作流日志"
+            @click="switchWorkspace('logs')"
+          >
+            <ScrollText :size="18" />
+            <span class="text-[12px]">日志</span>
           </Button>
         </div>
         <div class="rail-bottom mt-auto flex flex-col items-center gap-7px py-14px">
@@ -123,7 +202,7 @@
         </div>
       </nav>
 
-      <section class="canvas-region relative min-w-0 flex-1">
+      <section v-if="workspaceMode === 'arrange'" class="canvas-region relative min-w-0 flex-1">
         <FlowCanvas
           ref="canvasRef"
           :definition="definition"
@@ -134,6 +213,7 @@
           :can-redo="canRedo"
           @node-select="handleNodeSelect"
           @selection-change="handleSelectionChange"
+          @edge-selection-change="handleEdgeSelectionChange"
           @pane-click="clearSelection"
           @connect="createEdge"
           @update:nodes="handleNodeMove"
@@ -158,19 +238,30 @@
           <Button variant="outline" class="h-28px px-8px text-[12px]" @click="exportLocalDraft">导出本地草稿</Button>
           <Button variant="outline" class="h-28px px-8px text-[12px]" @click="reloadFromServer">重新加载</Button>
         </div>
-        <div
-          v-if="notification"
-          class="designer-toast absolute left-1/2 top-68px z-10 flex max-w-560px w-[calc(100%-32px)] -translate-x-1/2 items-center gap-7px border border-line rounded-7px bg-surface px-10px py-8px text-[12px] shadow-[var(--shadow-md)]"
-          :class="notification.level === 'error' ? 'border-[#f0b8ba] text-danger' : ''"
-        >
-          <Info :size="14" />
-          <span>{{ notification.message }}</span>
-          <Button variant="ghost" size="icon-sm" class="ml-5px !h-5 !w-5" @click="notification = null"><X :size="13" /></Button>
-        </div>
+      </section>
+
+      <section v-show="workspaceMode === 'test'" class="test-region min-w-0 flex-1">
+        <TestWorkspace
+          :definition="definition"
+          :workflow-name="draft?.name"
+          :revision="draft?.revision ?? 0"
+          :validation-valid="validation.valid"
+          :run="activeRun"
+          :events="runEvents"
+          :running="testRunning"
+          :elapsed-label="elapsedLabel"
+          :run-error="testRunError"
+          @run="runTest"
+          @cancel="cancelPreview"
+        />
+      </section>
+
+      <section v-if="workspaceMode === 'logs'" class="logs-region min-w-0 flex-1">
+        <WorkflowRunLogs :workflow-id="workflowId" :workflow-name="draft?.name" />
       </section>
 
       <Transition name="inspector">
-        <div v-if="rightPanelOpen" class="right-panel flex min-h-0 w-372px shrink-0 flex-col">
+        <div v-if="workspaceMode === 'arrange' && rightPanelOpen" class="right-panel flex min-h-0 w-372px shrink-0 flex-col">
           <template v-if="rightMode === 'inspector'">
             <InspectorPanel
               :node="selectedNode"
@@ -182,11 +273,14 @@
               :errors="selectedNodeErrors"
               :node-run="selectedNodeRun"
               :run-input="activeRun?.input"
+              :workflow-id="workflowId"
+              :running="activeRun?.status === 'running'"
               @update-config="handleConfigUpdate"
               @rename-node="handleNodeRename"
               @set-mode="handleModeUpdate"
               @save-node="handleNodeSave"
               @delete-nodes="deleteNodes"
+              @run-node="handleRunNode"
               @close="closeInspector"
               @flush="flushSave('manual')"
               @notify="notify"
@@ -270,9 +364,9 @@
 
     <Dialog v-model:open="previewDialogOpen">
         <DialogContent class="w-[min(460px,calc(100vw-32px))]">
-          <DialogTitle class="dialog-title m-0 text-17px font-700">草稿预览输入</DialogTitle>
+          <DialogTitle class="dialog-title m-0 text-17px font-700">{{ previewDialogTitle }}</DialogTitle>
           <DialogDescription class="dialog-description mb-15px ml-0 mr-0 mt-6px text-[12px] leading-1.6 text-subtle">
-            预览使用当前草稿定义，不生成发布版本。表单与 JSON 使用同一份输入。
+            {{ previewDialogDescription }}
           </DialogDescription>
           <div class="dialog-field mt-13px flex flex-col gap-6px">
             <Label>输入 JSON</Label>
@@ -281,7 +375,7 @@
           </div>
           <DialogFooter class="mt-20px">
             <DialogClose as-child><Button variant="outline">取消</Button></DialogClose>
-            <Button @click="startPreview"><Play :size="14" /> 运行草稿</Button>
+            <Button @click="startPreview"><Play :size="14" /> {{ previewDialogAction }}</Button>
           </DialogFooter>
         </DialogContent>
     </Dialog>
@@ -313,19 +407,22 @@
     </Dialog>
 
     <Dialog v-model:open="publishSuccessOpen">
-        <DialogContent class="w-[min(520px,calc(100vw-32px))] text-center">
+        <DialogContent class="w-[min(520px,calc(100vw-32px))] overflow-x-hidden text-center">
           <div class="success-icon mx-auto mb-12px flex h-54px w-54px items-center justify-center rounded-full bg-success-soft text-success"><CheckCircle2 :size="26" /></div>
           <DialogTitle class="dialog-title m-0 text-17px font-700">版本 v{{ publishedVersion }} 已发布</DialogTitle>
           <DialogDescription class="dialog-description mb-15px ml-0 mr-0 mt-6px text-[12px] leading-1.6 text-subtle">
             发布版本不可修改，试运行将始终使用该固定 snapshot。
           </DialogDescription>
-          <div class="success-meta flex flex-col items-center gap-5px rounded-7px bg-surface-3 p-10px text-[12px] text-subtle">
-            <span class="mono text-[12px] text-muted">{{ publishedVersionId }}</span>
-            <span>schemaHash {{ publishedSchemaHash }}</span>
+          <div class="success-meta flex w-full min-w-0 flex-col items-center gap-5px overflow-hidden rounded-7px bg-surface-3 p-10px text-[12px] text-subtle">
+            <span class="mono max-w-full whitespace-normal break-all text-center text-[12px] text-muted">{{ publishedVersionId }}</span>
+            <span class="max-w-full whitespace-normal break-all text-center">schemaHash {{ publishedSchemaHash }}</span>
           </div>
           <DialogFooter class="mt-20px justify-center">
             <DialogClose as-child><Button variant="outline">留在编辑器</Button></DialogClose>
-            <Button @click="goToTrial">打开固定版本试运行</Button>
+            <Button @click="startTest">
+              <Play :size="14" />
+              开始测试
+            </Button>
           </DialogFooter>
         </DialogContent>
     </Dialog>
@@ -343,6 +440,7 @@
 <script setup lang="ts">
 import {
   computed,
+  nextTick,
   onMounted,
   onUnmounted,
   ref,
@@ -358,19 +456,20 @@ import {
   DialogFooter,
   DialogTitle,
   Label,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
   Textarea,
 } from '@ai-reflow/ui'
 import {
   ArrowLeft,
-  BookOpen,
   Check,
   CheckCircle2,
   ChevronRight,
   CircleAlert,
   CircleHelp,
   CloudOff,
-  History,
-  Info,
+  FlaskConical,
   LayoutGrid,
   LoaderCircle,
   Pencil,
@@ -380,10 +479,9 @@ import {
   Redo2,
   Send,
   Settings,
+  ScrollText,
   TriangleAlert,
   Undo2,
-  Variable,
-  Wrench,
   X,
 } from 'lucide-vue-next'
 import BrandMark from '@/components/BrandMark.vue'
@@ -391,12 +489,15 @@ import ConfirmDeleteDialog from '@/components/ConfirmDeleteDialog.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import { getNodeRegistration, getDefaultNodeConfig } from '@/shared/registry'
 import { clonePlain } from '@/shared/clone'
+import { notifyByLevel } from '@/shared/toast'
 import type {
+  NodeAddOverrides,
   NodeRun,
   NodeRunStatus,
   RunEvent,
   RunRecord,
   SchemaField,
+  ValidationIssue,
   WorkflowDefinition,
   WorkflowDesignerProps,
   WorkflowDraft,
@@ -406,8 +507,19 @@ import type {
 import FlowCanvas from './canvas/FlowCanvas.vue'
 import NodePicker from './palette/NodePicker.vue'
 import InspectorPanel from './inspector/InspectorPanel.vue'
+import { buildWebhookPreviewInput } from './forms/webhookRequest'
+import {
+  isRequiredFieldErrorMessage,
+  withoutMissingRequiredFieldErrors,
+} from './forms/validationErrors'
+import WorkflowRunLogs from './logs/WorkflowRunLogs.vue'
 import { createDesignerStore, type DesignerSaveState } from './stores/designerStore'
 import ExecutionTabs from './shared/ExecutionTabs.vue'
+import TestWorkspace from './test/TestWorkspace.vue'
+import {
+  readRevisionConflictDetails,
+  resolveRevisionConflict,
+} from './shared/revisionConflict'
 
 const props = defineProps<WorkflowDesignerProps>()
 const emit = defineEmits<{
@@ -425,16 +537,24 @@ const picker = ref<{
   flowX: number
   flowY: number
   edgeId?: string
+  sourceNodeId?: string
+  sourceHandle?: string
 } | null>(null)
 const pickerSearch = ref('')
-const rightPanelOpen = ref(true)
+const workspaceMode = ref<'arrange' | 'test' | 'logs'>(
+  props.initialWorkspace ?? 'arrange',
+)
+const rightPanelOpen = ref(
+  typeof window === 'undefined' || window.innerWidth > 820,
+)
 const rightMode = ref<'inspector' | 'run'>('inspector')
 const saveTimer = ref<number>()
 const validationTimer = ref<number>()
-const saveInFlight = ref(false)
+const validationPopoverOpen = ref(false)
 const lastSavedJson = ref('')
-const notification = ref<{ level: 'info' | 'warn' | 'error'; message: string } | null>(null)
+let saveTask: Promise<void> | null = null
 const previewDialogOpen = ref(false)
+const previewDialogSource = ref<'workflow' | 'node'>('workflow')
 const publishDialogOpen = ref(false)
 const publishSuccessOpen = ref(false)
 const previewInputJson = ref('{"question":"如何申请企业版试用？需要哪些材料？"}')
@@ -447,16 +567,28 @@ const publishedSchemaHash = ref('')
 const activeRun = ref<RunRecord>()
 const runEvents = ref<RunEvent[]>([])
 const nodeRunStatuses = ref<Record<string, NodeRunStatus>>({})
+const testRunError = ref('')
 const unsubscribeRun = ref<() => void>()
 const clipboard = ref<{ nodes: WorkflowNode[]; edges: WorkflowEdge[] }>()
 const nodeDeleteDialogOpen = ref(false)
 const nodeDeleteIds = ref<string[]>([])
-let notificationTimer: number | undefined
+const selectedEdgeIds = ref<string[]>([])
 let runStart = 0
 let elapsedTimer: number | undefined
 const elapsedLabel = ref('0.0s')
 
 const readonlyMode = computed(() => props.mode !== 'edit')
+const previewDialogTitle = computed(
+  () => (previewDialogSource.value === 'node' ? '运行此步骤' : '草稿预览输入'),
+)
+const previewDialogDescription = computed(() =>
+  previewDialogSource.value === 'node'
+    ? '填写开始节点的输入后运行草稿，本次结果会记录在该节点的运行记录中。'
+    : '预览使用当前草稿定义，不生成发布版本。表单与 JSON 使用同一份输入。',
+)
+const previewDialogAction = computed(
+  () => (previewDialogSource.value === 'node' ? '运行此步骤' : '运行草稿'),
+)
 const services = computed(() => props.services)
 const nodeDeleteDescription = computed(
   () => `删除 ${nodeDeleteIds.value.length} 个节点会同时移除关联连线，是否继续？`,
@@ -505,18 +637,45 @@ const selectedNodeErrors = computed(() => {
   const mode = registration.manifest.discriminator
     ? String(node.config[registration.manifest.discriminator.key] ?? '')
     : ''
-  const missingFields = registration.manifest.configFields
-    .filter((field) => field.required && (!field.modes?.length || field.modes.includes(mode)))
-    .filter((field) => {
-      const value = node.config[field.key]
-      return value === undefined || value === null || value === ''
-    })
-    .map((field) => ({ field: field.key, message: `字段「${field.label}」为必填项。` }))
+  const missingRequiredFields = new Set(
+    registration.manifest.configFields
+      .filter((field) => field.required && (!field.modes?.length || field.modes.includes(mode)))
+      .filter((field) => {
+        const value = node.config[field.key]
+        return value === undefined || value === null || value === ''
+      })
+      .map((field) => field.key),
+  )
   const graphErrors = validation.value.errors
     .filter((error) => error.nodeId === node.id)
     .map((error) => ({ field: error.field, message: error.message }))
-  return [...missingFields, ...graphErrors]
+  return withoutMissingRequiredFieldErrors(graphErrors, missingRequiredFields)
+    .filter((error) => !isRequiredFieldErrorMessage(error.message))
 })
+
+/**
+ * 返回校验错误对应的节点或工作流级位置名称。
+ * @param issue 校验错误。
+ * @returns 面向用户的定位标题。
+ */
+function validationIssueTitle(issue: ValidationIssue) {
+  if (issue.nodeId) {
+    const node = definition.value.nodes.find((item) => item.id === issue.nodeId)
+    return node?.title || issue.nodeId
+  }
+  return issue.edgeId ? '连线校验' : '工作流结构'
+}
+
+/**
+ * 返回校验错误附带的字段或连线定位信息。
+ * @param issue 校验错误。
+ * @returns 简短的定位标签。
+ */
+function validationIssueLocation(issue: ValidationIssue) {
+  if (issue.field) return issue.field
+  if (issue.edgeId) return issue.edgeId
+  return ''
+}
 const selectedNodeRun = computed(() => {
   if (!activeRun.value || !selectedNodeId.value) return undefined
   return activeRun.value.nodeRuns.find((nodeRun) => nodeRun.nodeId === selectedNodeId.value)
@@ -537,6 +696,11 @@ const nodeRunStatusesCount = computed(() => {
   })
   return counts
 })
+const testRunning = computed(
+  () =>
+    Boolean(activeRun.value) &&
+    ['queued', 'pending', 'running', 'waiting'].includes(activeRun.value!.status),
+)
 const startInputFields = computed<SchemaField[]>(() => {
   const start = definition.value.nodes.find((node) => node.type === 'start')
   const schema = start?.config.inputSchema
@@ -592,12 +756,8 @@ function initialize() {
  * @param message 通知文案。
  */
 function notify(level: 'info' | 'warn' | 'error', message: string) {
-  notification.value = { level, message }
+  notifyByLevel(level, message)
   props.services?.notify?.(level, message)
-  if (notificationTimer) window.clearTimeout(notificationTimer)
-  notificationTimer = window.setTimeout(() => {
-    notification.value = null
-  }, 3200)
 }
 
 /** 响应定义变化并调度校验与自动保存。 */
@@ -635,10 +795,10 @@ async function validateNow() {
 
 /** 在编辑停止后调度自动保存。 */
 function scheduleSave() {
-  if (readonlyMode.value || saveInFlight.value) return
+  if (readonlyMode.value) return
   if (saveTimer.value) window.clearTimeout(saveTimer.value)
   saveTimer.value = window.setTimeout(() => {
-    flushSave('autosave')
+    void flushSave('autosave')
   }, 500)
 }
 
@@ -647,49 +807,136 @@ function scheduleSave() {
  * @param reason 保存触发原因。
  */
 async function flushSave(reason: 'autosave' | 'manual' | 'leave' = 'manual') {
-  if (!designerStore.value || readonlyMode.value || saveInFlight.value) return
+  const store = designerStore.value
+  if (!store || readonlyMode.value) return
   if (saveTimer.value) {
     window.clearTimeout(saveTimer.value)
     saveTimer.value = undefined
   }
-  const currentDefinition = designerStore.value.getDefinition()
-  const serialized = JSON.stringify(currentDefinition)
-  if (serialized === lastSavedJson.value) {
-    if (designerStore.value.dirty.value) {
-      designerStore.value.dirty.value = false
-      designerStore.value.saveState.value = 'saved'
+
+  if (saveTask) {
+    await saveTask
+    if (
+      JSON.stringify(store.getDefinition()) !== lastSavedJson.value
+      && store.saveState.value !== 'conflict'
+      && store.saveState.value !== 'failed'
+    ) {
+      await flushSave(reason)
     }
     return
   }
-  saveInFlight.value = true
-  designerStore.value.saveState.value = 'saving'
+
+  const task = persistPendingChanges(store, reason)
+  saveTask = task
   try {
-    const result = await props.port.save({
-      workflowId: props.workflowId,
-      definition: currentDefinition,
-      revision: designerStore.value.revision.value,
-      reason,
-    })
-    lastSavedJson.value = serialized
-    designerStore.value.markSaved(result.revision, result.savedAt)
-    props.onDirtyChange?.(false)
-    props.onSaved?.(result)
-    if (draft.value) {
-      draft.value.revision = result.revision
-      draft.value.savedAt = result.savedAt
-      draft.value.definition = currentDefinition
-    }
-  } catch (error) {
-    const normalized = error as Error & { code?: string; details?: unknown }
-    if (normalized.code === 'REVISION_CONFLICT') {
-      designerStore.value.saveState.value = 'conflict'
-    } else {
-      designerStore.value.saveState.value = 'failed'
-      notify('error', `保存失败：${normalized.message}`)
-    }
+    await task
   } finally {
-    saveInFlight.value = false
+    if (saveTask === task) saveTask = null
   }
+}
+
+/**
+ * 串行保存当前定义，并追赶保存期间产生的新修改。
+ *
+ * @param store 当前设计器状态。
+ * @param reason 保存触发原因。
+ */
+async function persistPendingChanges(
+  store: NonNullable<typeof designerStore.value>,
+  reason: 'autosave' | 'manual' | 'leave',
+) {
+  while (true) {
+    const currentDefinition = store.getDefinition()
+    const serialized = JSON.stringify(currentDefinition)
+    if (serialized === lastSavedJson.value) break
+
+    store.saveState.value = 'saving'
+    try {
+      const result = await saveWithConflictRecovery(
+        currentDefinition,
+        serialized,
+        reason,
+        store.revision.value,
+      )
+      lastSavedJson.value = serialized
+      store.markSaved(result.revision, result.savedAt)
+      props.onSaved?.(result)
+      if (draft.value) {
+        draft.value.revision = result.revision
+        draft.value.savedAt = result.savedAt
+        draft.value.definition = currentDefinition
+      }
+    } catch (error) {
+      const normalized = error as Error & { code?: string }
+      if (normalized.code === 'REVISION_CONFLICT') {
+        store.saveState.value = 'conflict'
+      } else {
+        store.saveState.value = 'failed'
+        notify('error', `保存失败：${normalized.message}`)
+      }
+      store.dirty.value = true
+      props.onDirtyChange?.(true)
+      return
+    }
+  }
+
+  const stillDirty = JSON.stringify(store.getDefinition()) !== lastSavedJson.value
+  store.dirty.value = stillDirty
+  store.saveState.value = stillDirty ? 'dirty' : 'saved'
+  props.onDirtyChange?.(stillDirty)
+}
+
+/**
+ * 保存一次定义，并在服务端仅版本号变化时安全重试。
+ *
+ * @param definition 待保存定义。
+ * @param serialized 待保存定义的序列化结果。
+ * @param reason 保存触发原因。
+ * @param initialRevision 当前客户端修订号。
+ * @returns 服务端最终修订号与保存时间。
+ */
+async function saveWithConflictRecovery(
+  definition: WorkflowDefinition,
+  serialized: string,
+  reason: 'autosave' | 'manual' | 'leave',
+  initialRevision: number,
+) {
+  let revision = initialRevision
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      return await props.port.save({
+        workflowId: props.workflowId,
+        definition,
+        revision,
+        reason,
+      })
+    } catch (error) {
+      const normalized = error as Error & { code?: string; details?: unknown }
+      if (normalized.code !== 'REVISION_CONFLICT' || attempt > 0) throw error
+
+      const details = readRevisionConflictDetails(normalized.details)
+      if (!details) throw error
+      const lastSavedDefinition = lastSavedJson.value
+        ? JSON.parse(lastSavedJson.value) as WorkflowDefinition
+        : definition
+      const resolution = resolveRevisionConflict({
+        pendingDefinition: definition,
+        lastSavedDefinition,
+        details,
+      })
+      if (resolution.action === 'adopt') {
+        lastSavedJson.value = serialized
+        return {
+          revision: resolution.revision,
+          savedAt: resolution.savedAt ?? new Date().toISOString(),
+        }
+      }
+      if (resolution.action === 'conflict') throw error
+      revision = resolution.revision
+      notify('warn', '草稿版本号已变化，正在自动继续保存')
+    }
+  }
+  throw new Error('草稿保存重试失败。')
 }
 
 /** 撤销最近一次画布命令。 */
@@ -714,6 +961,8 @@ function openPicker(anchor: {
   flowX: number
   flowY: number
   edgeId?: string
+  sourceNodeId?: string
+  sourceHandle?: string
 }) {
   if (readonlyMode.value) return
   picker.value = { ...anchor }
@@ -721,38 +970,115 @@ function openPicker(anchor: {
 }
 
 /**
- * 从左侧工具栏按钮打开节点选择浮层。
- * @param event 点击事件。
- * @param initialSearch 初始搜索词。
+ * 在编排画布和当前工作流日志之间切换。
+ *
+ * @param mode 目标工作区。
  */
-function openPickerFromRail(event: MouseEvent, initialSearch = '') {
-  if (readonlyMode.value) return
-  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
-  const center = canvasRef.value?.getCenterFlowPosition() ?? { x: 260, y: 180 }
-  picker.value = {
-    clientX: rect.right + 8,
-    clientY: rect.top,
-    flowX: center.x,
-    flowY: center.y,
-  }
-  pickerSearch.value = initialSearch
+function switchWorkspace(mode: 'arrange' | 'test' | 'logs') {
+  workspaceMode.value = mode
+  picker.value = null
 }
 
 /**
  * 根据浮层选择结果添加节点，连线插入场景会同步拆分原连线。
  * @param type 节点类型。
+ * @param overrides 节点标题与默认配置覆盖项。
  */
-function addNodeFromPicker(type: string) {
+function addNodeFromPicker(type: string, overrides?: NodeAddOverrides) {
   const anchor = picker.value
   picker.value = null
   pickerSearch.value = ''
   if (!anchor) return
-  if (anchor.edgeId) {
-    insertNodeOnEdge(type, anchor)
+  if (anchor.sourceNodeId && anchor.sourceHandle) {
+    addNodeFromHandle(type, anchor, overrides)
+  } else if (anchor.edgeId) {
+    insertNodeOnEdge(type, anchor, overrides)
   } else {
-    addNodeAt(type, anchor.flowX - 97, anchor.flowY - 44)
+    addNodeAt(type, anchor.flowX - 97, anchor.flowY - 44, overrides)
   }
   rightPanelOpen.value = true
+}
+
+/**
+ * 从输出端口新增节点，并自动创建一条入边。
+ * @param type 节点类型。
+ * @param anchor 端口锚点。
+ * @param overrides 节点标题与默认配置覆盖项。
+ */
+function addNodeFromHandle(
+  type: string,
+  anchor: {
+    flowX: number
+    flowY: number
+    sourceNodeId?: string
+    sourceHandle?: string
+  },
+  overrides?: NodeAddOverrides,
+) {
+  if (readonlyMode.value || !designerStore.value) return
+  const manifest = getNodeRegistration(type)?.manifest
+  const sourceNodeId = anchor.sourceNodeId
+  const sourceHandle = anchor.sourceHandle
+  if (!manifest || !sourceNodeId || !sourceHandle) return
+  const inputHandle = manifest.inputs[0]?.id
+  const position = findFreeNodePosition(anchor.flowX + 64, anchor.flowY - 44)
+  const node = createWorkflowNode(type, position.x, position.y, overrides)
+  if (!node) return
+  if (!inputHandle) {
+    designerStore.value.addNode(node)
+  } else {
+    designerStore.value.addConnectedNode(node, {
+      id: `e_${sourceNodeId}_${node.id}_${Math.random().toString(36).slice(2, 6)}`,
+      source: sourceNodeId,
+      target: node.id,
+      sourceHandle,
+      targetHandle: inputHandle,
+      type: sourceHandle !== 'out' ? 'branch' : 'default',
+    })
+  }
+  designerStore.value.selectedNodeId.value = node.id
+  designerStore.value.selectedNodeIds.value = [node.id]
+  props.onNodeSelected?.(node.id)
+  if (inputHandle) {
+    notify('info', `已添加并连接「${node.title}」`)
+  } else {
+    notify('warn', `「${node.title}」没有输入端口，已直接放置在画布中。`)
+  }
+  revealNewNode(node.id)
+}
+
+/**
+ * 等待画布同步新增节点后，将节点带回可视区域。
+ * @param nodeId 新增节点 ID。
+ */
+function revealNewNode(nodeId: string) {
+  nextTick(() => canvasRef.value?.revealNode(nodeId))
+}
+
+const NODE_CARD_WIDTH = 194
+const NODE_CARD_HEIGHT = 96
+const NODE_STACK_GAP = 24
+
+/**
+ * 在目标列中寻找不与现有卡片重叠的纵向落点。
+ * @param x 期望横坐标。
+ * @param y 期望纵坐标。
+ * @returns 可放置节点的画布坐标。
+ */
+function findFreeNodePosition(x: number, y: number) {
+  let candidateY = Math.round(y)
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    const overlaps = definition.value.nodes.some(
+      (node) =>
+        x < node.x + NODE_CARD_WIDTH
+        && x + NODE_CARD_WIDTH > node.x
+        && candidateY < node.y + NODE_CARD_HEIGHT
+        && candidateY + NODE_CARD_HEIGHT > node.y,
+    )
+    if (!overlaps) break
+    candidateY += NODE_CARD_HEIGHT + NODE_STACK_GAP
+  }
+  return { x: Math.round(x), y: candidateY }
 }
 
 /**
@@ -760,9 +1086,15 @@ function addNodeFromPicker(type: string) {
  * @param type 节点类型。
  * @param x 横坐标。
  * @param y 纵坐标。
+ * @param overrides 节点标题与默认配置覆盖项。
  * @returns 节点定义，类型未注册时返回 null。
  */
-function createWorkflowNode(type: string, x: number, y: number): WorkflowNode | null {
+function createWorkflowNode(
+  type: string,
+  x: number,
+  y: number,
+  overrides?: NodeAddOverrides,
+): WorkflowNode | null {
   const manifest = getNodeRegistration(type)?.manifest
   if (!manifest) {
     notify('error', `未注册节点类型 ${type}，无法添加到画布。`)
@@ -771,10 +1103,13 @@ function createWorkflowNode(type: string, x: number, y: number): WorkflowNode | 
   return {
     id: `n_${type.replace(/[^a-z0-9]/gi, '_')}_${Math.random().toString(36).slice(2, 6)}`,
     type,
-    title: manifest.displayName,
+    title: overrides?.title ?? manifest.displayName,
     x: Math.round(x),
     y: Math.round(y),
-    config: getDefaultNodeConfig(type),
+    config: {
+      ...getDefaultNodeConfig(type),
+      ...(overrides?.config ? structuredClone(overrides.config) : {}),
+    },
     manifestVersion: manifest.version,
   }
 }
@@ -784,42 +1119,46 @@ function createWorkflowNode(type: string, x: number, y: number): WorkflowNode | 
  * @param type 节点类型。
  * @param x 横坐标。
  * @param y 纵坐标。
+ * @param overrides 节点标题与默认配置覆盖项。
  */
-function addNodeAt(type: string, x: number, y: number) {
+function addNodeAt(type: string, x: number, y: number, overrides?: NodeAddOverrides) {
   if (readonlyMode.value || !designerStore.value) return
-  const node = createWorkflowNode(type, x, y)
+  const node = createWorkflowNode(type, x, y, overrides)
   if (!node) return
   designerStore.value.addNode(node)
   designerStore.value.selectedNodeId.value = node.id
   designerStore.value.selectedNodeIds.value = [node.id]
   props.onNodeSelected?.(node.id)
   notify('info', `已添加「${node.title}」`)
+  revealNewNode(node.id)
 }
 
 /**
  * 在既有连线中插入节点，并自动连接前后两段。
  * @param type 节点类型。
  * @param anchor 连线锚点。
+ * @param overrides 节点标题与默认配置覆盖项。
  */
 function insertNodeOnEdge(
   type: string,
   anchor: { flowX: number; flowY: number; edgeId?: string },
+  overrides?: NodeAddOverrides,
 ) {
   if (readonlyMode.value || !designerStore.value || !anchor.edgeId) return
   const edge = definition.value.edges.find((item) => item.id === anchor.edgeId)
   const manifest = getNodeRegistration(type)?.manifest
   if (!edge || !manifest) {
-    addNodeAt(type, anchor.flowX - 97, anchor.flowY - 44)
+    addNodeAt(type, anchor.flowX - 97, anchor.flowY - 44, overrides)
     return
   }
   const inputHandle = manifest.inputs[0]?.id
   const outputHandle = manifest.outputs[0]?.id
   if (!inputHandle || !outputHandle) {
-    addNodeAt(type, anchor.flowX - 97, anchor.flowY - 44)
+    addNodeAt(type, anchor.flowX - 97, anchor.flowY - 44, overrides)
     notify('warn', '该节点没有完整输入输出端口，已直接放置在画布中。')
     return
   }
-  const node = createWorkflowNode(type, anchor.flowX - 97, anchor.flowY - 44)
+  const node = createWorkflowNode(type, anchor.flowX - 97, anchor.flowY - 44, overrides)
   if (!node) return
   const suffix = Math.random().toString(36).slice(2, 6)
   designerStore.value.insertNodeOnEdge(node, edge, [
@@ -845,6 +1184,7 @@ function insertNodeOnEdge(
   designerStore.value.selectedNodeIds.value = [node.id]
   props.onNodeSelected?.(node.id)
   notify('info', `已在连线上插入「${node.title}」`)
+  revealNewNode(node.id)
 }
 
 /**
@@ -900,6 +1240,57 @@ function handleNodeSelect(node: { id: string | number } | null) {
 }
 
 /**
+ * 关闭错误列表并定位到校验错误所在的节点与字段。
+ * @param issue 校验错误。
+ */
+function locateValidationIssue(issue: ValidationIssue) {
+  validationPopoverOpen.value = false
+  workspaceMode.value = 'arrange'
+  selectedEdgeIds.value = []
+  if (!issue.nodeId) {
+    notify('warn', '该错误属于工作流结构，请根据提示调整节点或连线。')
+    return
+  }
+  if (!definition.value.nodes.some((node) => node.id === issue.nodeId)) {
+    notify('warn', '对应节点已不存在，请重新校验。')
+    void validateNow()
+    return
+  }
+
+  const targetNodeId = issue.nodeId
+  handleNodeSelect({ id: targetNodeId })
+  rightMode.value = 'inspector'
+  rightPanelOpen.value = true
+  void nextTick(() => {
+    canvasRef.value?.focusNode(targetNodeId)
+    revealValidationField(issue.field)
+  })
+}
+
+/**
+ * 将右侧配置面板滚动到校验字段，并短暂高亮。
+ * @param field 校验字段。
+ */
+function revealValidationField(field?: string) {
+  if (!field) return
+  window.requestAnimationFrame(() => {
+    const escaped = field.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
+    const target = document.querySelector<HTMLElement>(
+      `.right-panel [data-field-key="${escaped}"]`,
+    )
+    if (!target) return
+    target.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    target.animate(
+      [
+        { boxShadow: '0 0 0 3px rgba(217, 58, 63, 0.26)' },
+        { boxShadow: '0 0 0 0 rgba(217, 58, 63, 0)' },
+      ],
+      { duration: 1100, easing: 'ease-out' },
+    )
+  })
+}
+
+/**
  * 同步画布多选结果到设计器状态。
  * @param nodes 选中节点列表。
  */
@@ -916,11 +1307,22 @@ function handleSelectionChange(nodes: Array<{ id: string | number }>) {
   }
 }
 
+/**
+ * 同步画布连线选择，供键盘删除使用。
+ *
+ * @param edgeIds 当前选中的连线 ID。
+ */
+function handleEdgeSelectionChange(edgeIds: string[]) {
+  selectedEdgeIds.value = edgeIds
+}
+
 /** 清空画布选择。 */
 function clearSelection() {
   if (!designerStore.value) return
   designerStore.value.selectedNodeId.value = null
   designerStore.value.selectedNodeIds.value = []
+  selectedEdgeIds.value = []
+  canvasRef.value?.clearSelection()
   props.onNodeSelected?.(null)
 }
 
@@ -969,11 +1371,31 @@ function confirmDeleteNodes() {
 }
 
 /**
+ * 删除选中的连线。
+ *
+ * @param edgeIds 待删除的连线 ID。
+ */
+function deleteEdges(edgeIds: string[]) {
+  if (readonlyMode.value || !designerStore.value) return
+  const ids = [...new Set(edgeIds)]
+  if (!ids.length) return
+  ids.forEach((edgeId) => designerStore.value?.removeEdge(edgeId))
+  selectedEdgeIds.value = []
+  notify('info', `已删除 ${ids.length} 条连线`)
+}
+
+/**
  * 根据开始节点 Schema 生成草稿预览输入。
  * @returns 默认输入对象。
  */
 function buildPreviewInput() {
   const start = definition.value.nodes.find((node) => node.type === 'start')
+  if (start?.config.entryMode === 'webhook') {
+    return buildWebhookPreviewInput(
+      start.config.webhookBodySchema,
+      start.config.webhookBody,
+    )
+  }
   const schema = start?.config.inputSchema as Record<string, unknown> | undefined
   const properties = (schema?.properties ?? {}) as Record<string, Record<string, unknown>>
   const result: Record<string, unknown> = {}
@@ -989,12 +1411,36 @@ function buildPreviewInput() {
   return result
 }
 
-/** 打开草稿预览输入弹窗。 */
-function openPreviewDialog() {
+/**
+ * 打开草稿预览输入弹窗。
+ * @param source 入口来源，开始节点为 `node`。
+ */
+function openPreviewDialog(source: 'workflow' | 'node' = 'workflow') {
   if (activeRun.value?.status === 'running') return
-  previewInputJson.value = JSON.stringify(activeRun.value?.input ?? buildPreviewInput(), null, 2)
+  previewDialogSource.value = source
+  const defaults = buildPreviewInput()
+  const start = definition.value.nodes.find((node) => node.type === 'start')
+  const input = activeRun.value?.input && start?.config.entryMode !== 'webhook'
+    ? { ...defaults, ...activeRun.value.input }
+    : defaults
+  previewInputJson.value = JSON.stringify(input, null, 2)
   previewInputError.value = ''
   previewDialogOpen.value = true
+}
+
+/**
+ * 运行开始节点。
+ * 开始节点是工作流入口，复用草稿预览执行当前输入。
+ * @param nodeId 节点 ID。
+ */
+function handleRunNode(nodeId: string) {
+  const node = definition.value.nodes.find((item) => item.id === nodeId)
+  if (!node || node.type !== 'start') return
+  if (activeRun.value?.status === 'running') {
+    notify('warn', '已有运行中的任务，请等待结束或取消后再试。')
+    return
+  }
+  openPreviewDialog('node')
 }
 
 /** 解析预览输入 JSON 并启动运行。 */
@@ -1012,21 +1458,32 @@ function startPreview() {
 /**
  * 创建草稿预览运行并订阅事件流。
  * @param input 本次预览输入。
+ * @param options 运行视图选项。
  */
-async function executePreview(input: Record<string, unknown>) {
-  if (!designerStore.value) return
+async function executePreview(
+  input: Record<string, unknown>,
+  options: { openRunPanel?: boolean } = {},
+) {
+  if (!designerStore.value || testRunning.value) return
   cleanupRun()
+  nodeRunStatuses.value = Object.fromEntries(definition.value.nodes.map((node) => [node.id, 'pending']))
+  let created: { runId: string }
+  try {
+    created = await props.port.createPreviewRun({
+      workflowId: props.workflowId,
+      definition: designerStore.value.getDefinition(),
+      input,
+    })
+  } catch (error) {
+    if (elapsedTimer) window.clearInterval(elapsedTimer)
+    elapsedTimer = undefined
+    throw error
+  }
   runStart = Date.now()
   elapsedLabel.value = '0.0s'
   elapsedTimer = window.setInterval(() => {
     elapsedLabel.value = `${((Date.now() - runStart) / 1000).toFixed(1)}s`
   }, 100)
-  nodeRunStatuses.value = Object.fromEntries(definition.value.nodes.map((node) => [node.id, 'pending']))
-  const created = await props.port.createPreviewRun({
-    workflowId: props.workflowId,
-    definition: designerStore.value.getDefinition(),
-    input,
-  })
   const run: RunRecord = {
     id: created.runId,
     workflowId: props.workflowId,
@@ -1045,8 +1502,10 @@ async function executePreview(input: Record<string, unknown>) {
     metadata: { events: 0, actor: '林一舟' },
   }
   activeRun.value = run
-  rightMode.value = 'run'
-  rightPanelOpen.value = true
+  if (options.openRunPanel !== false) {
+    rightMode.value = 'run'
+    rightPanelOpen.value = true
+  }
   runEvents.value = []
   unsubscribeRun.value = props.port.subscribeRun({
     runId: created.runId,
@@ -1058,9 +1517,19 @@ async function executePreview(input: Record<string, unknown>) {
         const nodeRun = activeRun.value?.nodeRuns.find((item) => item.nodeId === event.nodeId)
         if (nodeRun) {
           nodeRun.status = nodeStatus as NodeRunStatus
-          nodeRun.output = event.payload?.output
+          const payloadOutput = event.payload?.output
+          nodeRun.output =
+            payloadOutput &&
+            typeof payloadOutput === 'object' &&
+            'output' in payloadOutput
+              ? (payloadOutput as Record<string, unknown>).output
+              : payloadOutput
           nodeRun.error = event.payload?.error as NodeRun['error']
           nodeRun.durationMs = event.payload?.durationMs as number | undefined
+          nodeRun.attempt = event.attempt
+          if (Array.isArray(event.payload?.trace)) {
+            nodeRun.trace = event.payload.trace as NodeRun['trace']
+          }
         }
       }
       if (event.status && ['running', 'succeeded', 'failed', 'cancelled'].includes(event.status)) {
@@ -1077,12 +1546,38 @@ async function executePreview(input: Record<string, unknown>) {
     onError(error) {
       notify('error', error.message)
     },
-    onEnd() {
+    async onEnd() {
       if (elapsedTimer) window.clearInterval(elapsedTimer)
+      elapsedTimer = undefined
+      if (props.port.getRun) {
+        try {
+          const persisted = await props.port.getRun(created.runId)
+          activeRun.value = persisted
+          nodeRunStatuses.value = Object.fromEntries(
+            persisted.nodeRuns.map((nodeRun) => [nodeRun.nodeId, nodeRun.status]),
+          )
+        } catch {
+          // Keep the event-built projection when the final detail refresh fails.
+        }
+      }
       props.onRunCreated?.(created.runId)
       scheduleValidation()
     },
   })
+}
+
+/**
+ * 从测试工作台运行当前草稿。
+ * @param input 表单整理后的运行输入。
+ */
+async function runTest(input: Record<string, unknown>) {
+  testRunError.value = ''
+  try {
+    await executePreview(input, { openRunPanel: false })
+  } catch (error) {
+    testRunError.value = error instanceof Error ? error.message : '创建工作流测试运行失败。'
+    notify('error', testRunError.value)
+  }
 }
 
 /** 使用上次输入重新执行草稿预览。 */
@@ -1143,6 +1638,7 @@ async function requestPublish() {
     notify('error', '存在校验错误，发布已阻断。')
     rightMode.value = 'inspector'
     rightPanelOpen.value = true
+    validationPopoverOpen.value = true
     return
   }
   changelog.value = ''
@@ -1178,14 +1674,10 @@ async function confirmPublish() {
   }
 }
 
-/** 关闭发布成功弹窗并跳转固定版本试运行。 */
-function goToTrial() {
+/** 关闭发布成功弹窗并进入左侧测试工作台。 */
+function startTest() {
   publishSuccessOpen.value = false
-  props.onPublishRequested?.({
-    versionId: publishedVersionId.value,
-    version: publishedVersion.value,
-    schemaHash: publishedSchemaHash.value,
-  })
+  switchWorkspace('test')
 }
 
 /** 确认后从服务端重新加载设计器。 */
@@ -1255,6 +1747,9 @@ function onKeyDown(event: KeyboardEvent) {
     if (selectedNodeIds.value.length) {
       event.preventDefault()
       deleteNodes(selectedNodeIds.value)
+    } else if (selectedEdgeIds.value.length) {
+      event.preventDefault()
+      deleteEdges(selectedEdgeIds.value)
     }
   } else if (event.key === 'Escape') {
     clearSelection()
@@ -1333,7 +1828,6 @@ onUnmounted(() => {
   window.removeEventListener('beforeunload', onBeforeUnload)
   if (saveTimer.value) window.clearTimeout(saveTimer.value)
   if (validationTimer.value) window.clearTimeout(validationTimer.value)
-  if (notificationTimer) window.clearTimeout(notificationTimer)
   cleanupRun()
 })
 
@@ -1425,7 +1919,7 @@ defineExpose({
   }
 
   .right-panel {
-    width: min(100%, 372px);
+    width: min(372px, calc(100% - 52px));
   }
 
 }

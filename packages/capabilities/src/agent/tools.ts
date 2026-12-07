@@ -194,6 +194,7 @@ export function createLocalAgentTools(
   for (const skill of skills) {
     for (const bin of skill.runtime.bins) {
       const name = localBinaryToolName(bin)
+      const browserUse = bin === 'browser-use'
       if (names.has(name)) {
         throw new Error(`AGENT_TOOL_DUPLICATE: 工具 ${name} 重复。`)
       }
@@ -201,20 +202,32 @@ export function createLocalAgentTools(
       let usedBrowserUse = false
       tools.push({
         name,
-        description:
-          `在用户已授权的本机 Runner 上执行 ${bin}（技能 ${skill.name}）。`
-          + '参数必须以 argv 数组传入，不经过 Shell。',
+        description: browserUse
+          ? '在用户已授权的本机 Runner 上执行 browser-use。'
+            + '常规调用必须传 args: []，Python 脚本通过 stdin 传入。'
+            + '不要传 "-" 或 "exec" 参数。'
+            + '不要调用 name_session()，当前 CLI 不支持该辅助函数。'
+            + '仅诊断时传 args: ["--doctor"] 或 ["--reload"]。'
+            + '如果错误提示 Chrome remote debugging off，'
+            + '先运行一次 --doctor；仍失败就停止重试，'
+            + '并告知用户启用 chrome://inspect/#remote-debugging。'
+          : `在用户已授权的本机 Runner 上执行 ${bin}（技能 ${skill.name}）。`
+            + '参数必须以 args 数组传入，不经过 Shell。',
         parameters: {
           type: 'object',
           properties: {
             args: {
               type: 'array',
               items: { type: 'string' },
-              description: `${bin} 的命令行参数，按 argv 原样传入。`,
+              description: browserUse
+                ? 'browser-use 通常传空数组；仅诊断标志使用 --doctor 或 --reload。'
+                : `${bin} 的命令行参数，按 argv 原样传入。`,
             },
             stdin: {
               type: 'string',
-              description: '可选标准输入文本。',
+              description: browserUse
+                ? 'browser-use 要执行的 Python 脚本，例如 print(page_info())。'
+                : '可选标准输入文本。',
             },
             timeoutMs: {
               type: 'integer',
@@ -244,6 +257,7 @@ export function createLocalAgentTools(
                   Math.max(50, Math.trunc(argumentsValue.timeoutMs)),
                 )
               : undefined
+          if (browserUse) usedBrowserUse = true
           const result = await port.call({
             installId: skill.installId,
             grantId: skill.grantId,
@@ -253,7 +267,6 @@ export function createLocalAgentTools(
             ...(timeoutMs !== undefined ? { timeoutMs } : {}),
             signal,
           })
-          if (bin === 'browser-use') usedBrowserUse = true
           if (!result.ok) {
             const error = new Error(
               result.error?.message ?? `本机工具 ${bin} 执行失败。`,

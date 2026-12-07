@@ -17,13 +17,17 @@
             v-for="field in group.fields"
             :key="field.key"
             class="field-row flex flex-col gap-7px"
-            :class="errorFor(field.key) ? 'border border-[#f2b8ba] rounded-7px bg-[#fff7f7] p-8px' : ''"
+            :class="[
+              errorFor(field.key) ? 'border border-[#f2b8ba] rounded-7px bg-[#fff7f7] p-8px' : '',
+              isModified(field) ? 'field-row--modified param-card--modified' : '',
+            ]"
             :data-field-key="field.key"
           >
             <div class="flex items-center gap-5px">
               <span>{{ field.label }}</span>
               <span v-if="field.required" class="text-danger">*</span>
               <span v-if="field.sensitive" class="ml-1px rounded-3px bg-warning-soft px-4px py-1px text-[12px] font-600 text-warning">敏感</span>
+              <span v-if="isModified(field)" class="rounded-3px bg-success-soft px-4px py-1px text-[10px] font-600 text-success">已修改</span>
               <Button
                 v-if="field.variable"
                 type="button"
@@ -39,10 +43,11 @@
 
             <template v-if="field.widget === 'richtext'">
               <RichTextField
+                :ref="(el) => setRichTextField(field.key, el)"
                 :model-value="value(field.key)"
                 :placeholder="field.placeholder"
                 :disabled="disabled"
-                :variables="variableOptions"
+                :groups="variableGroups"
                 @update:model-value="update(field.key, $event)"
                 @blur="$emit('flush')"
               />
@@ -319,7 +324,10 @@ import type {
   NodeManifest,
   SelectOption,
 } from '@/shared/types'
+import type { VariableGroup } from '@/components/variables/types'
 import RichTextField from './RichTextField.vue'
+import { isNodeParamModified } from './nodeParamState'
+import { visibleFieldError } from './validationErrors'
 
 const props = defineProps<{
   fields: ManifestField[]
@@ -328,6 +336,7 @@ const props = defineProps<{
   disabled?: boolean
   services?: DesignerServices
   options?: Record<string, SelectOption[]>
+  variableGroups?: VariableGroup[]
   errors?: Array<{ field?: string; message: string }>
 }>()
 
@@ -340,11 +349,18 @@ const emit = defineEmits<{
 
 const collapsed = ref(new Set<string>())
 const fileInputs = new Map<string, HTMLInputElement>()
-const variableOptions = computed(() => [
-  { label: '$input.question', value: '{{ $input.question }}' },
-  { label: '$node.n_kb.output.context', value: '{{ $node.n_kb.output.context }}' },
-  { label: '$node.n_llm.output.text', value: '{{ $node.n_llm.output.text }}' },
-])
+const richTextFields = new Map<
+  string,
+  { openVariablePicker: () => void }
+>()
+const variableOptions = computed(() =>
+  (props.variableGroups ?? []).flatMap((group) =>
+    group.options.map((option) => ({
+      label: `${group.label} / ${option.label}`,
+      value: `{{ ${option.path} }}`,
+    })),
+  ),
+)
 
 const groups = computed(() => {
   const result: Array<{ name: string; fields: ManifestField[] }> = []
@@ -432,7 +448,7 @@ function updateSelect(key: string, next: unknown) {
  * @returns 错误文案。
  */
 function errorFor(key: string) {
-  return props.errors?.find((item) => item.field === key)?.message
+  return visibleFieldError(props.errors, key)
 }
 
 /**
@@ -672,11 +688,42 @@ function removeList(key: string, index: number) {
 }
 
 /**
- * 在文本字段末尾插入首个变量引用。
+ * 打开富文本字段的变量选择面板。
+ *
+ * 非富文本字段保留原有快捷插入能力，但优先使用实际工作流变量。
+ *
  * @param key 字段键。
  */
 function insertVariable(key: string) {
-  update(key, `${value(key) ?? ''}${variableOptions.value[0].value}`)
+  const richText = richTextFields.get(key)
+  if (richText) {
+    richText.openVariablePicker()
+    return
+  }
+  const firstVariable = variableOptions.value[0]?.value
+  if (firstVariable) update(key, `${value(key) ?? ''}${firstVariable}`)
+}
+
+/**
+ * 缓存富文本组件引用，用于标题栏变量按钮打开字段内的选择面板。
+ *
+ * @param key 字段键。
+ * @param field 富文本组件实例。
+ */
+function setRichTextField(
+  key: string,
+  field: unknown,
+) {
+  if (
+    field
+    && typeof field === 'object'
+    && 'openVariablePicker' in field
+    && typeof field.openVariablePicker === 'function'
+  ) {
+    richTextFields.set(key, field as { openVariablePicker: () => void })
+    return
+  }
+  richTextFields.delete(key)
 }
 
 /**
@@ -721,4 +768,26 @@ function fileName(key: string) {
   }
   return ''
 }
+
+/**
+ * 判断字段是否偏离 Manifest 声明的默认值。
+ * @param field 当前字段。
+ * @returns 是否已修改。
+ */
+function isModified(field: ManifestField) {
+  const initial = Object.hasOwn(field, 'defaultValue')
+    ? field.defaultValue
+    : undefined
+  return isNodeParamModified(value(field.key), initial)
+}
 </script>
+
+<style scoped>
+.field-row.param-card--modified {
+  border-width: 1px;
+  border-style: solid;
+  border-radius: 7px;
+  background: var(--surface);
+  padding: 8px;
+}
+</style>

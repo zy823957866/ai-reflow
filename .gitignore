@@ -9,3 +9,5 @@ apps/web/vite/
 output/
 .playwright-cli/
 .trae-html-share-packages/
+.superpowers/
+test/

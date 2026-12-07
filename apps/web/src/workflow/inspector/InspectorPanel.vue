@@ -1,5 +1,5 @@
 <template>
-  <aside class="inspector flex h-full w-372px flex-col border-l border-line bg-surface">
+  <aside class="inspector flex h-full w-full flex-col border-l border-line bg-surface">
     <template v-if="selectedNodes.length > 1">
       <div class="inspector-header flex min-h-78px items-start gap-10px border-b border-line px-15px pb-12px pt-16px">
         <div>
@@ -38,17 +38,29 @@
             :disabled="disabled"
             @update:model-value="$emit('rename-node', node.id, String($event))"
           />
-          <div class="node-header-meta mt-3px flex items-center gap-7px text-[12px] text-subtle">
-            <span class="mono">{{ manifest.type }}</span>
+          <div class="node-header-meta mt-3px flex flex-wrap items-center gap-7px text-[12px] text-subtle">
+            <span class="mono">{{ baseManifest?.type ?? node.type }}</span>
             <span class="phase-tag rounded-3px bg-primary-soft px-4px py-1px text-[12px] font-[650] text-primary">{{ manifest.phase }}</span>
             <span>v{{ manifest.version }}</span>
           </div>
         </div>
-        <Button variant="ghost" size="icon-sm" title="关闭" @click="$emit('close')"><X :size="16" /></Button>
+        <div class="node-header-actions flex shrink-0 items-center gap-2px">
+          <Button
+            v-if="node.type === 'start'"
+            class="run-node-button h-26px gap-4px px-8px text-[12px]"
+            title="运行此步骤"
+            :disabled="disabled || running"
+            @click="$emit('run-node', node.id)"
+          >
+            <Play :size="12" />
+            <span>运行此步骤</span>
+          </Button>
+          <Button variant="ghost" size="icon-sm" title="关闭" @click="$emit('close')"><X :size="16" /></Button>
+        </div>
       </div>
 
-      <div v-if="manifest.discriminator" class="mode-row flex items-center gap-8px border-b border-line bg-surface-2 px-15px py-9px">
-        <span class="font-mono text-[12px] text-subtle">{{ manifest.discriminator.key }}</span>
+      <div v-if="manifest.discriminator && !isMcpNode" class="mode-row flex items-center gap-8px border-b border-line bg-surface-2 px-15px py-9px">
+        <span v-if="node.type !== 'start'" class="font-mono text-[12px] text-subtle">{{ manifest.discriminator.key }}</span>
         <div class="mode-selector flex flex-1 gap-3px border border-line rounded-6px bg-surface p-2px">
           <Button variant="unstyled" type="button"
             v-for="option in manifest.discriminator.options"
@@ -63,7 +75,7 @@
         </div>
       </div>
 
-      <div class="inspector-tabs flex h-42px items-end gap-16px border-b border-line px-16px">
+      <div v-if="!isSkillNode" class="inspector-tabs flex h-42px items-end gap-16px border-b border-line px-16px">
         <Button variant="unstyled" type="button"
           v-for="tab in tabs"
           :key="tab.key"
@@ -76,138 +88,131 @@
         </Button>
       </div>
 
-      <div v-if="activeTab === 'input'" class="inspector-scroll flex-1 overflow-y-auto">
-        <div
-          class="validation-banner mx-15px my-12px flex items-start gap-7px rounded-6px px-9px py-8px text-[12px] leading-1.45"
-          :class="errors.length ? 'bg-danger-soft text-danger' : validation.valid ? 'bg-success-soft text-success' : 'bg-warning-soft text-warning'"
-        >
-          <CheckCircle2 v-if="!errors.length && validation.valid" :size="14" />
-          <TriangleAlert v-else :size="14" />
-          <span>{{ errors.length ? errors[0].message : validation.valid ? '节点配置已通过本地校验' : '工作流存在待处理校验问题' }}</span>
-        </div>
+      <div v-if="isSkillNode" class="inspector-scroll flex-1 overflow-y-auto">
+        <SkillNodePanel
+          :node="node"
+          :definition="definition"
+          :services="services"
+          :disabled="disabled"
+          :errors="errors"
+          @update-config="(nodeId, config, fieldKey) => $emit('update-config', nodeId, config, fieldKey)"
+          @flush="$emit('flush')"
+        />
+      </div>
 
-        <section class="runtime-input-section border-b border-line">
-          <Button variant="unstyled" class="section-toggle flex h-36px w-full items-center gap-5px border-0 bg-transparent px-15px text-left text-[12px] font-600 text-muted" type="button" @click="runtimeOpen = !runtimeOpen">
-            <ChevronDown :size="13" class="transition-transform duration-150" :class="!runtimeOpen ? '-rotate-90' : ''" />
-            <span>运行输入（端口）</span>
-          </Button>
-          <div v-show="runtimeOpen" class="runtime-input-list px-15px pb-12px">
-            <div v-for="input in manifest.inputs" :key="input.id" class="runtime-input-row flex h-30px items-center gap-7px border-b border-dashed border-line text-[12px] text-muted">
-              <span class="runtime-port flex min-w-88px items-center gap-6px"><span class="h-7px w-7px border border-[#b8bfcd] rounded-full" />{{ input.label }}</span>
-              <span class="mono text-[12px] text-subtle">{{ input.id }}</span>
-              <span class="port-type ml-auto font-mono text-[12px] text-subtle">{{ node.type === 'start' ? '—' : 'object' }}</span>
-            </div>
-            <div v-if="!manifest.inputs.length" class="py-12px text-[12px] text-subtle">无运行输入</div>
-          </div>
-        </section>
+      <div v-else-if="activeTab === 'config' && isOutputNode" class="inspector-scroll flex-1 overflow-y-auto">
+        <OutputNodePanel
+          :node="node"
+          :definition="definition"
+          :disabled="disabled"
+          @update-config="(nodeId, config, fieldKey) => $emit('update-config', nodeId, config, fieldKey)"
+          @flush="$emit('flush')"
+        />
+      </div>
 
-        <section
-          v-if="node.type === 'agent'"
-          class="agent-runtime-section border-b border-line bg-[var(--surface-2)] px-15px py-11px"
-        >
-          <div class="mb-2 flex items-center justify-between gap-2">
-            <span class="text-[12px] font-600 text-muted">AgentDefinition 运行时</span>
-            <span class="rounded-3px bg-primary-soft px-4px py-1px font-mono text-[12px] text-primary">agent</span>
-          </div>
-          <div class="grid grid-cols-2 gap-1.5">
-            <div class="flex min-w-0 flex-col gap-0.5 rounded-5px bg-surface px-7px py-5px">
-              <span class="text-[12px] text-subtle">模型</span>
-              <strong class="truncate font-mono text-[12px] text-muted">{{ String(node.config.modelConnectionId || '未选择') }}</strong>
-            </div>
-            <div class="flex min-w-0 flex-col gap-0.5 rounded-5px bg-surface px-7px py-5px">
-              <span class="text-[12px] text-subtle">步数上限</span>
-              <strong class="font-mono text-[12px] text-muted">{{ Number(node.config.maxSteps ?? 8) }}</strong>
-            </div>
-            <div class="flex min-w-0 flex-col gap-0.5 rounded-5px bg-surface px-7px py-5px">
-              <span class="text-[12px] text-subtle">超时</span>
-              <strong class="font-mono text-[12px] text-muted">{{ agentTimeoutLabel }}</strong>
-            </div>
-            <div class="flex min-w-0 flex-col gap-0.5 rounded-5px bg-surface px-7px py-5px">
-              <span class="text-[12px] text-subtle">记忆</span>
-              <strong class="truncate font-mono text-[12px] text-muted">{{ agentMemoryMode }}</strong>
-            </div>
-          </div>
-          <div class="mt-2 flex flex-wrap gap-1">
-            <span class="rounded-3px border border-line bg-surface px-5px py-1px text-[12px] text-subtle">知识库 {{ agentKnowledgeCount }}</span>
-            <span class="rounded-3px border border-line bg-surface px-5px py-1px text-[12px] text-subtle">MCP 工具 {{ agentToolCount }}</span>
-            <span class="rounded-3px border border-line bg-surface px-5px py-1px text-[12px] text-subtle">
-              {{ node.config.outputSchema ? '结构化输出' : '文本输出' }}
-            </span>
-          </div>
-        </section>
-
+      <div v-else-if="activeTab === 'input'" class="inspector-scroll flex-1 overflow-y-auto">
         <section class="config-section border-b border-line">
-          <div class="config-heading flex items-center justify-between px-16px pb-2px pt-13px text-[12px] font-600 text-muted">
-            <span>配置输入</span>
-            <small class="text-[12px] font-[450] text-subtle">{{ resolvedForm.kind === 'component' ? '自定义表单' : resolvedForm.kind === 'schema' ? 'JSON Schema' : resolvedForm.kind === 'fields' ? 'configFields' : '只读兜底' }}</small>
+          <div v-if="node.type !== 'agent'" class="config-heading flex items-center justify-between px-16px pb-2px pt-13px text-[12px] font-600 text-muted">
+            <span>{{ isHttpNode ? 'HTTP 请求配置' : isMcpNode ? 'MCP 配置' : isPluginNode ? '插件配置' : node.type === 'start' ? '入口配置' : node.type === 'llm' ? '大模型配置' : node.type === 'subworkflow' ? '子工作流配置' : '配置输入' }}</span>
+            <small class="text-[12px] font-[450] text-subtle">{{ isHttpNode ? '接口与输出映射' : isMcpNode ? '固定 MCP' : isPluginNode ? '已安装方法' : node.type === 'start' ? '触发与请求设置' : node.type === 'llm' ? 'AgentRuntime' : node.type === 'subworkflow' ? '工作流调用' : resolvedForm.kind === 'component' ? '自定义表单' : resolvedForm.kind === 'schema' ? 'JSON Schema' : resolvedForm.kind === 'fields' ? 'configFields' : '只读兜底' }}</small>
           </div>
+          <AgentNodePanel
+            v-if="node.type === 'agent'"
+            :node="node"
+            :definition="definition"
+            :services="services"
+            :disabled="disabled"
+            :errors="errors"
+            @update-config="(nodeId, config, fieldKey) => $emit('update-config', nodeId, config, fieldKey)"
+            @flush="$emit('flush')"
+          />
+          <StartNodePanel
+            v-else-if="node.type === 'start'"
+            :node="node"
+            :disabled="disabled"
+            :workflow-id="workflowId"
+            @commit="onCommit"
+            @flush="$emit('flush')"
+            @notify="(level, message) => $emit('notify', level, message)"
+          />
+          <SubworkflowNodePanel
+            v-else-if="node.type === 'subworkflow'"
+            :node="node"
+            :definition="definition"
+            :workflow-options="serviceOptions.workflowId ?? []"
+            :services="services"
+            :disabled="disabled"
+            :errors="errors"
+            @update-config="(nodeId, config, fieldKey) => $emit('update-config', nodeId, config, fieldKey)"
+            @parameter-count="subworkflowParameterCount = $event"
+            @flush="$emit('flush')"
+          />
+          <HttpRequestNodePanel
+            v-else-if="node.type === 'http'"
+            :node="node"
+            :definition="definition"
+            :disabled="disabled"
+            @update-config="(nodeId, config, fieldKey) => $emit('update-config', nodeId, config, fieldKey)"
+            @flush="$emit('flush')"
+          />
+          <LlmNodePanel
+            v-else-if="node.type === 'llm'"
+            :node="node"
+            :definition="definition"
+            :services="services"
+            :disabled="disabled"
+            :errors="errors"
+            @update-config="(nodeId, config, fieldKey) => $emit('update-config', nodeId, config, fieldKey)"
+            @flush="$emit('flush')"
+          />
+          <QuestionClassifierPanel
+            v-else-if="node.type === 'question-classifier'"
+            :node="node"
+            :definition="definition"
+            :model-options="serviceOptions.modelConnectionId ?? []"
+            :disabled="disabled"
+            :errors="errors"
+            @update-config="(nodeId, config, fieldKey) => $emit('update-config', nodeId, config, fieldKey)"
+            @flush="$emit('flush')"
+          />
+          <PluginNodePanel
+            v-else-if="isPluginNode"
+            :node="node"
+            :definition="definition"
+            :registration="selectedPluginRegistration"
+            :groups="pluginMethodGroups"
+            :fields="pluginConfigFields"
+            :disabled="disabled"
+            :errors="errors"
+            @select-method="onPluginMethodSelect"
+            @update-field="onFieldUpdate"
+            @flush="$emit('flush')"
+          />
           <SchemaForm
+            v-else-if="!isMcpNode"
             :fields="visibleFields"
             :model-value="node.config"
             :manifest="manifest"
             :disabled="disabled"
             :services="services"
             :options="serviceOptions"
+            :variable-groups="workflowVariableGroups"
             :errors="errors"
             @update-field="onFieldUpdate"
             @update-mode="onFieldUpdate"
             @flush="$emit('flush')"
             @commit="onCommit"
           />
-        </section>
-
-        <section class="advanced-section border-b border-line">
-          <Button variant="unstyled" type="button" class="section-toggle flex h-36px w-full items-center gap-5px border-0 bg-transparent px-15px text-left text-[12px] font-600 text-muted" @click="advancedOpen = !advancedOpen">
-            <ChevronDown :size="13" class="transition-transform duration-150" :class="!advancedOpen ? '-rotate-90' : ''" />
-            <span>高级设置</span>
-            <span class="advanced-count ml-auto text-[12px] text-subtle">9</span>
-          </Button>
-          <div v-show="advancedOpen" class="advanced-grid grid gap-8px px-15px pb-13px pt-1px" style="grid-template-columns: 1fr 1fr">
-            <div class="flex flex-col gap-5px text-[12px] text-subtle"><Label>启用</Label><Checkbox :model-value="true" class="mt-1 self-start" disabled /></div>
-            <div class="flex flex-col gap-5px text-[12px] text-subtle"><Label>超时</Label><Input class="h-30px px-7px text-[12px] text-muted" model-value="30s" disabled /></div>
-            <div class="flex flex-col gap-5px text-[12px] text-subtle"><Label>重试</Label><Input class="h-30px px-7px text-[12px] text-muted" model-value="2 次" disabled /></div>
-            <div class="flex flex-col gap-5px text-[12px] text-subtle"><Label>错误策略</Label><Input class="h-30px px-7px text-[12px] text-muted" model-value="中止流程" disabled /></div>
-            <div class="flex flex-col gap-5px text-[12px] text-subtle"><Label>输出上限</Label><Input class="h-30px px-7px text-[12px] text-muted" model-value="1 MB" disabled /></div>
-            <div class="flex flex-col gap-5px text-[12px] text-subtle"><Label>日志级别</Label><Input class="h-30px px-7px text-[12px] text-muted" model-value="info" disabled /></div>
-          </div>
-        </section>
-      </div>
-
-      <div v-else-if="activeTab === 'output'" class="inspector-scroll flex-1 overflow-y-auto">
-        <section class="output-section border-b border-line pb-9px">
-          <div class="config-heading flex items-center justify-between px-16px pb-2px pt-13px text-[12px] font-600 text-muted">
-            <span>输出 Handles</span>
-            <small class="text-[12px] font-[450] text-subtle">{{ displayOutputs.length }} 条</small>
-          </div>
-          <div v-for="handle in displayOutputs" :key="handle.id" class="output-handle-row mx-15px flex h-31px items-center gap-7px border-b border-dashed border-line text-[12px] text-muted">
-            <span class="output-dot h-7px w-7px rounded-full" :style="{ background: manifest.color }" />
-            <span>{{ handle.label }}</span>
-            <span class="mono ml-auto text-[12px] text-subtle">{{ handle.id }}</span>
-          </div>
-        </section>
-        <section class="output-section border-b border-line pb-9px">
-          <div class="config-heading flex items-center justify-between px-16px pb-2px pt-13px text-[12px] font-600 text-muted">
-            <span>输出字段</span>
-            <small class="text-[12px] font-[450] text-subtle">可被下游引用</small>
-          </div>
-          <div v-for="field in manifest.outputFields" :key="field.name" class="output-field-row mx-15px flex items-start justify-between gap-8px border-b border-dashed border-line py-9px">
-            <div>
-              <span class="field-name font-mono text-[12px] text-ink">{{ field.name }}</span>
-              <span class="field-type ml-7px text-[12px] text-primary">{{ field.type }}</span>
-              <span v-if="field.required" class="required-mark ml-5px rounded-3px bg-danger-soft px-3px py-1px text-[12px] text-danger">必填</span>
-              <p class="mb-0 ml-0 mr-0 mt-3px text-[12px] text-subtle">{{ field.description }}</p>
-            </div>
-            <Button variant="ghost" size="icon-sm" title="复制引用" @click="copyReference(field.name)">
-              <Copy :size="13" />
-            </Button>
-          </div>
-        </section>
-        <section class="fixture-section border-b border-line pb-13px">
-          <div class="config-heading flex items-center justify-between px-16px pb-2px pt-13px text-[12px] font-600 text-muted">
-            <span>静态示例</span>
-            <small class="text-[12px] font-[450] text-subtle">非真实运行结果</small>
-          </div>
-          <pre class="mb-0 ml-15px mr-15px mt-8px overflow-auto rounded-6px bg-surface-3 p-10px font-mono text-[12px] leading-1.55 text-muted">{{ fixtureJson }}</pre>
+          <McpNodePanel
+            v-else
+            :node="node"
+            :definition="definition"
+            :services="services"
+            :disabled="disabled"
+            :errors="errors"
+            @update-config="(nodeId, config, fieldKey) => $emit('update-config', nodeId, config, fieldKey)"
+            @flush="$emit('flush')"
+          />
         </section>
       </div>
 
@@ -244,20 +249,13 @@
         </section>
       </div>
 
-      <div class="inspector-footer flex min-h-61px items-center justify-between gap-10px border-t border-line bg-surface-2 px-15px py-10px">
-        <div class="flex flex-col gap-2px">
-          <span class="text-[12px] text-muted">{{ disabled ? '只读模式' : '自动保存已开启' }}</span>
-          <small class="text-[12px] text-subtle">{{ disabled ? '发布版本不可修改' : '500ms 防抖 · 失焦立即保存' }}</small>
-        </div>
-        <Button v-if="!disabled" class="h-31px px-11px text-[12px]" @click="$emit('flush')">保存节点</Button>
-      </div>
     </template>
 
     <template v-else>
       <div class="overview-empty flex flex-col items-center px-24px pb-20px pt-48px text-center">
         <div class="overview-mark flex h-48px w-48px items-center justify-center rounded-8px bg-primary-soft text-primary"><Network :size="24" /></div>
         <h2 class="mb-0 ml-0 mr-0 mt-14px text-14px">工作流概览</h2>
-        <p class="m-0 text-[12px] leading-1.6 text-subtle">点击画布中的节点查看配置、端口和运行记录。</p>
+        <p class="m-0 text-[12px] leading-1.6 text-subtle">点击画布中的节点查看配置和运行记录。</p>
       </div>
       <div class="overview-sections mx-15px grid gap-1px overflow-hidden border border-line rounded-7px bg-line" style="grid-template-columns: repeat(3, 1fr)">
         <div class="overview-stat flex min-h-58px flex-col justify-center gap-4px bg-surface-2 p-9px"><span class="text-[12px] text-subtle">节点</span><strong class="text-14px">{{ definition.nodes.length }}</strong></div>
@@ -273,32 +271,47 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onUnmounted, reactive, ref, watch } from 'vue'
 import {
-  CheckCircle2,
-  ChevronDown,
-  Copy,
   Info,
   Network,
+  Play,
   PlayCircle,
   Trash2,
-  TriangleAlert,
   X,
 } from 'lucide-vue-next'
-import { Button, Checkbox, Input, Label } from '@ai-reflow/ui'
+import {
+  Button,
+  Input,
+} from '@ai-reflow/ui'
 import NodeGlyph from '@/components/NodeGlyph.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
-import { getNodeRegistration } from '@/shared/registry'
+import { buildWorkflowVariableGroups } from '@/components/variables'
+import {
+  getNodeRegistration,
+  getNodeRegistrations,
+  onNodeRegistryChange,
+} from '@/shared/registry'
 import type {
   DesignerServices,
+  NodeRegistration,
   NodeRun,
-  NodeRunStatus,
   SelectOption,
   ValidationResult,
   WorkflowDefinition,
   WorkflowNode,
 } from '@/shared/types'
 import SchemaForm from '../forms/SchemaForm.vue'
+import StartNodePanel from '../forms/StartNodePanel.vue'
+import AgentNodePanel from '../forms/AgentNodePanel.vue'
+import McpNodePanel from '../forms/McpNodePanel.vue'
+import OutputNodePanel from '../forms/OutputNodePanel.vue'
+import LlmNodePanel from '../forms/LlmNodePanel.vue'
+import QuestionClassifierPanel from '../forms/QuestionClassifierPanel.vue'
+import HttpRequestNodePanel from '../forms/HttpRequestNodePanel.vue'
+import PluginNodePanel from '../forms/PluginNodePanel.vue'
+import SkillNodePanel from '../forms/SkillNodePanel.vue'
+import SubworkflowNodePanel from '../forms/SubworkflowNodePanel.vue'
 import { fieldsFromJsonSchema } from '../forms/resolveNodeForm'
 
 const props = defineProps<{
@@ -311,6 +324,8 @@ const props = defineProps<{
   errors: Array<{ field?: string; message: string }>
   nodeRun?: NodeRun
   runInput?: Record<string, unknown>
+  workflowId?: string
+  running?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -319,21 +334,23 @@ const emit = defineEmits<{
   'set-mode': [nodeId: string, key: string, value: string]
   'save-node': [nodeId: string, config: Record<string, unknown>]
   'delete-nodes': [nodeIds: string[]]
+  'run-node': [nodeId: string]
   'close': []
   flush: []
   notify: [level: 'info' | 'warn' | 'error', message: string]
 }>()
 
-const activeTab = ref<'input' | 'output' | 'run'>('input')
-const runtimeOpen = ref(true)
-const advancedOpen = ref(false)
+const activeTab = ref<'input' | 'config' | 'run'>('input')
+const subworkflowParameterCount = ref(0)
 const serviceOptions = reactive<Record<string, SelectOption[]>>({})
 
 watch(
-  () => props.node?.id,
+  () => [props.node?.id, props.node?.type],
   () => {
-    activeTab.value = 'input'
+    activeTab.value = props.node?.type === 'output' ? 'config' : 'input'
+    subworkflowParameterCount.value = 0
   },
+  { immediate: true },
 )
 
 watch(
@@ -351,10 +368,78 @@ watch(
   { immediate: true },
 )
 
-const manifest = computed(() => (props.node ? getNodeRegistration(props.node.type)?.manifest : undefined))
+const registryRevision = ref(0)
+const cleanupRegistry = onNodeRegistryChange(() => {
+  registryRevision.value += 1
+})
+onUnmounted(cleanupRegistry)
+
+const baseManifest = computed(() => {
+  void registryRevision.value
+  return props.node ? getNodeRegistration(props.node.type)?.manifest : undefined
+})
+const isPluginNode = computed(() => props.node?.type === 'plugin')
+const selectedPluginRegistration = computed<NodeRegistration | undefined>(() => {
+  void registryRevision.value
+  if (!props.node || props.node.type !== 'plugin') return undefined
+  const entryId = typeof props.node.config.entryId === 'string' ? props.node.config.entryId : ''
+  const methodId = typeof props.node.config.methodId === 'string' ? props.node.config.methodId : ''
+  if (!entryId || !methodId) return undefined
+  return getNodeRegistrations().find(
+    (registration) =>
+      registration.manifest.pluginEntryId === entryId
+      && registration.manifest.methodId === methodId,
+  )
+})
+const manifest = computed(() => selectedPluginRegistration.value?.manifest ?? baseManifest.value)
+const pluginConfigFields = computed(
+  () => selectedPluginRegistration.value?.manifest.configFields ?? [],
+)
+const pluginMethodGroups = computed(() => {
+  void registryRevision.value
+  const groups = new Map<string, {
+    entryId: string
+    name: string
+    methods: Array<{ value: string; label: string }>
+  }>()
+  for (const registration of getNodeRegistrations()) {
+    const item = registration.manifest
+    if (!item.pluginEntryId || !item.methodId) continue
+    const pluginName = item.pluginName || '插件'
+    let group = groups.get(item.pluginEntryId)
+    if (!group) {
+      group = { entryId: item.pluginEntryId, name: pluginName, methods: [] }
+      groups.set(item.pluginEntryId, group)
+    }
+    const [namePrefix, ...rest] = item.displayName.split(' · ')
+    group.methods.push({
+      value: item.type,
+      label: rest.length ? rest.join(' · ') : namePrefix || item.displayName,
+    })
+  }
+  return [...groups.values()]
+    .map((group) => ({
+      ...group,
+      methods: group.methods.sort((left, right) => left.label.localeCompare(right.label, 'zh-CN')),
+    }))
+    .sort((left, right) => left.name.localeCompare(right.name, 'zh-CN'))
+})
+const isOutputNode = computed(() => props.node?.type === 'output')
+const isSkillNode = computed(() => props.node?.type === 'skill')
+const isMcpNode = computed(() =>
+  props.node?.type === 'tool'
+  && String(props.node.config.kind ?? '') === 'mcp',
+)
+const isHttpNode = computed(() => props.node?.type === 'http')
+
+const formRegistration = computed(() => {
+  if (!props.node) return undefined
+  if (props.node.type === 'plugin') return selectedPluginRegistration.value
+  return getNodeRegistration(props.node.type)
+})
 const resolvedForm = computed(() => {
   if (!props.node) return { kind: 'readonly' as const, type: '' }
-  const registration = getNodeRegistration(props.node.type)
+  const registration = formRegistration.value
   if (!registration) return { kind: 'readonly' as const, type: props.node.type }
   if (registration.form?.kind === 'component') return { kind: 'component' as const, registration }
   if (registration.form?.kind === 'schema') return { kind: 'schema' as const, registration }
@@ -365,20 +450,33 @@ const resolvedForm = computed(() => {
 const visibleFields = computed(() => {
   if (!props.node || !manifest.value) return []
   if (resolvedForm.value.kind === 'schema') {
-    const schema = getNodeRegistration(props.node.type)?.form?.schema ?? {}
+    const schema = formRegistration.value?.form?.schema ?? {}
     return fieldsFromJsonSchema(schema)
   }
   const discriminator = manifest.value.discriminator
   const mode = discriminator ? String(props.node.config[discriminator.key] ?? '') : ''
-  return manifest.value.configFields.filter(
-    (field) => !field.modes?.length || field.modes.includes(mode),
-  )
+  return manifest.value.configFields.filter((field) => {
+    if (field.group === '高级设置') return false
+    if (
+      isMcpNode.value
+      && field.key === 'kind'
+    ) {
+      return false
+    }
+    return !field.modes?.length || field.modes.includes(mode)
+  })
 })
 
 const modeValue = computed(() => {
   if (!props.node || !manifest.value?.discriminator) return ''
   return String(props.node.config[manifest.value.discriminator.key] ?? '')
 })
+
+const workflowVariableGroups = computed(() =>
+  props.node
+    ? buildWorkflowVariableGroups(props.definition, props.node.id)
+    : [],
+)
 
 const agentMemoryMode = computed(() => {
   const memory = props.node?.config.memory
@@ -411,46 +509,50 @@ const agentTimeoutLabel = computed(() => {
     : `${timeout}ms`
 })
 
-const displayOutputs = computed(() => {
-  if (!manifest.value || !props.node) return []
-  if (manifest.value.type === 'condition' && props.node.config.mode === 'switch') {
-    const rows = Array.isArray(props.node.config.switchCases) ? props.node.config.switchCases : []
-    return [
-      ...rows.map((row) => {
-        const item = row as Record<string, unknown>
-        return { id: `case.${item.id ?? 'branch'}`, label: String(item.label ?? '分支'), kind: 'source' as const }
-      }),
-      { id: 'default', label: 'Default', kind: 'source' as const },
-    ]
+const inputFieldCount = computed(() => {
+  if (props.node?.type === 'subworkflow') {
+    return subworkflowParameterCount.value
   }
-  return manifest.value.outputs
+  if (props.node?.type === 'http') {
+    return httpRequestInputCount(props.node.config)
+  }
+  if (props.node?.type === 'agent') {
+    return 3
+  }
+  if (props.node?.type === 'llm') {
+    return 3 + (props.node.config.visionEnabled === true ? 1 : 0)
+  }
+  if (!props.node || props.node.type !== 'start') {
+    return visibleFields.value.length
+  }
+  const schema = props.node.config.inputSchema
+  if (!schema || typeof schema !== 'object' || Array.isArray(schema)) return 0
+  const properties = (schema as Record<string, unknown>).properties
+  return properties && typeof properties === 'object' && !Array.isArray(properties)
+    ? Object.keys(properties).length
+    : 0
 })
 
-const tabs = computed(() => [
-  { key: 'input' as const, label: '输入', count: visibleFields.value.length },
-  { key: 'output' as const, label: '输出', count: displayOutputs.value.length },
-  { key: 'run' as const, label: '运行记录' },
-])
+const outputParamCount = computed(() => {
+  const outputs = props.node?.config.outputs
+  if (!outputs || typeof outputs !== 'object' || Array.isArray(outputs)) return 0
+  return Object.keys(outputs as Record<string, unknown>).length
+})
+
+const tabs = computed<Array<{ key: 'input' | 'config' | 'run'; label: string; count?: number }>>(() => {
+  const items: Array<{ key: 'input' | 'config' | 'run'; label: string; count?: number }> = []
+  if (isOutputNode.value) {
+    items.push({ key: 'config' as const, label: '配置', count: outputParamCount.value })
+  } else {
+    items.push({ key: 'input' as const, label: '输入', count: inputFieldCount.value })
+  }
+  items.push({ key: 'run' as const, label: '运行记录' })
+  return items
+})
 
 const typeSummary = computed(() => {
   const names = props.selectedNodes.map((node) => getManifest(node.type)?.displayName ?? node.type)
   return `${[...new Set(names)].join(' · ')}`
-})
-
-const fixtureJson = computed(() => {
-  const values: Record<string, unknown> = {}
-  manifest.value?.outputFields.forEach((field) => {
-    values[field.name] = field.type === 'string'
-      ? '示例文本'
-      : field.type === 'number'
-        ? 0.82
-        : field.type === 'boolean'
-          ? true
-          : field.type === 'array'
-            ? ['示例项']
-            : { example: true }
-  })
-  return JSON.stringify(values, null, 2)
 })
 
 /**
@@ -474,6 +576,43 @@ function onFieldUpdate(key: string, value: unknown) {
 }
 
 /**
+ * 切换插件方法，并按新方法 Schema 重建参数默认值。
+ * @param value 节点选择器中的方法节点类型。
+ */
+function onPluginMethodSelect(value: unknown) {
+  if (!props.node || props.node.type !== 'plugin') return
+  const registration = getNodeRegistrations().find(
+    (item) => item.manifest.type === String(value),
+  )
+  if (!registration?.manifest.pluginEntryId || !registration.manifest.methodId) return
+  const fields = registration.manifest.configFields
+  const previousKeys = Array.isArray(props.node.config.argumentKeys)
+    ? props.node.config.argumentKeys.filter((key): key is string => typeof key === 'string')
+    : []
+  const nextKeys = fields.map((field) => field.key)
+  const next: Record<string, unknown> = {
+    ...props.node.config,
+    kind: 'plugin',
+    entryId: registration.manifest.pluginEntryId,
+    methodId: registration.manifest.methodId,
+    argumentKeys: nextKeys,
+  }
+  for (const key of previousKeys) {
+    if (!nextKeys.includes(key)) delete next[key]
+  }
+  for (const key of nextKeys) delete next[key]
+  for (const field of fields) {
+    if (field.defaultValue !== undefined) {
+      next[field.key] = structuredClone(field.defaultValue)
+    }
+  }
+  if (next.timeoutMs === undefined) next.timeoutMs = 30000
+  delete next.arguments
+  emit('update-config', props.node.id, next, 'pluginMethod')
+  emit('flush')
+}
+
+/**
  * 提交节点完整配置快照。
  * @param config 完整配置。
  */
@@ -483,14 +622,37 @@ function onCommit(config: Record<string, unknown>) {
 }
 
 /**
- * 复制下游可引用的输出路径。
- * @param fieldName 输出字段名。
+ * 统计 HTTP 请求 URL、方法、Header、Query 与 Body 字段数量。
+ *
+ * @param config HTTP 节点配置。
+ * @returns 输入页签展示数量。
  */
-async function copyReference(fieldName: string) {
-  if (!props.node) return
-  const reference = `\$node.${props.node.id}.output.${fieldName}`
-  await navigator.clipboard?.writeText(reference)
-  emit('notify', 'info', `已复制 {{ ${reference} }}`)
+function httpRequestInputCount(config: Record<string, unknown>) {
+  const headerCount = countRecordEntries(config.headers)
+  const queryCount = countRecordEntries(config.queryParams)
+  const bodySchema =
+    config.bodySchema && typeof config.bodySchema === 'object'
+    && !Array.isArray(config.bodySchema)
+      ? config.bodySchema as Record<string, unknown>
+      : {}
+  const properties =
+    bodySchema.properties && typeof bodySchema.properties === 'object'
+    && !Array.isArray(bodySchema.properties)
+      ? bodySchema.properties as Record<string, unknown>
+      : {}
+  return 2 + headerCount + queryCount + Object.keys(properties).length
+}
+
+/**
+ * 统计普通对象字段数量。
+ *
+ * @param value 待统计值。
+ * @returns 字段数量。
+ */
+function countRecordEntries(value: unknown) {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? Object.keys(value as Record<string, unknown>).length
+    : 0
 }
 
 /**

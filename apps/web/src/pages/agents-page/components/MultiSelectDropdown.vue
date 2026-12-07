@@ -15,10 +15,10 @@
       >
         {{ modelValue.length }}
       </span>
-      <ChevronDown
+      <Plus
         :size="13"
         class="shrink-0 text-subtle transition-transform"
-        :class="open ? 'rotate-180' : ''"
+        :class="open ? 'rotate-45' : ''"
       />
     </Button>
 
@@ -108,7 +108,7 @@ import {
   ref,
 } from 'vue'
 import { Button, Checkbox, Input } from '@ai-reflow/ui'
-import { ChevronDown, Search } from 'lucide-vue-next'
+import { Plus, Search } from 'lucide-vue-next'
 import type { MultiSelectGroup } from '../utils'
 
 const props = withDefaults(defineProps<{

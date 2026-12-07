@@ -119,7 +119,6 @@
 "TC-NODE-020","节点目录","B-NODE-14","P1","安全","构造 A→B→A 子流程调用","1) 运行 2) 观察深度与循环检测","达到 maxDepth 或检测到循环后终止；错误可解释","Executor","Yes","循环保护"
 "TC-NODE-021","节点目录","B-NODE-12","P1","功能","运行处于 waiting","1) 分别配置 duration/until/callback 2) 到点或回调恢复 3) 重复回调","duration 按时恢复；until 按 ISO 时间；callback 重复调用幂等","Executor","Yes","wait 三模式"
 "TC-NODE-022","节点目录","B-NODE-12","P1","安全","数据库连接已配置","1) allowWrite=false 执行 insert 2) 使用白名单外表名","写操作被拒绝；非白名单表被拒绝；错误码稳定","Security","Yes","database 边界"
-"TC-NODE-023","节点目录","B-NODE-12","P1","功能","评估模型与知识库可用","1) evaluate 设 threshold=0.7 2) guardrail 命中 PII 3) 观察 handle","evaluate 走 pass/fail；guardrail 走 pass/block 并返回 maskedText","Executor","Yes","质量门禁"
 "TC-NODE-024","节点目录","B-NODE-13","P1","安全","文件存储可用","1) 使用 ../ 路径 2) overwrite=false 写入已存在文件 3) 查询 TTL","路径穿越被拒绝；不覆盖；artifactTtlDays 生效","Security","Yes","file 边界"
 "TC-NODE-025","节点目录","NODE-F03,B-NODE-07","P0","功能","存在节点 timeout/retry/enabled 配置","1) enabled=false 2) retry.maxAttempts=1 3) 超时","enabled=false 只发 skipped；默认不重试；超时错误码正确","Executor","Yes","通用属性"
 "TC-NODE-026","节点目录","B-NODE-03","P0","异常","构造混合两个 mode 字段的配置","1) 保存 2) 运行","discriminated union 拒绝非当前 mode 字段；错误指向字段","API","Yes","模式隔离"
@@ -170,3 +169,5 @@
 "TC-NODE-034","节点目录","NODE-F01,NODE-F21","P0","组件","打开节点设置页并查看 P2 候选","1) 检查默认面板 2) 打开 P2 候选视图","默认面板恰好 20 个；notification/browser/media-generation/a2a/plugin-trigger 只显示候选状态，不能拖入画布","Component","Yes","默认节点准入"
 "TC-NODE-035","节点目录","start.entryMode","P1","集成","分别配置 manual/webhook/schedule/event","1) 提交合法输入 2) 提交非法输入 3) 预览运行","四个 mode 字段互斥校验、fixture 可预览；webhook/schedule/event 错误码独立可定位","Integration","Yes","触发器一等设置"
 "TC-NODE-036","节点目录","NODE-F22,B-NODE-16","P1","组件","第三方节点申请进入默认面板","1) 提交 manifest 2) 查看准入摘要 3) 管理员启用","缺 fixture/权限/真实用例或与现有节点重复时拒绝；通过后才进入默认面板","Component","Yes","第 21 个默认节点规则"
+"TC-NODE-037","节点目录","question-classifier","P1","功能","问题分类配置三个类别和 0.7 阈值","1) 模型返回 technical 且置信度 0.91 2) 返回未知类别 3) 返回非法 JSON","命中时走 class.technical；未知类别和非法 JSON 走 fallback；模型调用故障直接失败","Integration","Yes","问题分类动态分支"
+"TC-NODE-038","节点目录","human","P1","集成","人工介入配置 approved/rejected 分支","1) 运行挂起 2) 提交 approved 3) 刷新运行详情","运行进入 waiting 且释放 worker；提交后只执行等待节点之后的分支；重复提交不重复恢复","Integration","Yes","检查点恢复"

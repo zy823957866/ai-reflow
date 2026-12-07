@@ -16,7 +16,7 @@
 | M4 知识库 | KB CRUD/上传/解析/分块/embedding/pgvector/引用/状态 | PDF/MD 可检索；引用正确；失败可重试 |
 | M5 MCP 双向 | 出站连接/工具缓存/调用/错误；入站 Workflow as MCP Tool | 外部工具可调；Claude/Codex/Cursor 可调已发布工作流；run 可查/可取消；内网拒绝 |
 | M6 发布与加固 | 版本/导入导出/幂等/限流/监控/Compose/Nginx/E2E | 空白环境完成创建→预览→发布→试运行→日志；安全清单 |
-| M7 P1 节点与市场 | loop/subworkflow/wait/agent/code/human/quality-gate/database/file；插件/模板市场/runner | 节点限制/隔离/市场生命周期/模板 clone plan 通过 |
+| M7 P1 节点与市场 | loop/subworkflow/wait/agent/code/human/database/file；插件/模板市场/runner | 节点限制/隔离/市场生命周期/模板 clone plan 通过 |
 
 ## 2. 前端工程化功能
 

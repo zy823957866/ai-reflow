@@ -446,7 +446,7 @@ async function createWorkflowNow() {
 }
 
 /**
- * 打开工作流编辑器或固定版本试运行入口。
+ * 打开工作流编辑器。
  * @param workflow 目标工作流卡片。
  */
 function openWorkflow(workflow: WorkflowCard) {
@@ -454,18 +454,14 @@ function openWorkflow(workflow: WorkflowCard) {
 }
 
 /**
- * 按发布状态选择固定版本试运行或草稿编辑。
+ * 打开编辑器的测试工作台。
  * @param workflow 目标工作流卡片。
  */
 function quickRun(workflow: WorkflowCard) {
-  if (workflow.status === 'published' && workflow.publishedVersionId) {
-    router.push({
-      path: `/workflows/${workflow.id}/trial`,
-      query: { versionId: workflow.publishedVersionId },
-    })
-  } else {
-    router.push(`/workflows/${workflow.id}`)
-  }
+  router.push({
+    path: `/workflows/${workflow.id}`,
+    query: { mode: 'test' },
+  })
 }
 
 /**

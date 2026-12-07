@@ -22,7 +22,7 @@
         重新生成
       </Button>
       <Button
-        v-if="streaming"
+        v-if="streaming && !browserControl"
         variant="outline"
         size="xs"
         class="gap-1 border-danger/30 text-[12px] text-danger"
@@ -34,6 +34,13 @@
         {{ cancelling ? '停止中' : '停止' }}
       </Button>
     </div>
+
+    <AgentControlBar
+      v-if="browserControl"
+      :control="browserControl"
+      :cancelling="cancelling"
+      @stop="$emit('stop')"
+    />
 
     <div
       v-if="error"
@@ -245,12 +252,17 @@ import type {
   AgentMessageDto,
 } from '@/services/reflowApi'
 import { renderAgentMarkdown } from '../markdown'
-import type { ToolTimelineItem } from '../types'
+import type {
+  BrowserControlState,
+  ToolTimelineItem,
+} from '../types'
+import AgentControlBar from './AgentControlBar.vue'
 import AgentToolSteps from './AgentToolSteps.vue'
 
 const props = defineProps<{
   messages: AgentMessageDto[]
   toolGroups: Record<string, ToolTimelineItem[]>
+  browserControl?: BrowserControlState
   activeInvocation?: AgentInvocationDto
   agentName?: string
   conversationTitle?: string

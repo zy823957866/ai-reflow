@@ -23,7 +23,7 @@
             <span class="flex items-center gap-1.5 text-[12px] font-550 text-muted">
               {{ field.name }}
               <i class="font-mono text-[12px] not-italic text-primary">{{ field.type }}</i>
-              <em v-if="field.required" class="rounded-[3px] bg-warning-soft px-1 py-0.25 text-[12px] not-italic text-warning">必填</em>
+              <span v-if="field.required" class="text-danger">*</span>
             </span>
             <Input
               v-if="field.type === 'string'"
@@ -44,8 +44,44 @@
         </div>
       </template>
       <template v-else-if="activeTab === 'output'">
-        <pre v-if="run?.output" class="m-0 overflow-auto rounded-[7px] bg-[var(--code-bg)] p-[11px] font-mono text-[12px] leading-[1.6] text-[#d8dbe5]">{{ pretty(run.output) }}</pre>
-        <div v-else class="flex min-h-[90px] flex-col items-center justify-center gap-[7px] rounded-[7px] border border-dashed border-line text-[12px] text-subtle">
+        <div v-if="showStreamingPreview" class="mb-3 flex flex-col gap-2.5">
+          <div class="flex items-center gap-2 text-[12px] font-600 text-muted">
+            <span class="relative flex h-2 w-2">
+              <span v-if="running" class="absolute inline-flex h-full w-full animate-ping rounded-full bg-primary opacity-60" />
+              <span class="relative inline-flex h-2 w-2 rounded-full" :class="running ? 'bg-primary' : 'bg-success'" />
+            </span>
+            实时流式输出
+          </div>
+          <div
+            v-for="entry in streamMessages"
+            :key="`message:${entry.nodeId}`"
+            class="min-w-0 overflow-hidden rounded-[7px] border border-line bg-surface-2"
+          >
+            <div class="flex min-h-8 items-center border-b border-line px-2.5">
+              <span class="truncate font-mono text-[11px] text-subtle">{{ entry.nodeId }}</span>
+            </div>
+            <pre class="m-0 whitespace-pre-wrap break-words px-3 py-2.5 text-[12px] leading-[1.65] text-ink [overflow-wrap:anywhere]">{{ entry.text }}</pre>
+          </div>
+          <div
+            v-for="entry in streamReasoning"
+            :key="`reasoning:${entry.nodeId}`"
+            class="min-w-0 overflow-hidden rounded-[7px] border border-line bg-surface"
+          >
+            <div class="flex min-h-8 items-center gap-1.5 border-b border-line px-2.5 text-[11px] text-subtle">
+              <span class="font-600 text-muted">思考过程</span>
+              <span class="truncate font-mono">{{ entry.nodeId }}</span>
+            </div>
+            <pre class="m-0 max-h-[220px] overflow-auto whitespace-pre-wrap break-words px-3 py-2.5 text-[12px] leading-[1.65] text-muted [overflow-wrap:anywhere]">{{ entry.text }}</pre>
+          </div>
+        </div>
+        <section v-if="run?.output" class="min-w-0">
+          <div class="mb-1.5 flex items-center justify-between gap-2">
+            <span class="text-[12px] font-600 text-muted">最终输出</span>
+            <span v-if="running" class="text-[11px] text-subtle">运行仍在继续</span>
+          </div>
+          <pre class="m-0 max-w-full overflow-auto whitespace-pre-wrap break-words rounded-[7px] bg-[var(--code-bg)] p-[11px] font-mono text-[12px] leading-[1.6] text-[#d8dbe5] [overflow-wrap:anywhere]">{{ pretty(run.output) }}</pre>
+        </section>
+        <div v-else-if="!showStreamingPreview" class="flex min-h-[90px] flex-col items-center justify-center gap-[7px] rounded-[7px] border border-dashed border-line text-[12px] text-subtle">
           <LoaderCircle v-if="running" :size="17" class="animate-spin text-primary" />
           <span>{{ running ? '运行中，等待最终输出。' : '暂无输出。' }}</span>
         </div>
@@ -88,6 +124,7 @@ import { computed, ref } from 'vue'
 import { CheckCircle2, Info, LoaderCircle } from 'lucide-vue-next'
 import { Button, Input, Textarea } from '@ai-reflow/ui'
 import type { RunEvent, RunRecord, SchemaField } from '@/shared/types'
+import { accumulateWorkflowStream } from './workflowStreamOutput'
 
 const props = withDefaults(
   defineProps<{
@@ -116,6 +153,15 @@ const tabs = computed(() => [
   { key: 'metadata' as const, label: '元数据' },
 ])
 const running = computed(() => props.run?.status === 'running' || props.run?.status === 'pending')
+const streamOutput = computed(() => accumulateWorkflowStream(props.events))
+const streamMessages = computed(() => streamOutput.value.messages)
+const streamReasoning = computed(() => streamOutput.value.reasoning)
+const hasStreamOutput = computed(
+  () => streamMessages.value.length > 0 || streamReasoning.value.length > 0,
+)
+const showStreamingPreview = computed(
+  () => hasStreamOutput.value && (running.value || !props.run?.output),
+)
 
 /**
  * 发出输入字段更新。

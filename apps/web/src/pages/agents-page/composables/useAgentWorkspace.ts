@@ -32,6 +32,7 @@ import {
 } from '../api'
 import {
   buildToolTimelineDetail,
+  findRunningBrowserControl,
   isConversationRequestCurrent,
   requestError,
 } from '../utils'
@@ -93,6 +94,14 @@ export function useAgentWorkspace() {
     ['queued', 'running', 'waiting'].includes(
       activeInvocation.value?.status ?? '',
     ),
+  )
+
+  const activeBrowserControl = computed(() =>
+    streaming.value && activeInvocation.value
+      ? findRunningBrowserControl(
+          toolGroups.value[activeInvocation.value.id] ?? [],
+        )
+      : undefined,
   )
 
   const lastUserMessage = computed(() =>
@@ -1046,6 +1055,7 @@ export function useAgentWorkspace() {
     chatError,
     settingsError,
     streaming,
+    activeBrowserControl,
     canRegenerate,
     initialize,
     loadResources,
