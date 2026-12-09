@@ -113,8 +113,8 @@
       <div v-else-if="activeTab === 'input'" class="inspector-scroll flex-1 overflow-y-auto">
         <section class="config-section border-b border-line">
           <div v-if="node.type !== 'agent'" class="config-heading flex items-center justify-between px-16px pb-2px pt-13px text-[12px] font-600 text-muted">
-            <span>{{ isHttpNode ? 'HTTP 请求配置' : isMcpNode ? 'MCP 配置' : isPluginNode ? '插件配置' : node.type === 'start' ? '入口配置' : node.type === 'llm' ? '大模型配置' : node.type === 'subworkflow' ? '子工作流配置' : '配置输入' }}</span>
-            <small class="text-[12px] font-[450] text-subtle">{{ isHttpNode ? '接口与输出映射' : isMcpNode ? '固定 MCP' : isPluginNode ? '已安装方法' : node.type === 'start' ? '触发与请求设置' : node.type === 'llm' ? 'AgentRuntime' : node.type === 'subworkflow' ? '工作流调用' : resolvedForm.kind === 'component' ? '自定义表单' : resolvedForm.kind === 'schema' ? 'JSON Schema' : resolvedForm.kind === 'fields' ? 'configFields' : '只读兜底' }}</small>
+            <span>{{ isHttpNode ? 'HTTP 请求配置' : isMcpNode ? 'MCP 配置' : isPluginNode ? '插件配置' : node.type === 'start' ? '入口配置' : node.type === 'llm' ? '大模型配置' : node.type === 'image-generation' ? '图像生成配置' : node.type === 'subworkflow' ? '子工作流配置' : '配置输入' }}</span>
+            <small class="text-[12px] font-[450] text-subtle">{{ isHttpNode ? '接口与输出映射' : isMcpNode ? '固定 MCP' : isPluginNode ? '已安装方法' : node.type === 'start' ? '触发与请求设置' : node.type === 'llm' ? 'AgentRuntime' : node.type === 'image-generation' ? '模型与生成参数' : node.type === 'subworkflow' ? '工作流调用' : resolvedForm.kind === 'component' ? '自定义表单' : resolvedForm.kind === 'schema' ? 'JSON Schema' : resolvedForm.kind === 'fields' ? 'configFields' : '只读兜底' }}</small>
           </div>
           <AgentNodePanel
             v-if="node.type === 'agent'"
@@ -162,6 +162,17 @@
             :services="services"
             :disabled="disabled"
             :errors="errors"
+            @update-config="(nodeId, config, fieldKey) => $emit('update-config', nodeId, config, fieldKey)"
+            @flush="$emit('flush')"
+          />
+          <ImageGenerationNodePanel
+            v-else-if="node.type === 'image-generation'"
+            :node="node"
+            :definition="definition"
+            :services="services"
+            :disabled="disabled"
+            :errors="errors"
+            :node-run="nodeRun"
             @update-config="(nodeId, config, fieldKey) => $emit('update-config', nodeId, config, fieldKey)"
             @flush="$emit('flush')"
           />
@@ -307,6 +318,7 @@ import AgentNodePanel from '../forms/AgentNodePanel.vue'
 import McpNodePanel from '../forms/McpNodePanel.vue'
 import OutputNodePanel from '../forms/OutputNodePanel.vue'
 import LlmNodePanel from '../forms/LlmNodePanel.vue'
+import ImageGenerationNodePanel from '../forms/ImageGenerationNodePanel.vue'
 import QuestionClassifierPanel from '../forms/QuestionClassifierPanel.vue'
 import HttpRequestNodePanel from '../forms/HttpRequestNodePanel.vue'
 import PluginNodePanel from '../forms/PluginNodePanel.vue'
@@ -521,6 +533,12 @@ const inputFieldCount = computed(() => {
   }
   if (props.node?.type === 'llm') {
     return 3 + (props.node.config.visionEnabled === true ? 1 : 0)
+  }
+  if (props.node?.type === 'image-generation') {
+    const references = Array.isArray(props.node.config.referenceImages)
+      ? props.node.config.referenceImages.length
+      : 0
+    return 3 + references
   }
   if (!props.node || props.node.type !== 'start') {
     return visibleFields.value.length

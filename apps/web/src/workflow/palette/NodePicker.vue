@@ -76,6 +76,10 @@ import NodeGlyph from '@/components/NodeGlyph.vue'
 import { getNodeRegistrations, onNodeRegistryChange } from '@/shared/registry'
 import type { NodeAddOverrides, NodeRegistration } from '@/shared/types'
 import { AI_CAPABILITY_ENTRIES } from './aiNodeOrder'
+import {
+  NODE_PICKER_CATEGORY_ORDER,
+  NODE_PICKER_GROUP_LABELS,
+} from './nodeCategories'
 
 interface PickerAnchor {
   clientX: number
@@ -123,15 +127,6 @@ const panelStyle = ref<Record<string, string>>({
 })
 const registrations = ref<NodeRegistration[]>(getNodeRegistrations())
 
-const categoryOrder = ['流程', '输入输出', '数据', '知识', '集成']
-const categoryLabels: Record<string, string> = {
-  流程: '业务逻辑',
-  输入输出: '输入 & 输出',
-  数据: '数据处理',
-  知识: '知识',
-  集成: '集成',
-}
-
 const cleanupRegistry = onNodeRegistryChange(() => {
   registrations.value = getNodeRegistrations()
 })
@@ -177,11 +172,11 @@ const visibleGroups = computed<PickerGroup[]>(() => {
   if (aiGroupItems.value.length) {
     groups.push({
       key: 'category:AI',
-      label: 'AI 能力',
+      label: NODE_PICKER_GROUP_LABELS.AI ?? 'AI 能力',
       items: aiGroupItems.value,
     })
   }
-  for (const category of categoryOrder) {
+  for (const category of NODE_PICKER_CATEGORY_ORDER) {
     const items = builtinPickerItems.value.filter(
       (item) =>
         item.category === category
@@ -191,7 +186,7 @@ const visibleGroups = computed<PickerGroup[]>(() => {
     if (!items.length) continue
     groups.push({
       key: `category:${category}`,
-      label: categoryLabels[category] ?? category,
+      label: NODE_PICKER_GROUP_LABELS[category] ?? category,
       items,
     })
   }

@@ -11,3 +11,6 @@ output/
 .trae-html-share-packages/
 .superpowers/
 test/
+.data/
+artifacts/
+$null

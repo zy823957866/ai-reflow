@@ -7,7 +7,7 @@
 export function getPath(source: unknown, path: string): unknown {
   if (!path) return source
   let current: unknown = source
-  for (const segment of path.split('.')) {
+  for (const segment of pathSegments(path)) {
     if (current === null || current === undefined) return undefined
     if (Array.isArray(current)) {
       const index = Number(segment)
@@ -33,7 +33,7 @@ export function setPath(
   value: unknown,
 ): Record<string, unknown> {
   const next = structuredClone(source)
-  const segments = path.split('.').filter(Boolean)
+  const segments = pathSegments(path).filter(Boolean)
   if (!segments.length) return next
   let current: Record<string, unknown> = next
   for (const segment of segments.slice(0, -1)) {
@@ -45,6 +45,21 @@ export function setPath(
   }
   current[segments.at(-1)!] = value
   return next
+}
+
+/**
+ * 将 `a.b[0]["c.d"]` 拆成路径段，同时支持点号与括号语法。
+ * @param path 变量路径。
+ * @returns 逐层读取所需的路径段。
+ */
+function pathSegments(path: string) {
+  const segments: string[] = []
+  const pattern = /[^.[\]]+|\[(?:"([^"]*)"|'([^']*)'|([^\]]*))\]/g
+  for (const match of path.matchAll(pattern)) {
+    const segment = match[1] ?? match[2] ?? match[3] ?? match[0]
+    if (segment !== '') segments.push(segment)
+  }
+  return segments
 }
 
 /**

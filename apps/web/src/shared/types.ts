@@ -378,6 +378,10 @@ export interface ValidationResult {
 
 export interface DesignerServices {
   loadModelOptions?: () => Promise<SelectOption[]>
+  loadConnectionModels?: (connectionId: string) => Promise<{
+    models: string[]
+    defaultModel?: string
+  }>
   loadAgentOptions?: () => Promise<SelectOption[]>
   loadKnowledgeOptions?: () => Promise<SelectOption[]>
   loadMcpServers?: () => Promise<SelectOption[]>

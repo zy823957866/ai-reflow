@@ -9,6 +9,11 @@ export {
   createObjectStorage,
   type ObjectStorage,
 } from './storage/object-storage'
+export {
+  assertImageBytes,
+  detectImageMime,
+  type ImageMime,
+} from './storage/image-file'
 export { normalizeFilenameEncoding } from './storage/filename'
 export {
   computedSkillHash,
@@ -70,6 +75,11 @@ export {
   ModelRepository,
   type ModelConnectionInput,
 } from './db/repositories/model-repository'
+export {
+  FileRepository,
+  type FileRecord,
+  type FileReference,
+} from './db/repositories/file-repository'
 export {
   createManagedMcpKey,
   decryptPluginCredential,

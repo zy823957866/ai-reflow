@@ -27,6 +27,7 @@ import WorkflowDesigner from '@/workflow/WorkflowDesigner.vue'
 import { openapiPort } from '@/workflow/api/openapiPort'
 import { apiGet, apiUpload } from '@/api/client'
 import {
+  discoverModelConnection,
   listAgents,
   listPluginMethodsCompat,
   listSkillInstalls,
@@ -50,6 +51,7 @@ interface ModelConnectionOption {
   name: string
   provider: string
   enabled: boolean
+  model: string
 }
 
 interface KnowledgeBaseOption {
@@ -101,6 +103,21 @@ const designerServices: DesignerServices = {
         value: item.id,
         label: `${item.name} · ${item.provider}`,
       }))
+  },
+  async loadConnectionModels(connectionId: string) {
+    const connections = await apiGet<ModelConnectionOption[]>(
+      '/api/model-connections/model_setting',
+    )
+    const connection = connections.find((item) => item.id === connectionId)
+    if (!connection) throw new Error('模型连接不存在。')
+    const result = await discoverModelConnection({
+      provider: connection.provider,
+      id: connection.id,
+    })
+    return {
+      models: result.models,
+      defaultModel: connection.model,
+    }
   },
   async loadAgentOptions(): Promise<SelectOption[]> {
     const agents = await listAgents()

@@ -292,6 +292,47 @@ export interface KnowledgeContextCitation {
   score: number
 }
 
+export type ImageGenerationResolution = '1K' | '2K' | '4K'
+export type ImageGenerationQuality = 'auto' | 'low' | 'medium' | 'high'
+
+export interface ImageGenerationRuntimeInput {
+  connectionId: string
+  model?: string
+  prompt: string
+  negativePrompt?: string
+  referenceImages: unknown[]
+  size: {
+    mode: 'ratio' | 'custom'
+    aspectRatio?: string
+    width?: number
+    height?: number
+  }
+  resolution: ImageGenerationResolution
+  quality: ImageGenerationQuality
+  count: number
+  watermark: boolean
+  seed?: number
+  timeoutMs: number
+  signal?: AbortSignal
+}
+
+export interface GeneratedImageFile {
+  id: string
+  name: string
+  mime: string
+  size: number
+  url: string
+  width?: number
+  height?: number
+  revisedPrompt?: string
+}
+
+export interface ImageGenerationRuntimeResult {
+  images: GeneratedImageFile[]
+  model: string
+  usage?: Record<string, unknown>
+}
+
 export interface NodeRuntimeServices {
   secrets?: {
     /**
@@ -317,6 +358,14 @@ export interface NodeRuntimeServices {
       usage?: Record<string, unknown>
       model?: string
     }>
+  }
+  images?: {
+    /**
+     * 使用已保存的模型连接生成并持久化图片。
+     */
+    generate(
+      input: ImageGenerationRuntimeInput,
+    ): Promise<ImageGenerationRuntimeResult>
   }
   mcp?: {
     call(input: {

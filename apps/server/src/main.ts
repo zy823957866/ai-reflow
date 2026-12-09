@@ -94,6 +94,7 @@ import {
   createDatabase,
   debugPluginMethod,
   ensureDifyPluginInstalled,
+  FileRepository,
   listManagedMcpKeys,
   loadEnvironment,
   removeManagedMcpKey,
@@ -112,6 +113,10 @@ import {
   toMcpServerInput,
 } from './mcp-catalog'
 import { syncOfficialRegistry } from './mcp-registry'
+import {
+  fileResponseHeaders,
+  uploadImageFile,
+} from './file-api'
 import {
   AgentApiOperations,
   initialEventSeq,
@@ -211,19 +216,6 @@ interface WebhookResponse {
   status(code: number): WebhookResponse
   setHeader(name: string, value: string): void
   json(body: unknown): void
-}
-
-/**
- * 构造兼容中文文件名的 inline Content-Disposition。
- *
- * @param filename 原始文件名。
- * @returns HTTP 头值。
- */
-function inlineContentDisposition(filename: string) {
-  const fallback = filename
-    .replace(/[^\x20-\x7e]/g, '_')
-    .replace(/["\\]/g, '_')
-  return `inline; filename="${fallback}"; filename*=UTF-8''${encodeURIComponent(filename)}`
 }
 
 /**
@@ -827,6 +819,13 @@ class ApiController {
   }
 
   /**
+   * 创建当前用户的文件仓储。
+   */
+  private files() {
+    return new FileRepository(this.database.sql, this.currentUserId())
+  }
+
+  /**
    * 创建 Agent Profile 仓库。
    * @returns Agent 仓库。
    */
@@ -1005,6 +1004,39 @@ class ApiController {
   async health() {
     await this.database.sql`select 1`
     return { ok: true, service: 'ai-reflow-server', database: 'up' }
+  }
+
+  /**
+   * 上传参考图片。
+   */
+  @Post('files')
+  @HttpCode(201)
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: { fileSize: 20 * 1024 * 1024 },
+      defParamCharset: 'utf8',
+    }),
+  )
+  uploadFile(@UploadedFile() file?: MultipartFile) {
+    return uploadImageFile({
+      file,
+      repository: this.files(),
+    })
+  }
+
+  /**
+   * 读取当前用户拥有的图片。
+   */
+  @Get('files/:id')
+  async file(
+    @Param('id') id: string,
+    @Res() response: ServerResponse,
+  ) {
+    const source = await this.files().getOwned(id)
+    for (const [name, value] of Object.entries(fileResponseHeaders(source))) {
+      response.setHeader(name, value)
+    }
+    response.end(source.bytes)
   }
 
   /**
@@ -1899,7 +1931,11 @@ class ApiController {
     response.setHeader('Content-Length', String(source.bytes.byteLength))
     response.setHeader(
       'Content-Disposition',
-      inlineContentDisposition(source.name),
+      fileResponseHeaders({
+        name: source.name,
+        mime: source.mime,
+        size: source.sizeBytes,
+      })['Content-Disposition'],
     )
     response.setHeader('Cache-Control', 'private, max-age=300')
     response.setHeader('X-Content-Type-Options', 'nosniff')

@@ -30,6 +30,7 @@ import {
   createSubworkflowService,
   selectSubworkflowVersion,
 } from './subworkflow-service'
+import { createImageGenerationService } from './image-generation-service'
 
 /**
  * 创建 worker 真实运行时服务。
@@ -326,6 +327,7 @@ export function createRuntimeServices(
       })
     },
     },
+    images: createImageGenerationService({ sql, userId }),
     skills: {
       /**
        * 读取已安装或固定版本的技能内容。

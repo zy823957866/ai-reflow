@@ -9,9 +9,11 @@ import {
   type NodeExecutionResult,
 } from '@ai-reflow/core'
 import { AgentExecutor } from './agent'
+import { ImageGenerationExecutor } from './image-generation'
 import { SubworkflowExecutor } from './subworkflow'
 
 export * from './agent'
+export * from './image-generation'
 export * from './knowledge'
 export * from './subworkflow'
 
@@ -1283,6 +1285,7 @@ export function createCapabilityRegistry() {
     new StartExecutor(),
     new OutputExecutor(),
     new LlmExecutor(),
+    new ImageGenerationExecutor(),
     new ToolExecutor(),
     new HttpExecutor(),
     new KnowledgeExecutor(),

@@ -153,6 +153,18 @@ const summary = computed(() => {
   if (node.type === 'llm') {
     return String(config.modelConnectionId ?? '选择模型')
   }
+  if (node.type === 'image-generation') {
+    const model =
+      String(config.model ?? '').trim()
+      || String(config.modelConnectionId ?? '').trim()
+      || '选择模型'
+    const size =
+      config.sizeMode === 'custom'
+        ? `${config.width ?? 1024}x${config.height ?? 1024}`
+        : String(config.aspectRatio ?? '1:1')
+    const count = Number.isInteger(config.count) ? Number(config.count) : 1
+    return `${model} · ${size} · ${count} 张`
+  }
   if (node.type === 'http') {
     const method = String(config.method ?? 'GET').toUpperCase()
     const target = httpRequestTarget(config.url)
